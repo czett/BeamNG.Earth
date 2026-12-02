@@ -40,6 +40,7 @@ function M.formatSpeedLimit(info)
   if type(info) == 'number' then
     kph, unit = info, 'kmh'
   elseif type(info) == 'table' then
+    if info.unlimited == true then return 'Autobahn ∞' end
     unit = info.unit or 'kmh'
     if info.kph ~= nil then
       kph = tonumber(info.kph)

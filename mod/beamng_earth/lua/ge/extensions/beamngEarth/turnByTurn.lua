@@ -73,6 +73,7 @@ local state = {
   destinations = '',
   exitNum = nil,
   isHighwayExit = false,
+  lanes = nil,
   distToTurnM = 0,
   approachWindowM = 350,
   approachProgress = 0,
@@ -510,6 +511,24 @@ local function mapOsrmStep(step)
   return nil, false
 end
 
+local function copyLanes(raw)
+  if type(raw) ~= 'table' or #raw == 0 then return nil end
+  local out = {}
+  for i = 1, #raw do
+    local ln = raw[i]
+    if type(ln) == 'table' and type(ln.valid) == 'boolean' and type(ln.indications) == 'table' then
+      local inds = {}
+      for j = 1, #ln.indications do
+        if type(ln.indications[j]) == 'string' then
+          inds[#inds + 1] = ln.indications[j]
+        end
+      end
+      out[#out + 1] = { valid = ln.valid, indications = inds }
+    end
+  end
+  return #out > 0 and out or nil
+end
+
 function M.extractFromSteps(steps, destName)
   if type(steps) ~= 'table' or #steps == 0 then return {} end
   local out = {}
@@ -546,6 +565,7 @@ function M.extractFromSteps(steps, destName)
             lat = s.location and tonumber(s.location.lat) or nil,
             lon = s.location and tonumber(s.location.lon) or nil,
             isHighwayExit = isExit,
+            lanes = copyLanes(s.lanes),
           }
           prevStreet = sName
           prevOffset = off
@@ -642,6 +662,7 @@ function M.evaluateProgress(maneuvers, sNow, totalM, speedMs, currentHighway, re
     destinations = cur.destinations or '',
     exitNum = cur.exitNum,
     isHighwayExit = cur.isHighwayExit == true or cur.type == 'exit_right' or cur.type == 'exit_left',
+    lanes = cur.lanes,
     distToTurnM = math.floor(distToTurn + 0.5),
     approachWindowM = windowM,
     approachProgress = math.floor(progress * 1000 + 0.5) / 1000,
@@ -1045,6 +1066,7 @@ local function clearLiveRoute()
   state.destinations = ''
   state.exitNum = nil
   state.isHighwayExit = false
+  state.lanes = nil
   state.distToTurnM = 0
   state.approachProgress = 0
   state.remainingM = 0
@@ -1090,25 +1112,39 @@ local function readTelemetry(player)
   end
 
   -- Speed limit & highway class from api.speedLimit() / navgraph
+  local limUnlimited = false
   local api = rawget(_G, 'beamngEarth_api')
   if api and type(api.speedLimit) == 'function' then
     local okL, lim = pcall(api.speedLimit)
-    if okL and type(lim) == 'table' and tonumber(lim.ms) then
-      state.speedLimitKph = math.floor(tonumber(lim.ms) * 3.6 + 0.5)
-      state.speedLimitUnit = lim.unit or 'kmh'
+    if okL and type(lim) == 'table' then
+      limUnlimited = lim.unlimited == true
+      if tonumber(lim.ms) then
+        state.speedLimitKph = math.floor(tonumber(lim.ms) * 3.6 + 0.5)
+        state.speedLimitUnit = lim.unit or 'kmh'
+      else
+        state.speedLimitKph = nil
+      end
+    else
+      state.speedLimitKph = nil
     end
   end
   local okN, ng = pcall(require, 'beamngEarth/navgraph')
-  if okN and ng and type(ng.roadProfileAt) == 'function' then
-    local okP, prof = pcall(ng.roadProfileAt, px, py)
+  if okN and ng and type(ng.speedProfileAt) == 'function' then
+    local pz = player and tonumber(player.z) or 0
+    local okP, prof = pcall(ng.speedProfileAt, px, py, pz)
     if okP and type(prof) == 'table' then
-      state.speedLimitUnlimited = prof.unlimited == true
+      state.speedLimitUnlimited = (prof.unlimited == true) or limUnlimited
       if prof.highway == true then
-        state.currentHighway = 'motorway'
+        state.currentHighway = (type(prof.roadClass) == 'string' and HIGH_CLASS[prof.roadClass]) and prof.roadClass or 'motorway'
       else
-        state.currentHighway = ''
+        state.currentHighway = type(prof.roadClass) == 'string' and prof.roadClass or ''
       end
+    else
+      state.speedLimitUnlimited = limUnlimited
+      state.currentHighway = ''
     end
+  else
+    state.speedLimitUnlimited = limUnlimited
   end
 
   return px, py, speedMs
@@ -1159,6 +1195,7 @@ function M.update(dtReal, anchor, player, clock)
       state.destinations = ev.destinations
       state.exitNum = ev.exitNum
       state.isHighwayExit = ev.isHighwayExit
+      state.lanes = ev.lanes
       state.distToTurnM = ev.distToTurnM
       state.approachWindowM = ev.approachWindowM
       state.approachProgress = ev.approachProgress
@@ -1194,6 +1231,7 @@ function M.update(dtReal, anchor, player, clock)
     state.destinations = ''
     state.exitNum = nil
     state.isHighwayExit = false
+    state.lanes = nil
     state.distToTurnM = math.floor((tonumber(gpsStatus.dist) or 0) + 0.5)
     state.remainingM = math.floor((tonumber(gpsStatus.remaining) or tonumber(gpsStatus.dist) or 0) + 0.5)
     local v = math.max(8.0, speedMs)
@@ -1239,6 +1277,7 @@ function M.update(dtReal, anchor, player, clock)
       if ev then
         state.maneuver = ev.maneuver
         state.streetName = ev.streetName
+        state.lanes = ev.lanes
         state.distToTurnM = ev.distToTurnM
         state.approachWindowM = ev.approachWindowM
         state.approachProgress = ev.approachProgress
@@ -1290,6 +1329,7 @@ function M.hudPayload()
     destinations = state.destinations,
     exitNum = state.exitNum,
     isHighwayExit = state.isHighwayExit,
+    lanes = state.lanes,
     distToTurnM = state.distToTurnM,
     approachWindowM = state.approachWindowM,
     approachProgress = state.approachProgress,
@@ -1356,6 +1396,7 @@ function M._resetForTest()
   state.speedKph = 0
   state.speedLimitKph = nil
   state.speedLimitUnlimited = false
+  state.lanes = nil
   state.currentStreet = ''
   state.currentPlace = ''
   state.currentHighway = ''

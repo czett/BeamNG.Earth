@@ -291,7 +291,14 @@ link.posted = -13.9
 sl = api.speedLimit()
 T.check(sl.ms == 13.9 and sl.mapped == false, 'the class default: not mapped')
 package.loaded['beamngEarth/navgraph'] = { currentGraph = function() return { mph = false } end }
-T.check(api.speedLimit().unit == 'kmh', 'a km/h country')
+sl = api.speedLimit()
+T.check(sl.unit == 'kmh' and sl.unlimited == false, 'a km/h country, posted road is not unlimited')
+link.unlimited = true
+link.posted = -36.11
+sl = api.speedLimit()
+T.check(sl and sl.unlimited == true and sl.unit == 'kmh' and sl.ms == 36.11,
+  'unlimited Autobahn exposes unlimited=true alongside advisory ms')
+link.unlimited = nil
 roadDist = 20
 T.check(api.speedLimit() == nil, 'off the road: nil')
 st.inOurLevel = false

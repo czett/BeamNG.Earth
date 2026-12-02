@@ -163,8 +163,11 @@ function M.speedLimit()
   local raw = tonumber(e.posted)
   local mapped = nil
   if raw then mapped = raw > 0 end
-  return { ms = raw and math.abs(raw) or e.speedLimit, mapped = mapped,
-           unit = g.mph == false and 'kmh' or 'mph' }
+  local ms = raw and math.abs(raw) or e.speedLimit
+  local unlimited = (e.unlimited == true) or (raw == 0) or (e.speedLimit == 0)
+  return { ms = ms, mapped = mapped,
+           unit = g.mph == false and 'kmh' or 'mph',
+           unlimited = unlimited }
 end
 
 -- The weather the world shows now (1.3, has('weather')): { rain = 0..1, snow = 0..1 (how hard it falls where the

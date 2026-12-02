@@ -126,7 +126,11 @@ end
 do
   local steps = {
     { type = 'depart', name = 'A 95', offset = 0, distance = 1200 },
-    { type = 'off ramp', modifier = 'slight right', ref = 'B 472', destinations = 'Sindelsdorf', offset = 1200, distance = 300 },
+    { type = 'off ramp', modifier = 'slight right', ref = 'B 472', destinations = 'Sindelsdorf', offset = 1200, distance = 300,
+      lanes = {
+        { valid = false, indications = { 'straight' } },
+        { valid = true, indications = { 'slight right' } },
+      } },
     { type = 'roundabout', exit = 2, name = 'Hauptstraße', offset = 1500, distance = 250 },
     { type = 'turn', modifier = 'left', name = 'Marktplatz', offset = 1750, distance = 120 },
     { type = 'arrive', name = 'Marktplatz', offset = 1870, distance = 0 },
@@ -134,6 +138,12 @@ do
   local mans = N.extractFromSteps(steps, 'Rathaus')
   T.check(#mans == 4, 'OSRM steps -> 4 maneuvers (depart filtered), got ' .. tostring(#mans))
   T.check(mans[1].type == 'exit_right' and mans[1].isHighwayExit == true and mans[1].streetName == 'B 472 · Sindelsdorf', 'OSRM off ramp -> exit_right')
+  T.check(type(mans[1].lanes) == 'table' and #mans[1].lanes == 2 and mans[1].lanes[1].valid == false
+    and mans[1].lanes[2].valid == true and mans[1].lanes[2].indications[1] == 'slight right',
+    'OSRM step.lanes preserved on maneuver object')
+  local evLane = N.evaluateProgress(mans, 900, 1870, 36, 'motorway')
+  T.check(type(evLane.lanes) == 'table' and #evLane.lanes == 2 and evLane.lanes[2].valid == true,
+    'evaluateProgress exposes active maneuver lanes')
   T.check(mans[2].type == 'roundabout' and mans[2].exitNum == 2 and mans[2].streetName == 'Hauptstraße', 'OSRM roundabout with exitNum=2')
   T.check(mans[3].type == 'turn_left' and mans[3].streetName == 'Marktplatz', 'OSRM turn left')
   T.check(mans[4].type == 'arrive' and mans[4].streetName == 'Rathaus', 'OSRM arrive uses destName')
@@ -349,6 +359,64 @@ do
 
   beamngEarth_turnByTurn = nil
   MR.unhook()
+end
+
+------------------------------------------------------------------------------------------
+-- 9. Live speedProfileAt seam: Autobahn unlimited flag & highway approach window in update()
+------------------------------------------------------------------------------------------
+do
+  N._resetForTest()
+  local origNg = package.loaded['beamngEarth/navgraph']
+  local origApi = rawget(_G, 'beamngEarth_api')
+  local origGps = package.loaded['beamngEarth/gps']
+
+  local profNow = { target = 36.11, unlimited = true, highway = true, roadClass = 'motorway' }
+  local apiLim = { ms = 36.11, unit = 'kmh', unlimited = true }
+  package.loaded['beamngEarth/navgraph'] = {
+    speedProfileAt = function(x, y, z) return profNow end,
+  }
+  beamngEarth_api = {
+    speedLimit = function() return apiLim end,
+  }
+  package.loaded['beamngEarth/gps'] = {
+    currentEnu = function()
+      return {
+        version = 1,
+        x = { 0, 0 },
+        y = { 0, 2000 },
+        cum = { 0, 2000 },
+        progressS = 500,
+        destName = 'München',
+        steps = {
+          { type = 'turn', modifier = 'right', name = 'Ausfahrt', offset = 1500, distance = 300,
+            lanes = { { valid = false, indications = { 'straight' } }, { valid = true, indications = { 'slight right' } } } },
+          { type = 'arrive', name = 'München', offset = 2000, distance = 0 },
+        },
+      }
+    end,
+    status = function() return { managed = false } end,
+  }
+
+  N.update(0.25, nil, { x = 10, y = 20, z = 500, vx = 0, vy = 22, speed = 22 }, 10.0)
+  local p1 = N.hudPayload()
+  T.check(p1.speedLimitUnlimited == true and p1.speedLimitKph == 130 and p1.speedLimitUnit == 'kmh',
+    'update() reads speedProfileAt & api.speedLimit for unlimited Autobahn')
+  T.check(p1.approachWindowM == 1500, 'speedProfileAt highway=true triggers 1500 m approach window even below 100 km/h')
+  T.check(type(p1.lanes) == 'table' and #p1.lanes == 2 and p1.lanes[2].valid == true,
+    'hudPayload() exposes OSRM lanes from active maneuver')
+
+  -- Leaving Autobahn resets unlimited flag and speed limit cleanly
+  profNow = { target = 13.89, unlimited = false, highway = false, roadClass = 'residential' }
+  apiLim = { ms = 13.89, unit = 'kmh', unlimited = false }
+  N.update(0.25, nil, { x = 10, y = 25, z = 500, vx = 0, vy = 10, speed = 10 }, 10.5)
+  local p2 = N.hudPayload()
+  T.check(p2.speedLimitUnlimited == false and p2.speedLimitKph == 50 and p2.approachWindowM == 350,
+    'leaving Autobahn clears speedLimitUnlimited and restores 350 m urban approach window')
+
+  package.loaded['beamngEarth/navgraph'] = origNg
+  beamngEarth_api = origApi
+  package.loaded['beamngEarth/gps'] = origGps
+  N._resetForTest()
 end
 
 T.done('test_turn_by_turn')
