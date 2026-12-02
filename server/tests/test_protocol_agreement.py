@@ -149,7 +149,9 @@ MOD_TO_SERVER = {
              # the edge guard holds the car for its ground (earthd Connection.hold_boost: every core meanwhile)
              "guardHold": F(bool, OPT),
              # the road geotiles the deck guard slows the car for (a bridge's, not in yet): built first (deckspans.py)
-             "deckWait": F((list, dict), OPT)},
+             "deckWait": F((list, dict), OPT),
+             # arc-length progress along the active GPS route (core.lua / earthd.py route_download sliding window)
+             "routeS": F(NUM, OPT)},
     # the download cache (cache.py; additive): the page's size cap (GB, 0 = unlimited), a clear, or
     # neither (fresh usage numbers); always answered with a 'cache'
     "cache": {"capGb": F(NUM, OPT), "clear": F(bool, OPT)},
@@ -227,6 +229,7 @@ MOD_TO_SERVER = {
               "bearing": F(NUM, OPT),    # the GPS (routing.py); bearing: the car's heading, the route starts that way
               "download": F(str, OPT),   # the "Download along route" setting: off / ahead / route (route_download)
               "via": F(list, OPT)},      # [[lat, lon], ...] waypoints on the way (routing.MAX_VIA; GitHub #935)
+    "route_sync": {"points": F((list, dict)), "routeS": F(NUM, OPT), "download": F(str, OPT)},
     "where": {"id": F(int), "lat": F(NUM), "lon": F(NUM), "online": F(bool)},   # the status bar (geocode.py)
     # the 3D map's labels by zoom (map3d.lua; maplabels.py)
     "map_labels": {"id": F(int), "lat": F(NUM), "lon": F(NUM), "zoom": F(NUM), "radius": F(NUM)},
@@ -427,7 +430,8 @@ SERVER_TO_MOD = {
     "ground_ahead": {"anchorId": F(int), "z": F(NUM)},
     # the bridges round the car (deckspans.py; the mod's deck guard, hello.deckGuard): spans [[x0, y0, x1, y1, ...]] in
     # the anchor's world, abut [bits] (1 the first end on the ground, 2 the last), for the disc (cx, cy) r
-    "deck_spans": {"anchorId": F(int), "cx": F(NUM), "cy": F(NUM), "r": F(NUM), "spans": F(list), "abut": F(list)},
+    "deck_spans": {"anchorId": F(int), "cx": F(NUM), "cy": F(NUM), "r": F(NUM), "spans": F(list), "abut": F(list),
+                   "kind": F(list, OPT), "joints": F(list, OPT)},
     # the water near the player (--sea on): tiles [key, x, y, z, size, nx, ny] (seatiles.py), rivers
     # [key, kind, flow m/s, [[x, y, z, width, depth], ...]] (riverlines.py)
     "sea": {"anchorId": F(int), "tiles": F(list), "rivers": F(list)},
@@ -445,7 +449,13 @@ SERVER_TO_MOD = {
                    # a road geotile (key "g17_x_y", hello.roadGeo): its content in the frame [lat, lon] of its centre,
                    # each part {shape, pos, pivot, relief} in data, h its content hash (kept across a server restart),
                    # exact {what: shape}: the parts this anchor shows as their exact variants (slots "x:<what>")
-                   "frame": F(list, OPT), "h": F(str, OPT), "exact": F(dict, OPT)},
+                   "frame": F(list, OPT), "h": F(str, OPT), "exact": F(dict, OPT),
+                   "merge": F(bool, OPT), "b3dmrMatRev": F(int, OPT)},
+    # additive scenery delta upgrade for a fast-lane road geotile (keeps live road/deck/guardrail meshes untouched)
+    "roads_scenery": {"anchorId": F(int), "key": F(str), "path": F(str), "n": F(int),
+                      "merge": F(bool, OPT), "data": F(dict, OPT), "slots": F(dict, OPT),
+                      "frame": F(list, OPT), "h": F(str, OPT), "exact": F(dict, OPT),
+                      "b3dmrMatRev": F(int, OPT)},
     # a road geotile's draped surfaces for an anchor (road mesh, plazas, sidewalks; their colliders), a JSON file
     "roads_skin": {"anchorId": F(int), "key": F(str), "path": F(str), "data": F(dict, OPT), "slots": F(dict, OPT),
                    "swap": F(int, OPT)},
@@ -543,7 +553,7 @@ FUEL_STATION_FIELDS = {
     "pricePerLiter": F(NUM),
 }
 # message types the plain session cannot produce (each has its own session test below)
-EXERCISED_ELSEWHERE = {"far_retex", "roads_tile", "roads_drop",   # roads: needs map data (roads tests)
+EXERCISED_ELSEWHERE = {"far_retex", "roads_tile", "roads_scenery", "roads_drop",   # roads: needs map data (roads tests)
                        "space_clouds",                               # the clouds from space: NASA GIBS (test_spaceclouds)
                        "tunnel_floor",                               # a tunnel at the spot: needs map data
                        "roads_skin", "roads_exact",                  # road geotiles (test_roadgeo)

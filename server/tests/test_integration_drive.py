@@ -1357,7 +1357,7 @@ class _NoFarConnection(earthd.Connection):
     anchor / terrain answers like a cold DEM cache."""
     anchor_delay = 0.0
 
-    def update_far(self):
+    def update_far(self, gate=None, **kwargs):
         pass
 
     async def prepare_anchor(self, msg):

@@ -177,24 +177,24 @@
 *Goal: Make 250+ km/h Autobahn & dense-city driving butter-smooth and repair all 6 verified broken seams before layering new systems.*
 
 #### Agent A1 — Backend Streaming & Route Corridor (`server/`)
-- [ ] **Perf #1:** Upgrade `RespawningPool` in `server/pools.py` to 3 priority tiers (Tier 0 immediate, Tier 1 `navgraph`/1.5–4 km `plan_cell`/guardrail veg with 2.5 s aging guarantee, Tier 2 deferred scenery), and remove hot-loop `inspect.signature()` calls in `server/earthd.py:10758` & `server/roads.py:12970`.
-- [ ] **Perf #3 (Server):** Convert `route_download()` (`server/routeahead.py`, `server/earthd.py:8115-8247`) into a 500 m slice-interleaved sliding window `[routeS, routeS + 4000 m]` and inject `route_xy` directly into `roads.geo_wanted()`, `warm_roads()`, `reach.cells_wanted()`, `deckspans.py`, and `navgraph` lookahead (`min(1200 m, v*15s)`).
-- [ ] **Perf #4 (Server):** Emit additive `roads_scenery` (`merge = true`) delta upgrades in `server/roads.py` / `server/blockworker.py` and `b3dmrMatRev` versioning.
+- [x] **Perf #1:** Upgrade `RespawningPool` in `server/pools.py` to 3 priority tiers (Tier 0 immediate, Tier 1 `navgraph`/1.5–4 km `plan_cell`/guardrail veg with 2.5 s aging guarantee, Tier 2 deferred scenery), and remove hot-loop `inspect.signature()` calls in `server/earthd.py:10758` & `server/roads.py:12970`.
+- [x] **Perf #3 (Server):** Convert `route_download()` (`server/routeahead.py`, `server/earthd.py:8115-8247`) into a 500 m slice-interleaved sliding window `[routeS, routeS + 4000 m]` and inject `route_xy` directly into `roads.geo_wanted()`, `warm_roads()`, `reach.cells_wanted()`, `deckspans.py`, and `navgraph` lookahead (`min(1200 m, v*15s)`).
+- [x] **Perf #4 (Server):** Emit additive `roads_scenery` (`merge = true`) delta upgrades in `server/roads.py` / `server/blockworker.py` and `b3dmrMatRev` versioning.
 
 #### Agent A2 — Lua Frame-Time & Collision Polish (`mod/.../trees.lua`, `roads.lua`, `governor.lua`, `terrainpatch.lua`, `collisionfoci.lua`, `deckguard.lua`)
-- [ ] **Perf #2:** Fix unboxed `roads.requestCollision()` in `trees.lua:1851` & `terrainpatch.lua:152,184`; coalesce ready `deck`/`tunnel`/`walkcol` items before `be:reloadCollision()` + set `AHEAD_LEAD_S = 14`; add `gov:requestQuietSpike()` and scale `RAMP_DOWN_HEAVY` (`60 -> 6–8` frames) for `.ter` swaps.
-- [ ] **Perf #3 (Client):** Send `routeS = gps.progressS()` in `pose` (`core.lua:2034`) + `route_sync` for non-OSRM routes, and raise `deckguard.lua:52` `LOOK_MAX_M` to `1400 m`.
-- [ ] **Perf #4 (Client):** Route `data.b3dmr` through `walkQ` under `governor` and support additive `roads_scenery` (`merge = true`) in `roads.lua` without dropping live road/bridge/guardrail meshes.
-- [ ] **Perf #6:** Add `barrierTileList` in `trees.lua`, single-pass `walkQ` + `O(1)` swap-remove in `roads.lua`, zero-closure `collisionfoci.lua`, hoisted `core.lua` refs, and buffer-reused / throttled `minimaproads.lua` + `turnByTurn.lua` pose pushes.
+- [x] **Perf #2:** Fix unboxed `roads.requestCollision()` in `trees.lua:1851` & `terrainpatch.lua:152,184`; coalesce ready `deck`/`tunnel`/`walkcol` items before `be:reloadCollision()` + set `AHEAD_LEAD_S = 14`; add `gov:requestQuietSpike()` and scale `RAMP_DOWN_HEAVY` (`60 -> 6–8` frames) for `.ter` swaps.
+- [x] **Perf #3 (Client):** Send `routeS = gps.progressS()` in `pose` (`core.lua:2034`) + `route_sync` for non-OSRM routes, and raise `deckguard.lua:52` `LOOK_MAX_M` to `1400 m`.
+- [x] **Perf #4 (Client):** Route `data.b3dmr` through `walkQ` under `governor` and support additive `roads_scenery` (`merge = true`) in `roads.lua` without dropping live road/bridge/guardrail meshes.
+- [x] **Perf #6:** Add `barrierTileList` in `trees.lua`, single-pass `walkQ` + `O(1)` swap-remove in `roads.lua`, zero-closure `collisionfoci.lua`, hoisted `core.lua` refs, and buffer-reused / throttled `minimaproads.lua` + `turnByTurn.lua` pose pushes.
 
 #### Agent A3 — Quick-Win Environment Fixes & Acoustic Polish (`weather.lua`, `ambience.lua`, `locationRadio.lua`, `rumble.lua`, `bridgeAudio.lua`)
-- [ ] **Tunnel & Thunder Fix:** Suppress `bngEarthRain`/`bngEarthSnow` particles and `setGroundWind` inside `ambience.inTunnel()`; implement `msg.thunder` lightning flashes + speed-of-sound delayed thunder.
-- [ ] **Feature #10 (Acoustics):** Build `bridgeAudio.lua` (wheelbase-timed `ba-dum` abutment/expansion-joint thumps + steel-truss hum from `deck_spans`), tunnel FM radio signal fade/static in `locationRadio.lua`, overpass `Level_Under_Bridge_A` pass-by whoosh in `ambience.lua`, and speed-scaled `rumble.lua` + DE Autobahn outer edge `Rüttelstreifen` in `server/navgraph.py`.
+- [x] **Tunnel & Thunder Fix:** Suppress `bngEarthRain`/`bngEarthSnow` particles and `setGroundWind` inside `ambience.inTunnel()`; implement `msg.thunder` lightning flashes + speed-of-sound delayed thunder.
+- [x] **Feature #10 (Acoustics):** Build `bridgeAudio.lua` (wheelbase-timed `ba-dum` abutment/expansion-joint thumps + steel-truss hum from `deck_spans`), tunnel FM radio signal fade/static in `locationRadio.lua`, overpass `Level_Under_Bridge_A` pass-by whoosh in `ambience.lua`, and speed-scaled `rumble.lua` + DE Autobahn outer edge `Rüttelstreifen` in `server/navgraph.py`.
 
 #### Agent A4 — HUD & Career Seam Repairs (`turnByTurn.lua`, `statusbar.lua`, `transportModes.lua`, `speedCameras.lua`, `earthTransportStore.js`)
-- [ ] Fix `turnByTurn.lua:1102` (`ng.roadProfileAt` -> `ng.speedProfileAt`) and `statusbar.lua:51` (`Autobahn ∞` via `unlimited` flag).
-- [ ] Preserve OSRM `step.lanes` in `turnByTurn.lua:538-549`.
-- [ ] Wire `speedCameras.lua` <-> `transportModes.lua` (`deductFine`, `hasActiveJob`, `getActiveJob`, `applyScorePenalty`, `isEmergencyRun`), split `balance` from `totalEarnings`, and expose `bus/regional` + `bus/long` in `earthTransportStore.js`.
+- [x] Fix `turnByTurn.lua:1102` (`ng.roadProfileAt` -> `ng.speedProfileAt`) and `statusbar.lua:51` (`Autobahn ∞` via `unlimited` flag).
+- [x] Preserve OSRM `step.lanes` in `turnByTurn.lua:538-549`.
+- [x] Wire `speedCameras.lua` <-> `transportModes.lua` (`deductFine`, `hasActiveJob`, `getActiveJob`, `applyScorePenalty`, `isEmergencyRun`), split `balance` from `totalEarnings`, and expose `bus/regional` + `bus/long` in `earthTransportStore.js`.
 
 ---
 
