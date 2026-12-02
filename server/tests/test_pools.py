@@ -467,3 +467,51 @@ class TasksPerChildTest(unittest.TestCase):
             self.assertEqual(budget.tasks_per_child(), 0)
         with unittest.mock.patch.dict(os.environ, {"BNGE_TASKS_PER_CHILD": "7"}):
             self.assertEqual(budget.tasks_per_child(), 7)
+
+
+class ThreeTierPoolTest(unittest.TestCase):
+    def test_pause_low_only_pauses_tier2_while_tier1_keeps_moving(self):
+        import time
+        p = pools.RespawningPool("test3", 2, mp_context=SPAWN)
+        try:
+            self.assertEqual(p.submit_high(abs, -1).result(timeout=30), 1)
+            p.pause_low("hw")
+            low_fut = p.submit_low(abs, -99)
+            mid_fut = p.submit_mid(abs, -42)
+            self.assertEqual(mid_fut.result(timeout=30), 42)
+            time.sleep(0.2)
+            self.assertFalse(low_fut.done(), "Tier 2 must stay paused under pause_low")
+            p.resume_low("hw")
+            self.assertEqual(low_fut.result(timeout=30), 99)
+        finally:
+            p.shutdown()
+
+    def test_tier1_guaranteed_worker_and_aging_promotion(self):
+        import time
+        with unittest.mock.patch.object(pools.RespawningPool, "MID_AGING_S", 0.3):
+            p = pools.RespawningPool("test3-age", 1, mp_context=SPAWN)
+            try:
+                self.assertEqual(p.submit(abs, -1).result(timeout=30), 1)
+                busy = [p.submit(time.sleep, 0.4) for _ in range(3)]
+                m1 = p.submit_mid(abs, -10)
+                m2 = p.submit_mid(abs, -20)
+                time.sleep(0.1)
+                # m1 is immediately handed over (_mid_active == 1), m2 waits until aging >= 0.3 s
+                self.assertTrue(m1.running() or m1.done())
+                self.assertEqual(m1.result(timeout=30), 10)
+                self.assertEqual(m2.result(timeout=30), 20)
+                for f in busy:
+                    f.result(timeout=30)
+                self.assertGreaterEqual(p.mid_promotions, 1)
+            finally:
+                p.shutdown()
+
+    def test_submit_tier_and_lazy_mid(self):
+        p = pools.RespawningPool("test3-api", 1, mp_context=SPAWN)
+        try:
+            self.assertEqual(p.submit_tier(0, abs, -3).result(timeout=30), 3)
+            self.assertEqual(p.submit_tier(1, abs, -4).result(timeout=30), 4)
+            self.assertEqual(p.submit_tier(2, abs, -5).result(timeout=30), 5)
+            self.assertEqual(p.submit_mid_lazy(sorted, lambda: (([3, 1, 2],), {})).result(timeout=30), [1, 2, 3])
+        finally:
+            p.shutdown()

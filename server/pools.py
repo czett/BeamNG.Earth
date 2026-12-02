@@ -286,9 +286,16 @@ class RespawningPool:
         # (its own lock: a future cancelled by _renew's shutdown runs _done in that thread, under self._lock)
         self._count_lock = threading.Lock()
         self.workers = getattr(self._pool, "_max_workers", None) or 1
-        # submit_low's jobs: given to the processes only while fewer than `workers` jobs are in flight, or when none of
-        # them is (one at a time beside the rest); a thread of its own hands them over (the done callbacks may run
-        # under self._lock: _renew)
+        # submit_mid's jobs (Tier 1: navgraph, 1.5-4 km plan_cell, guardrail veg): never hard-paused by pause_low;
+        # guaranteed at least 1 active worker or MID_AGING_S aging promotion to Tier 0.
+        self._mid, self._mid_active = collections.deque(), 0
+        self._mid_cv = threading.Condition()
+        self._mid_thread = None
+        self.mid_promotions = 0
+        # submit_low's jobs (Tier 2: deferred scenery upgrades & distant props): paused by pause_low during bursts,
+        # given to the processes only while fewer than `workers` jobs are in flight, or when none of them is
+        # (one at a time beside the rest); a thread of its own hands them over (the done callbacks may run under
+        # self._lock: _renew)
         self._low, self._low_active = collections.deque(), 0
         self._low_pauses = set()
         self._low_resume_at = 0.0
@@ -337,14 +344,15 @@ class RespawningPool:
 
     LOW_COOLDOWN_S = 2.5
     PAUSE_HYSTERESIS_S = 1.5
+    MID_AGING_S = 2.5
 
     def pause_low(self, key):
-        """Pause low-priority queue dispatch while `key` holds a high-priority lease."""
+        """Pause Tier 2 (low-priority) queue dispatch while `key` holds a burst lease. Tier 1 (mid) is never paused."""
         with self._low_cv:
             self._low_pauses.add(key)
 
     def resume_low(self, key, hysteresis_s=0.0):
-        """Release a low-priority pause lease for `key` and wake the dispatcher."""
+        """Release a Tier 2 pause lease for `key` and wake the dispatcher."""
         with self._low_cv:
             was_paused = bool(self._low_pauses)
             self._low_pauses.discard(key)
@@ -355,7 +363,7 @@ class RespawningPool:
                 self._low_cv.notify_all()
 
     def is_low_paused(self, prefix=None):
-        """Whether low-priority dispatch is currently paused (optionally matching key or tuple prefix)."""
+        """Whether Tier 2 (low-priority) dispatch is currently paused (optionally matching key or tuple prefix)."""
         with self._low_cv:
             if prefix is None:
                 return bool(self._low_pauses)
@@ -363,12 +371,34 @@ class RespawningPool:
                        for k in self._low_pauses)
 
     def submit(self, fn, *args, **kwargs):
+        """Tier 0 (highest, never paused): deck_first, forward fast_lane, immediate plan_cell."""
         self._last_high_at = time.monotonic()
         return self._submit_raw(fn, args, kwargs)
 
-    def _submit_raw(self, fn, args, kwargs):
+    def submit_high(self, fn, *args, **kwargs):
+        """Explicit alias for Tier 0 submit()."""
+        return self.submit(fn, *args, **kwargs)
+
+    def submit_tier(self, tier, fn, *args, **kwargs):
+        """Submit a job at priority tier 0 (high), 1 (mid, never hard-paused), or 2 (low, pauseable)."""
+        if tier <= 0:
+            return self.submit(fn, *args, **kwargs)
+        if tier == 1:
+            return self.submit_mid(fn, *args, **kwargs)
+        return self.submit_low(fn, *args, **kwargs)
+
+    def submit_tier_lazy(self, tier, fn, make_args):
+        """Lazy-argument variant of submit_tier for tier 0, 1, or 2."""
+        if tier <= 0:
+            args, kwargs = make_args()
+            return self.submit(fn, *args, **kwargs)
+        if tier == 1:
+            return self.submit_mid_lazy(fn, make_args)
+        return self.submit_low_lazy(fn, make_args)
+
+    def _submit_raw(self, fn, args, kwargs, front=False):
         if self.tasks_per_child:
-            fut = self._queue_gen(fn, args, kwargs)     # (running once handed to a process: result_running, _watch)
+            fut = self._queue_gen(fn, args, kwargs, front=front)     # (running once handed to a process: result_running, _watch)
         else:
             fut = self._to_pool(fn, args, kwargs)
         with self._count_lock:
@@ -385,15 +415,21 @@ class RespawningPool:
         if self.hung_s:
             with self._live_lock:
                 self._live.pop(_fut, None)
+        if getattr(self, "_mid", None):
+            with self._mid_cv:
+                self._mid_cv.notify()
         if self._low:
             with self._low_cv:
                 self._low_cv.notify()
 
-    def _queue_gen(self, fn, args, kwargs):
+    def _queue_gen(self, fn, args, kwargs, front=False):
         """tasks_per_child's submit: a future of our own, the job in _gen until _gen_loop hands it over."""
         outer = concurrent.futures.Future()
         with self._gen_cv:
-            self._gen.append((outer, fn, args, kwargs))
+            if front:
+                self._gen.appendleft((outer, fn, args, kwargs))
+            else:
+                self._gen.append((outer, fn, args, kwargs))
             if self._gen_thread is None:
                 self._gen_thread = threading.Thread(target=self._gen_loop, daemon=True, name=f"{self.name}-gen")
                 self._gen_thread.start()
@@ -475,12 +511,83 @@ class RespawningPool:
         else:
             outer.set_result(inner.result())
 
+    def submit_mid(self, fn, *args, **kwargs):
+        """Tier 1 (mid-priority, never hard-paused): navgraph, 1.5-4 km plan_cell, guardrail veg.
+        Guaranteed at least 1 active job beside Tier 0 or MID_AGING_S (2.5 s) aging promotion to Tier 0."""
+        return self._queue_mid(fn, args, kwargs, None)
+
+    def submit_mid_lazy(self, fn, make_args):
+        """submit_mid with fn's arguments built at handover: make_args() -> (args, kwargs)."""
+        return self._queue_mid(fn, (), {}, make_args)
+
+    def _queue_mid(self, fn, args, kwargs, make_args):
+        outer = concurrent.futures.Future()
+        now = time.monotonic()
+        with self._mid_cv:
+            self._mid.append((now, outer, fn, args, kwargs, make_args))
+            if self._mid_thread is None:
+                self._mid_thread = threading.Thread(target=self._mid_loop, daemon=True, name=f"{self.name}-mid")
+                self._mid_thread.start()
+            self._mid_cv.notify()
+        return outer
+
+    def _mid_can_run(self, now=None):
+        if not self._mid:
+            return False
+        if self._mid_active == 0:
+            return True
+        if self.inflight < self.workers:
+            return True
+        now = time.monotonic() if now is None else now
+        enqueued_at = self._mid[0][0]
+        return (now - enqueued_at) >= self.MID_AGING_S
+
+    def _mid_loop(self):
+        while True:
+            with self._mid_cv:
+                while not self._mid_can_run():
+                    timeout = 1.0
+                    if self._mid:
+                        rem = self.MID_AGING_S - (time.monotonic() - self._mid[0][0])
+                        timeout = min(timeout, max(0.02, rem))
+                    self._mid_cv.wait(timeout=timeout)
+                enqueued_at, outer, fn, args, kwargs, make_args = self._mid.popleft()
+                if not outer.set_running_or_notify_cancel():
+                    continue
+                aged = (time.monotonic() - enqueued_at) >= self.MID_AGING_S
+                if aged:
+                    self.mid_promotions = getattr(self, "mid_promotions", 0) + 1
+                self._mid_active += 1
+            try:
+                if make_args is not None:
+                    args, kwargs = make_args()
+                inner = self._submit_raw(fn, args, kwargs, front=aged)
+            except BaseException as e:
+                with self._mid_cv:
+                    self._mid_active -= 1
+                    self._mid_cv.notify()
+                outer.set_exception(e)
+                continue
+            inner.add_done_callback(lambda f, o=outer: self._mid_done(f, o))
+
+    def _mid_done(self, inner, outer):
+        with self._mid_cv:
+            self._mid_active -= 1
+            self._mid_cv.notify()
+        if self._low and not getattr(self, "_mid", None):
+            with self._low_cv:
+                self._low_cv.notify()
+        if inner.cancelled():
+            outer.set_exception(concurrent.futures.CancelledError())
+        elif inner.exception() is not None:
+            outer.set_exception(inner.exception())
+        else:
+            outer.set_result(inner.result())
+
     def submit_low(self, fn, *args, **kwargs):
-        """submit for work that may wait for the rest (the road processes' trees beside their road tiles: first come
-        first served, ~120 trees geotiles of ~11 s took the four road processes from ~50 road geotiles, and on a first
-        visit the roads were never ahead of a car at 100 mph, nyc_speed.py --cold 2026-11-02): the job goes to the
-        processes when one is free of the other jobs, or when no low job runs (never starved). Its future is running
-        once handed over (result_running)."""
+        """Tier 2 (lowest, pauseable during bursts): deferred scenery upgrades and distant props.
+        When not paused by pause_low, handed over when a worker is free (reserving half during Tier 0 cooldown)
+        or one at a time when no other Tier 2 job is active and no Tier 1 job is waiting."""
         return self._queue_low(fn, args, kwargs, None)
 
     def submit_low_lazy(self, fn, make_args):
@@ -500,6 +607,8 @@ class RespawningPool:
 
     def _low_can_run(self):
         if not self._low or self._low_pauses:
+            return False
+        if getattr(self, "_mid", None):
             return False
         if time.monotonic() < getattr(self, "_low_resume_at", 0.0):
             return False
@@ -722,6 +831,13 @@ class RespawningPool:
         return True
 
     def shutdown(self, wait=True, *, cancel_futures=False):
+        if cancel_futures:
+            with self._mid_cv:
+                while self._mid:
+                    self._mid.popleft()[1].cancel()
+            with self._low_cv:
+                while self._low:
+                    self._low.popleft()[0].cancel()
         if self.tasks_per_child:            # (its own queue: cancelled, or handed over and finished first, as asked)
             with self._gen_cv:
                 if cancel_futures:

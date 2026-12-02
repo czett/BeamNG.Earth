@@ -12566,12 +12566,13 @@ def _high_speed_t(speed):
     return min(1.0, (speed - HIGH_SPEED_MS) / (HIGH_SPEED_FULL_MS - HIGH_SPEED_MS))
 
 
-def geo_wanted(frame, x, y, vx=0.0, vy=0.0, tree=None):
+def geo_wanted(frame, x, y, vx=0.0, vy=0.0, tree=None, route_xy=None):
     """wanted_tiles for geotiles (their quads in frame's world): those within SEND_M (narrowed to SEND_NEAR_FAST_M
     above HIGH_SPEED_MS), and at FAST_MS or more those within CORRIDOR_M (CORRIDOR_FAST_M at highway speed) of the
     path ahead (up to LEAD_S..LEAD_S_FAST of driving, LEAD_MAX_M at most). {(gx, gy): m from (x, y)}. tree: the
     car's time-to-reach tree (reach.Tree): the path ahead is the roads it is likely to take (reach.P_WANT), not a
-    straight line (m: its ETA at the car's speed)."""
+    straight line (m: its ETA at the car's speed). route_xy: planned GPS route in anchor ENU ((k, 2)) injected
+    directly so curved corridors stay covered even when `tree` drops out or stops short."""
     import geotiles
     s = math.hypot(vx, vy)
     ht = _high_speed_t(s)
@@ -12582,10 +12583,23 @@ def geo_wanted(frame, x, y, vx=0.0, vy=0.0, tree=None):
     lead = min(LEAD_MAX_M, s * lead_s)
     if s < FAST_MS or lead <= disc_r:
         return want
+    r_pts = None
+    if route_xy is not None and len(route_xy) >= 2:
+        import routeahead
+        r_pts = routeahead.corridor_points_xy(route_xy, x, y, lead, step_m=TILE / 2)
     if tree is not None:
         for k, got in tree.geotile_keys(frame, corridor_m, horizon=lead / s).items():
             if got[1]:
                 want.setdefault(k, got[2] * s)
+        if r_pts:
+            for px, py, d_along in r_pts:
+                for a, b, _dd in geotiles.tiles_near(frame, px, py, corridor_m):
+                    want.setdefault((a, b), d_along)
+        return want
+    if r_pts:
+        for px, py, d_along in r_pts:
+            for a, b, _dd in geotiles.tiles_near(frame, px, py, corridor_m):
+                want.setdefault((a, b), d_along)
         return want
     ux, uy = vx / s, vy / s
     d = 0.0
@@ -12775,7 +12789,7 @@ class GeoTracker:
         return geotiles.quad_dist(geotiles.quad(self.frame, *key), *at) > SEND_M + TILE
 
     def on_pose(self, conn, aid, x, y, loop, build, vel=(0.0, 0.0), ground_busy=False, view=None, foci=(),
-                frame=None, tree=None):
+                frame=None, tree=None, route_xy=None):
         """tree: the car's time-to-reach tree (reach.Tree; None: the straight corridor and distance order): the tiles
         along the roads it is likely to take wanted ahead, all of them built in the order of their time to reach."""
         import geotiles
@@ -12805,9 +12819,10 @@ class GeoTracker:
         corridor_m = CORRIDOR_M + (CORRIDOR_FAST_M - CORRIDOR_M) * ht
         lead_s = LEAD_S + (LEAD_S_FAST - LEAD_S) * ht
         import reach
+        import routeahead
         if s < reach.MIN_V:     # (the tree from reach.MIN_V up: below FAST_MS it orders the tiles round the car)
             tree = None
-        car = geo_wanted(frame, x, y, vx, vy, tree)
+        car = geo_wanted(frame, x, y, vx, vy, tree, route_xy=route_xy)
         tkeys = tree.geotile_keys(frame, corridor_m, horizon=max(min(LEAD_MAX_M, s * lead_s), reach.HORIZON_MIN_M)
                                   / s) if tree is not None else {}
         self.tree_on = tree is not None
@@ -12828,6 +12843,7 @@ class GeoTracker:
         if len(wa) > 4 * len(wanted) + 256:
             self.wanted_at = {k: t for k, t in wa.items() if now - t <= 60.0}
         deck_first = getattr(self, "deck_first", None) or ()
+        has_route = route_xy is not None and len(route_xy) >= 2
         if ground_busy:
             disc_r = SEND_M + (SEND_NEAR_FAST_M - SEND_M) * ht
             start = {(a, b) for a, b, _ in geotiles.tiles_near(frame, x, y, disc_r)}
@@ -12841,8 +12857,12 @@ class GeoTracker:
                     elif d_car <= busy_reach:
                         q = geotiles.quad(frame, *k)
                         cx, cy = float(np.mean(q[:, 0])), float(np.mean(q[:, 1]))
-                        along = (cx - x) * ux + (cy - y) * uy
-                        side = abs((cx - x) * uy - (cy - y) * ux)
+                        rs = routeahead.along_side_route(route_xy, x, y, cx, cy) if has_route else None
+                        if rs is not None:
+                            along, side = rs
+                        else:
+                            along = (cx - x) * ux + (cy - y) * uy
+                            side = abs((cx - x) * uy - (cy - y) * ux)
                         if along >= -TILE / 2 and (side <= corridor_m or (k in tkeys and tkeys[k][1])):
                             start.add(k)
             start |= (set(deck_first) & wanted)
@@ -12903,24 +12923,29 @@ class GeoTracker:
                         return (0, reach.order_key(got[2], got[3], got[4], s, build_s) * s)
                     q = geotiles.quad(frame, *k)
                     cx, cy = float(np.mean(q[:, 0])), float(np.mean(q[:, 1]))
-                    along = ((cx - x) * vx + (cy - y) * vy) / s
+                    rs = routeahead.along_side_route(route_xy, x, y, cx, cy) if has_route else None
+                    if rs is not None:
+                        along, side = rs
+                    else:
+                        along = ((cx - x) * vx + (cy - y) * vy) / s
+                        side = abs(((cx - x) * vy - (cy - y) * vx) / s)
                     if along < -TILE / 2:
                         return (0, (d * SIDE_PENALTY + LEAD_MAX_M) + reach.LATE_S * 2 * s)
-                    side = abs(((cx - x) * vy - (cy - y) * vx) / s)
                     if s > HIGH_SPEED_MS and along <= max(SEND_M, s * NEAR_PROTECT_S) and side <= corridor_m:
                         return (0, max(0.0, along) + max(0.0, side - TILE / 2) * SIDE_PENALTY)
                     return (0, reach.order_key(max(0.0, along) / s, 1.0, max(0.0, side - TILE / 2), s, build_s) * s)
-                if s >= FAST_MS:        # (ahead first: the corridor's distance along the path)
+                if s >= FAST_MS:        # (ahead first: the corridor's distance along the route or heading)
                     q = geotiles.quad(frame, *k)
                     cx, cy = float(np.mean(q[:, 0])), float(np.mean(q[:, 1]))
-                    along = ((cx - x) * vx + (cy - y) * vy) / s
+                    rs = routeahead.along_side_route(route_xy, x, y, cx, cy) if has_route else None
+                    if rs is not None:
+                        along, side = rs
+                    else:
+                        along = ((cx - x) * vx + (cy - y) * vy) / s
+                        side = abs(((cx - x) * vy - (cy - y) * vx) / s)
                     if along < -TILE / 2:
                         d = d * SIDE_PENALTY + LEAD_MAX_M
                     else:
-                        # (by the distance along the path, a tile off the corridor later by how far off it is: by
-                        # their plain distance the sides within SEND_M all came before the corridor beyond it, and
-                        # at 500 mph the car outran its road tiles, 0 m of them ahead, Indianapolis 2026-10-30)
-                        side = abs(((cx - x) * vy - (cy - y) * vx) / s)
                         side_pen = SIDE_PENALTY * (1.0 + ht)
                         d = max(0.0, along) + max(0.0, side - corridor_m) * side_pen
                 return (0, d)
@@ -12964,17 +12989,37 @@ class GeoTracker:
         if self.retry:
             self.retry = {k: t for k, t in self.retry.items() if t > now}
 
+    _BUILD_N_ARGS_CACHE = {}
+
     @staticmethod
     def _build_n_args(build):
+        if build is None:
+            return 6
+        fn_ref = getattr(build, "__func__", build)
+        is_bound = getattr(build, "__self__", None) is not None
+        try:
+            cache_key = (fn_ref, is_bound)
+            cached = GeoTracker._BUILD_N_ARGS_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
+        except TypeError:
+            cache_key = None
         try:
             sig = inspect.signature(build)
         except (TypeError, ValueError):
-            return 6
-        params = list(sig.parameters.values())
-        if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params):
-            return 8
-        return sum(1 for p in params if p.kind in (inspect.Parameter.POSITIONAL_ONLY,
-                                                   inspect.Parameter.POSITIONAL_OR_KEYWORD))
+            n = 6
+        else:
+            params = list(sig.parameters.values())
+            if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params):
+                n = 8
+            else:
+                n = sum(1 for p in params if p.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                                                        inspect.Parameter.POSITIONAL_OR_KEYWORD))
+        if cache_key is not None:
+            if len(GeoTracker._BUILD_N_ARGS_CACHE) > 128:
+                GeoTracker._BUILD_N_ARGS_CACHE.clear()
+            GeoTracker._BUILD_N_ARGS_CACHE[cache_key] = n
+        return n
 
     def _dispatch_pending(self, now=None):
         pend = getattr(self, "_pending", None)
@@ -13096,7 +13141,9 @@ class GeoTracker:
                 c, ex = None, {}
                 unchanged_replace = True
         if c is not None:
+            import blockworker
             replaced_content = replacing and key in self.sent
+            additive_upgrade = bool(upgrade and not again and replaced_content)
             path, n, info = c[0], c[1], c[2]
             self.sent.add(key)
             if fast_lane:
@@ -13104,23 +13151,51 @@ class GeoTracker:
             else:
                 self.fast_sent.discard(key)
             self.info[key] = info
-            self.shown.pop(key, None)
+            if additive_upgrade:
+                # Preserve existing shown entries for live non-scenery meshes (deck, tunnel, rail, barrier).
+                shown_tile = self.shown.get(key)
+                if shown_tile:
+                    for w in blockworker.SCENERY_PART_WHATS:
+                        shown_tile.pop(w, None)
+            else:
+                self.shown.pop(key, None)
             self.stats["content"] += 1
-            m = {"type": "roads_tile", "anchorId": aid, "key": gkey, "path": path, "n": n,
-                 "frame": list(geotiles.centre(*key)), "h": info.get("h")}
-            data = staging.inline_from(pre, out_dir, path)
-            if data is not None:
-                m["data"] = data
-            if ex:                      # (the parts this anchor needs exact: the mod loads those, not the base)
-                m["exact"] = dict(ex)
-            if pool is not None:
-                import blockworker
-                names = blockworker.geo_names(gkey)
-                files = {w: n_ for w, n_ in names.items() if w not in ("json", "inputs") and w not in ex}
-                files.update({f"x:{w}": os.path.basename(p) for w, p in ex.items()})
-                slots = pool(conn, files)
-                if slots:
-                    m["slots"] = slots
+            if additive_upgrade:
+                sc = res.get("scenery")
+                sc_path = sc[0] if sc else path
+                m = {"type": "roads_scenery", "merge": True, "anchorId": aid, "key": gkey, "path": sc_path, "n": n,
+                     "frame": list(geotiles.centre(*key)), "h": info.get("h")}
+                data = staging.inline_from(pre, out_dir, sc_path)
+                if data is not None:
+                    if not sc and isinstance(data, dict):
+                        data = blockworker.scenery_delta_data(data)
+                    m["data"] = data
+                ex_send = {w: p for w, p in ex.items() if w in blockworker.SCENERY_PART_WHATS}
+                if ex_send:
+                    m["exact"] = ex_send
+                if pool is not None:
+                    names = blockworker.geo_names(gkey)
+                    files = {w: n_ for w, n_ in names.items()
+                             if w in blockworker.SCENERY_PART_WHATS and w not in ex_send}
+                    files.update({f"x:{w}": os.path.basename(p) for w, p in ex_send.items()})
+                    slots = pool(conn, files)
+                    if slots:
+                        m["slots"] = slots
+            else:
+                m = {"type": "roads_tile", "anchorId": aid, "key": gkey, "path": path, "n": n,
+                     "frame": list(geotiles.centre(*key)), "h": info.get("h")}
+                data = staging.inline_from(pre, out_dir, path)
+                if data is not None:
+                    m["data"] = data
+                if ex:                      # (the parts this anchor needs exact: the mod loads those, not the base)
+                    m["exact"] = dict(ex)
+                if pool is not None:
+                    names = blockworker.geo_names(gkey)
+                    files = {w: n_ for w, n_ in names.items() if w not in ("json", "inputs") and w not in ex}
+                    files.update({f"x:{w}": os.path.basename(p) for w, p in ex.items()})
+                    slots = pool(conn, files)
+                    if slots:
+                        m["slots"] = slots
             if self.swap is not None and replacing:
                 self.swap_held.append((conn, m))    # (a tile the mod has: its content after the swap's commit)
                 held_content = True
@@ -13181,11 +13256,11 @@ class GeoTracker:
 
 
 def _geo_inline_paths(res):
-    """The session files a road geotile build made that go inside their messages: its content's and its skin's."""
+    """The session files a road geotile build made that go inside their messages: its content's, skin's and scenery delta's."""
     if not isinstance(res, dict):
         return []
-    c, sk = res.get("content"), res.get("skin")
-    return [c[0] if c else None, sk[0] if sk else None]
+    c, sk, sc = res.get("content"), res.get("skin"), res.get("scenery")
+    return [c[0] if c else None, sk[0] if sk else None, sc[0] if sc else None]
 
 
 def _unwrap(res):
@@ -13291,7 +13366,8 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                rail_mesh=None, garage_sound=(), wells=(), guardrail_rows=None, custom_entries=None, decals=True,
                bld_none=False, barrier_mesh=None, barrier_chunks=(), turbines=(), signs=None, towns=None,
                walk_ground=None, speed_traps=(), bus_col=None,
-               de_streets=None, de_shops=None, de_faces=None, de_speed_cameras=(), de_roadworks=()):
+               de_streets=None, de_shops=None, de_faces=None, de_speed_cameras=(), de_roadworks=(),
+               b3dmr_mat_rev=None):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -13441,6 +13517,10 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
         data["fuel"] = fuel
     if custom_entries:              # buildings.road_tile's 3dmr.eu models (ours), [{shape, pos}]
         data["b3dmr"] = custom_entries
+        if b3dmr_mat_rev is None:
+            import threedmr
+            b3dmr_mat_rev = threedmr.materials_rev_for_out(out_dir, custom_entries)
+        data["b3dmrMatRev"] = int(b3dmr_mat_rev)
     if de_streets is not None:
         x0, y0, _, _ = tile_bbox(tx, ty)
         shape = shape_files(aid, tx, ty)["destreets"]

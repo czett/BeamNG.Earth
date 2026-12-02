@@ -2430,3 +2430,37 @@ class DownloadTlsTest(unittest.TestCase):
                 mock.patch.object(threedmr.urllib.request, "urlopen", urlopen):
             self.assertEqual(threedmr._urllib_fetch("https://3dmr.eu/api/search/0/0/100", 5), b"[1, 2]")
         self.assertEqual(seen, [ctx])
+
+
+class B3dmrMatRevTest(unittest.TestCase):
+    def test_write_tile_emits_b3dmrMatRev_and_tracks_materials_changes(self):
+        import roads
+        import threedmr
+
+        with tempfile.TemporaryDirectory() as user_dir:
+            mod_dir = os.path.join(user_dir, *threedmr.MOD_MATERIALS_REL)
+            os.makedirs(mod_dir, exist_ok=True)
+            out_dir = os.path.join(user_dir, "temp", "beamngEarth", "sess1")
+            os.makedirs(out_dir, exist_ok=True)
+
+            mat_path = os.path.join(mod_dir, threedmr.MATERIALS_FILE)
+            with open(mat_path, "w") as f:
+                json.dump({"threedmr_1": {"name": "threedmr_1"}}, f)
+            rev1 = threedmr.materials_rev_for_out(out_dir)
+
+            entries = [{"shape": "/temp/beamngEarth/sess1/threedmr_1.cdae", "pos": [1.0, 2.0, 0.0]}]
+            vfs_path, _n = roads.write_tile(out_dir, "/temp/beamngEarth/sess1", 1, 0, 0, [], custom_entries=entries)
+            with open(os.path.join(out_dir, os.path.basename(vfs_path))) as f:
+                tile_data = json.load(f)
+            self.assertEqual(tile_data["b3dmr"], entries)
+            self.assertEqual(tile_data["b3dmrMatRev"], rev1)
+
+            # Updating three_dmr.materials.json bumps b3dmrMatRev
+            with open(mat_path, "w") as f:
+                json.dump({"threedmr_1": {"name": "threedmr_1"}, "threedmr_2": {"name": "threedmr_2"}}, f)
+            rev2 = threedmr.materials_rev_for_out(out_dir)
+            self.assertNotEqual(rev1, rev2)
+            vfs_path2, _ = roads.write_tile(out_dir, "/temp/beamngEarth/sess1", 1, 0, 1, [], custom_entries=entries)
+            with open(os.path.join(out_dir, os.path.basename(vfs_path2))) as f:
+                tile_data2 = json.load(f)
+            self.assertEqual(tile_data2["b3dmrMatRev"], rev2)

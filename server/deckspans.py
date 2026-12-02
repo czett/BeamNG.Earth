@@ -217,23 +217,35 @@ class Spans:
         return last is None or last[0] != aid or math.hypot(x - last[1], y - last[2]) >= MOVE_M \
             or now - last[3] >= EVERY_S
 
-    def keys_near(self, frame, x, y, r):
+    def keys_near(self, frame, x, y, r, route_xy=None):
         import geotiles
         import mapcells
         lla = geotiles.world_to_geodetic(frame, np.array([[float(x), float(y), 0.0]]))
         la, lo = float(lla[0][0]), float(lla[1][0])
+        cos_la = max(0.05, dmath.cos(math.radians(la)))
         dla = r / 111320.0
-        dlo = r / (111320.0 * max(0.05, dmath.cos(math.radians(la))))
-        return sorted(mapcells.cells_for_bbox(la - dla, lo - dlo, la + dla, lo + dlo), key=str)
+        dlo = r / (111320.0 * cos_la)
+        disc_keys = sorted(mapcells.cells_for_bbox(la - dla, lo - dlo, la + dla, lo + dlo), key=str)
+        if route_xy is not None and len(route_xy) >= 2:
+            import routeahead
+            r_pts = routeahead.corridor_points_xy(route_xy, x, y, r, step_m=400.0)
+            if r_pts:
+                xy_arr = np.array([[p[0], p[1], 0.0] for p in r_pts], dtype=np.float64)
+                r_lla = geotiles.world_to_geodetic(frame, xy_arr)
+                pad_la = CELL_MARGIN_M / 111320.0
+                pad_lo = CELL_MARGIN_M / (111320.0 * cos_la)
+                r_keys = mapcells.cells_near_points(np.asarray(r_lla[0]), np.asarray(r_lla[1]), pad_la, pad_lo)
+                return list(dict.fromkeys(list(r_keys) + disc_keys))
+        return disc_keys
 
-    def make(self, aid, frame, x, y, radius=RADIUS_M):
+    def make(self, aid, frame, x, y, radius=RADIUS_M, route_xy=None):
         """The message for the car at (x, y) of anchor aid (a worker thread), or None: nothing new to send (the same
         spans round the same place)."""
         t0 = time.perf_counter()
         self.last = (aid, x, y, time.monotonic())
         if aid != self.aid:
             self.aid, self.cells = aid, {}
-        keys = self.keys_near(frame, x, y, radius + CELL_MARGIN_M)
+        keys = self.keys_near(frame, x, y, radius + CELL_MARGIN_M, route_xy=route_xy)
         want = {str(k) for k in keys}
         for sk in [sk for sk in self.cells if sk not in want]:
             del self.cells[sk]

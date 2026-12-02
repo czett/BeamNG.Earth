@@ -523,10 +523,12 @@ class GeoTrackerFastLaneTest(unittest.TestCase):
 
         changed_gkey = geotiles.key(*changed_key)
         unchanged_gkey = geotiles.key(*unchanged_key)
-        changed_msgs = [m["type"] for m in conn.sent if m.get("key") == changed_gkey]
+        changed_list = [m for m in conn.sent if m.get("key") == changed_gkey]
+        changed_msgs = [m["type"] for m in changed_list]
         unchanged_msgs = [m["type"] for m in conn.sent if m.get("key") == unchanged_gkey]
-        # Changed tile: roads_tile AND roads_skin MUST be sent even though skin hash "s_same" matched
-        self.assertEqual(changed_msgs, ["roads_tile", "roads_skin"])
+        # Changed tile: additive roads_scenery (merge=True) AND roads_skin MUST be sent even though skin hash "s_same" matched
+        self.assertEqual(changed_msgs, ["roads_scenery", "roads_skin"])
+        self.assertTrue(changed_list[0].get("merge"))
         # Unchanged tile: neither roads_tile nor roads_skin is resent, and removed from fast_sent & redo
         self.assertEqual(unchanged_msgs, [])
         self.assertNotIn(unchanged_key, tr.fast_sent)
@@ -889,6 +891,185 @@ class QuickBaseRoadPaintTest(unittest.TestCase):
         out_full = surface.paint_roads(dirt, lat, lon, [fm_default], sq, quick=False)
         self.assertEqual(int((out_quick[:, 10] == surface.ASPHALT).sum()),
                          int((out_full[:, 10] == surface.ASPHALT).sum()))
+
+
+class PhaseA1PerfFixesTest(unittest.TestCase):
+    def test_navgraph_and_warm_roads_use_tier1_and_never_freeze_under_pause_low(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = earthd.Server(tmp, os.path.join(tmp, "cache"), imagery=None, road_pool=None, grading=True)
+            try:
+                anchor = s.new_anchor(47.855, 11.405)
+                s.anchors[anchor.id] = anchor
+                s.speed = earthd.HIGH_SPEED_WARM_V + 20.0
+                s.mapdata = types.SimpleNamespace()
+                class _Conn:
+                    roads = types.SimpleNamespace(building={(0, 0)}, building_low=set(), deck_first=set())
+
+                s.connections.add(_Conn())
+
+                class _ThreeTierSpy:
+                    def __init__(self, res):
+                        self.calls = []
+                        self._res = res
+                        self.paused = False
+
+                    def pause_low(self, _k):
+                        self.paused = True
+
+                    def is_low_paused(self, _p=None):
+                        return self.paused
+
+                    def submit(self, fn, *args, **kwargs):
+                        self.calls.append(("tier0", fn))
+                        from concurrent.futures import Future
+                        f = Future()
+                        f.set_result(self._res)
+                        return f
+
+                    def submit_mid(self, fn, *args, **kwargs):
+                        self.calls.append(("tier1", fn))
+                        from concurrent.futures import Future
+                        f = Future()
+                        f.set_result(self._res)
+                        return f
+
+                    def submit_low(self, fn, *args, **kwargs):
+                        self.calls.append(("tier2", fn))
+                        from concurrent.futures import Future
+                        f = Future()
+                        f.set_result(self._res)
+                        return f
+
+                s.road_pool = _ThreeTierSpy(("/v/nav.json", 10, 20))
+                s.road_pool.pause_low(("hw", 1))
+                with mock.patch.object(earthd.navgraphmod, "country_at", return_value="DE"), \
+                        mock.patch.object(earthd.navgraphmod, "road_rules", return_value={"mph": False, "rightHandDrive": False}):
+                    s.build_navgraph(anchor.id, 0.0, 0.0, 2)
+                self.assertEqual(s.road_pool.calls[-1][0], "tier1")
+
+                s.road_pool.calls.clear()
+                fake_shared = types.SimpleNamespace(has=lambda k: False, busy=lambda k: False)
+                fake_grader = types.SimpleNamespace(shared=fake_shared, planned=lambda k: False, warm=lambda k: None)
+                with mock.patch.object(s, "grader_for", return_value=fake_grader):
+                    s.warm_roads(anchor, 0.0, 0.0, 0.0, -55.0)
+                plan_tiers = [tier for tier, fn in s.road_pool.calls if fn is blockworker.plan_cell]
+                self.assertGreater(len(plan_tiers), 0)
+                self.assertTrue(all(t == "tier1" for t in plan_tiers))
+            finally:
+                s.hm_pool.shutdown(wait=True)
+                s.tile_pool.shutdown(wait=True)
+
+    def test_hot_loop_caches_inspect_signature(self):
+        import inspect
+        frame = geodesy.EnuFrame(47.855, 11.405)
+        tr = roads.GeoTracker()
+        conn = _FakeConn(road_workers=4)
+        loop = _SyncLoop()
+
+        def custom_build_fn(aid, gx, gy, content, skin, exact, fast_lane=False, low_prio=False):
+            return None
+
+        roads.GeoTracker._BUILD_N_ARGS_CACHE.clear()
+        earthd._RESUME_HYST_CACHE.clear()
+        sig_calls = []
+        orig_sig = inspect.signature
+
+        def spy_sig(fn, *a, **kw):
+            sig_calls.append(fn)
+            return orig_sig(fn, *a, **kw)
+
+        def custom_resume(key, hysteresis_s=0.0):
+            return None
+
+        with mock.patch.object(inspect, "signature", side_effect=spy_sig):
+            tr.on_pose(conn, 1, 0.0, 0.0, loop, custom_build_fn, vel=(0.0, -55.0), frame=frame)
+            tr.on_pose(conn, 1, 0.0, -20.0, loop, custom_build_fn, vel=(0.0, -55.0), frame=frame)
+            tr.on_pose(conn, 1, 0.0, -40.0, loop, custom_build_fn, vel=(0.0, -55.0), frame=frame)
+            self.assertEqual(len(sig_calls), 1)
+            sig_calls.clear()
+            self.assertTrue(earthd._resume_supports_hysteresis(custom_resume))
+            self.assertTrue(earthd._resume_supports_hysteresis(custom_resume))
+            self.assertTrue(earthd._resume_supports_hysteresis(pools.RespawningPool.resume_low))
+            self.assertEqual(len(sig_calls), 1)
+        tr.close()
+
+    def test_additive_roads_scenery_delta_keeps_live_road_deck_guardrail_meshes(self):
+        import json
+        full_json = {
+            "v": 2,
+            "key": "g17_1_2",
+            "frame": [47.85, 11.4],
+            "box": [0.0, 0.0, 256.0, 256.0],
+            "h": "abc123",
+            "deck": {"shape": "/v/rg_g17_1_2_deck.cdae", "pos": [0, 0, 0]},
+            "tunnel": {"shape": "/v/rg_g17_1_2_tunnel.cdae", "pos": [0, 0, 0]},
+            "rail": {"shape": "/v/rg_g17_1_2_rail.cdae", "pos": [0, 0, 0]},
+            "barrier": {"shape": "/v/rg_g17_1_2_barrier.cdae", "pos": [0, 0, 0]},
+            "guardrails": {"items": [[0, 1, 2, 3]], "groups": ["g"]},
+            "signs": {"shape": "/v/rg_g17_1_2_signs.cdae", "pos": [0, 0, 0]},
+            "bld": {"shape": "/v/rg_g17_1_2_bld.cdae", "pos": [0, 0, 0]},
+            "bldcol": {"shape": "/v/rg_g17_1_2_bldcol.cdae", "pos": [0, 0, 0]},
+            "wire": {"shape": "/v/rg_g17_1_2_wire.cdae", "pos": [0, 0, 0]},
+            "props": {"groups": ["tree"], "items": [[0, 1.0, 2.0, 0.0]]},
+            "b3dmr": [{"shape": "/v/threedmr_1.cdae", "pos": [1.0, 2.0, 0.0]}],
+            "b3dmrMatRev": 42,
+            "colliders": {"deck": [[0, 0, 0, 1, 1, 1]], "barrier": [[0, 0, 0, 1, 1, 1]], "bldcol": [[0, 0, 0, 2, 2, 2]]},
+        }
+        delta = blockworker.scenery_delta_data(full_json)
+        self.assertTrue(delta["merge"])
+        for kept in ("bld", "bldcol", "wire", "props", "b3dmr", "b3dmrMatRev"):
+            self.assertIn(kept, delta)
+        for stripped in ("deck", "tunnel", "rail", "barrier", "guardrails", "signs"):
+            self.assertNotIn(stripped, delta)
+        self.assertEqual(delta["colliders"], {"bldcol": [[0, 0, 0, 2, 2, 2]]})
+
+        # Also test GeoTracker._built emits roads_scenery with merge=True and scenery-only slots/exacts
+        frame = geodesy.EnuFrame(47.855, 11.405)
+        tr = roads.GeoTracker()
+        k = (10, 20)
+        gkey = geotiles.key(*k)
+        tr.aid = 1
+        tr.frame = frame
+        tr.frames[1] = frame
+        tr.sent.add(k)
+        tr.fast_sent.add(k)
+        tr.skins.add(k)
+        tr.info[k] = {"h": "h_fast", "parts": {"deck": {"pivot": 0.0, "relief": 0.0, "col": True}}}
+        tr.shown[k] = {"deck": 1}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sc_path = os.path.join(tmp, f"rg_{gkey}_scenery.json")
+            with open(sc_path, "w") as fh:
+                json.dump(delta, fh)
+            conn = _FakeConn()
+            conn.s.out_dir = tmp
+            slot_calls = []
+
+            def fake_pool(_c, files):
+                slot_calls.append(dict(files))
+                return {w: [f"/v/slot_{w}.cdae", 1] for w in files}
+
+            conn.s.pool_shapes = fake_pool
+            from concurrent.futures import Future
+            fut = Future()
+            fut.set_result({
+                "content": (f"/v/rg_{gkey}.json", 1, {"h": "h_full", "parts": {"deck": {"pivot": 0, "relief": 0, "col": True}, "bld": {"pivot": 0, "relief": 0, "col": False}}}, []),
+                "scenery": (f"/v/rg_{gkey}_scenery.json", {"bld": {"pivot": 0, "relief": 0, "col": False}}),
+                "skin": (f"/v/rs_1_{gkey}.json", {"h": "s_same"}),
+                "exact": {"deck": "/v/x_deck.cdae", "bld": "/v/x_bld.cdae"},
+            })
+            tr._built(conn, 1, k, fut, True, True, "auto", fast_lane=False)
+            sc_msgs = [m for m in conn.sent if m["type"] == "roads_scenery"]
+            self.assertEqual(len(sc_msgs), 1)
+            msg = sc_msgs[0]
+            self.assertTrue(msg["merge"])
+            self.assertEqual(msg["exact"], {"bld": "/v/x_bld.cdae"})
+            self.assertNotIn("deck", slot_calls[0])
+            self.assertIn("x:bld", slot_calls[0])
+            self.assertEqual(tr.shown[k]["deck"], 1)
+            self.assertEqual(tr.shown[k]["bld"], 1)
+            self.assertNotIn(k, tr.fast_sent)
+        tr.close()
 
 
 if __name__ == "__main__":

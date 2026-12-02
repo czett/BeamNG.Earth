@@ -2051,6 +2051,37 @@ GEO_INPUTS_KEPT = 96        # geotiles' skin inputs kept in memory per process (
 EXACT_TOL_COL_M = 0.03      # m a colliding part placed rigidly may be off before it gets its exact variant ...
 EXACT_TOL_M = 0.10          # ... and a render-only part
 GEO_COLLIDING = ("bldcol", "deck", "tunnel", "railcol", "railcol2", "railcol3", "rail", "rail2", "rail3", "barrier", "buscol")    # parts the car hits ("bld*" too without a bldcol)
+SCENERY_PART_WHATS = ("bld", "bld2", "bld3", "bld4", "bldcol", "buscol", "wire", "destreets", "deshops")
+SCENERY_COLLIDERS = frozenset(("bld", "bld2", "bld3", "bld4", "bldcol", "buscol"))
+SCENERY_JSON_KEYS = frozenset((
+    "v", "key", "frame", "box", "h", "scene",
+    "bld", "bld2", "bld3", "bld4", "bldcol", "buscol", "bldNone",
+    "wire", "props", "townsigns", "park", "b3dmr", "b3dmrMatRev",
+    "turbines", "wells", "sound",
+    "destreets", "deshops", "deFaces", "deSpeedCameras", "deRoadworks",
+))
+
+
+def scenery_delta_data(data):
+    """Filter a full road geotile content JSON dict down to additive scenery-only fields with `merge=True`,
+    leaving live road/deck/tunnel/rail/barrier/guardrail meshes untouched on the client."""
+    if not isinstance(data, dict):
+        return {"merge": True}
+    out = {k: v for k, v in data.items() if k in SCENERY_JSON_KEYS}
+    cols = data.get("colliders")
+    if isinstance(cols, dict):
+        fcols = {k: v for k, v in cols.items() if k in SCENERY_COLLIDERS}
+        if fcols:
+            out["colliders"] = fcols
+    out["merge"] = True
+    return out
+
+
+def scenery_delta_parts(parts):
+    """Filter a content tile's `parts` metadata to scenery-only parts."""
+    if not isinstance(parts, dict):
+        return {}
+    return {w: v for w, v in parts.items() if w in SCENERY_PART_WHATS}
 _geo_lock = threading.Lock()
 _geo_graders = {}           # (lat0, lon0) -> grading.Grader view of a geotile's frame
 _geo_inputs = {}            # geotile key -> (its session file's _file_sig, its skin inputs), the most recently used last
@@ -2136,10 +2167,13 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
     os.makedirs(tmpdir, exist_ok=True)
     try:
         # (roads.write_tile writes the shapes and the rows; its names are the anchor tile's: written aside, renamed)
+        import threedmr
+        custom_entries = getattr(P, "custom_entries", None)
+        mat_rev = threedmr.materials_rev_for_out(out_dir, custom_entries) if custom_entries else None
         _, n = roadsmod.write_tile(tmpdir, vfs_dir, 0, tile, None, P.chunks, None, None, P.dmesh, P.bld, P.props,
                                    P.wires, P.park, tunnel_mesh=P.tmesh, fuel=P.fuel, rail_mesh=P.rmesh,
                                    guardrail_rows=P.guardrail_rows, garage_sound=P.garage_sound,
-                                   signs=getattr(P, "signs", None), custom_entries=getattr(P, "custom_entries", None), wells=P.wells,
+                                   signs=getattr(P, "signs", None), custom_entries=custom_entries, wells=P.wells,
                                    decals=False, barrier_mesh=getattr(P, "barrier_mesh", None),
                                    barrier_chunks=getattr(P, "barrier_chunks", ()),
                                    turbines=getattr(P, "turbines", ()), towns=getattr(P, "town_faces", None),
@@ -2148,7 +2182,8 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
                                    de_shops=getattr(P, "de_shops", None),
                                    de_faces=getattr(P, "de_faces", None),
                                    de_speed_cameras=getattr(P, "de_speed_cameras", ()),
-                                   de_roadworks=getattr(P, "de_roadworks", ()))
+                                   de_roadworks=getattr(P, "de_roadworks", ()),
+                                   b3dmr_mat_rev=mat_rev)
         with open(os.path.join(tmpdir, f"roads_0_{tile}_None.json"), encoding="utf-8") as f:
             data = json.loads(f.read())
         files = roadsmod.shape_files(0, tile, None)
@@ -2242,7 +2277,8 @@ def _geo_content_key(key, zoom, buildings, left_hand, mph, gas_stations, buried,
 
 
 def prebuild_geo(gx, gy, zoom, scratch, buildings, left_hand, mph, gas_stations, buried=0.0, lamp_region=None,
-                 country=None, scratch_vfs="/x", pole_profile=None, wait_gaps=False, de_junctions=False, towns_on=False, wear=None):
+                 country=None, scratch_vfs="/x", pole_profile=None, wait_gaps=False, de_junctions=False,
+                 towns_on=False, wear=None, fast_lane=False):
     """Saved areas' world phase (areas.py, the user 2026-10-29: "pre generate along a route or area"): geotile (gx, gy)'s
     road content (_geo_content: roads, sidewalks, bridges, buildings, street furniture) built into the revisit cache
     ahead of play; nothing for the game (its files written to scratch, then removed). The revisit key when the content
@@ -2250,14 +2286,21 @@ def prebuild_geo(gx, gy, zoom, scratch, buildings, left_hand, mph, gas_stations,
     import geotiles
     import revisit
     tile_key = geotiles.geobox(gx, gy).key
-    k = _geo_content_key(tile_key, zoom, buildings, left_hand, mph, gas_stations, buried, lamp_region, country,
-                         pole_profile=pole_profile, models_dir=os.path.dirname(scratch), de_junctions=de_junctions, towns_on=towns_on, wear=wear)
+    full_k = _geo_content_key(tile_key, zoom, buildings, left_hand, mph, gas_stations, buried, lamp_region, country,
+                              pole_profile=pole_profile, models_dir=os.path.dirname(scratch), de_junctions=de_junctions,
+                              towns_on=towns_on, wear=wear, fast_lane=False)
+    if fast_lane and revisit.has(_s.cache_dir, "roadsg", full_k):
+        return full_k
+    k = (_geo_content_key(tile_key, zoom, buildings, left_hand, mph, gas_stations, buried, lamp_region, country,
+                           pole_profile=pole_profile, models_dir=os.path.dirname(scratch),
+                           de_junctions=de_junctions, towns_on=towns_on, wear=wear, fast_lane=True)
+         if fast_lane else full_k)
     if _LATE[0] and not _LATE_JOB[0] and not revisit.has(_s.cache_dir, "roadsg", k):
         # (the late pool's: a job of its own planning state, as late_plan; its geotile builds read the process's
         # planners, whose memory kept a first try's short plans after the cells had been made complete and kept)
         late_job(lambda: revisit.has(_s.cache_dir, "roadsg", k), prebuild_geo, gx, gy, zoom, scratch, buildings,
                  left_hand, mph, gas_stations, buried, lamp_region, country, scratch_vfs, pole_profile, wait_gaps,
-                 de_junctions, towns_on, wear)
+                 de_junctions, towns_on, wear, fast_lane=fast_lane)
     elif not revisit.has(_s.cache_dir, "roadsg", k):
         os.makedirs(scratch, exist_ok=True)
         try:
@@ -2266,11 +2309,11 @@ def prebuild_geo(gx, gy, zoom, scratch, buildings, left_hand, mph, gas_stations,
                 with roadz.precache_gaps_wait():
                     _geo_content(gx, gy, zoom, scratch, scratch_vfs, buildings, left_hand, mph, gas_stations, buried,
                                  lamp_region, country, pole_profile=pole_profile, de_junctions=de_junctions,
-                                 towns_on=towns_on, wear=wear)
+                                 towns_on=towns_on, wear=wear, fast_lane=fast_lane)
             else:               # (the live road pool: keep its short lidar wait, live play shares these processes)
                 _geo_content(gx, gy, zoom, scratch, scratch_vfs, buildings, left_hand, mph, gas_stations, buried,
                              lamp_region, country, pole_profile=pole_profile, de_junctions=de_junctions,
-                             towns_on=towns_on, wear=wear)
+                             towns_on=towns_on, wear=wear, fast_lane=fast_lane)
         finally:
             for name, p in _town_face_files(scratch, scratch_vfs, geo_names(tile_key)["json"]):
                 if name.startswith("de_"):
@@ -2370,7 +2413,15 @@ def _geo_content(gx, gy, zoom, out_dir, vfs_dir, buildings, left_hand, mph, gas_
         blobs, extra = got
         for name, data in blobs.items():
             if name.endswith(".json"):
-                data = data.decode("utf-8").replace("@V@/", f"{vfs_dir}/").encode("utf-8")
+                text = data.decode("utf-8").replace("@V@/", f"{vfs_dir}/")
+                if '"b3dmr"' in text:
+                    import json as _json
+                    import threedmr
+                    d = _json.loads(text)
+                    if d.get("b3dmr"):
+                        d["b3dmrMatRev"] = int(threedmr.materials_rev_for_out(out_dir, d.get("b3dmr")))
+                        text = _json.dumps(d, separators=(",", ":"), sort_keys=True)
+                data = text.encode("utf-8")
             _write_bytes(os.path.join(out_dir, name), data)
         _geo_stats["content_hits"] += 1
         _GEO_CK_TL.key = k
@@ -2765,9 +2816,23 @@ def _geo_near(gx, gy, lat, lon):
         return False
 
 
+def _write_geo_scenery(out_dir, vfs_dir, tile_key, info):
+    """Write the additive scenery-only delta JSON (`rg_<key>_scenery.json`, `merge=True`) from an already-written
+    full geotile content JSON, returning (vfs_path, scenery_parts)."""
+    import json
+    src = os.path.join(out_dir, geo_names(tile_key)["json"])
+    with open(src, encoding="utf-8") as f:
+        full_data = json.loads(f.read())
+    delta = scenery_delta_data(full_data)
+    scenery_name = f"rg_{tile_key}_scenery.json"
+    _write_bytes(os.path.join(out_dir, scenery_name),
+                 json.dumps(delta, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    return f"{vfs_dir}/{scenery_name}", scenery_delta_parts((info or {}).get("parts"))
+
+
 def roads_geo(aid, lat, lon, zoom, gx, gy, gzoom, out_dir, vfs_dir, sidewalks, lift, buildings, left_hand, mph, q,
               gas_stations, buried=0.0, lamp_region=None, country=None, content=True, skin=True, exact=None, pole_profile=None,
-              de_junctions=False, towns_on=False, wear=None, de_detail=None, fast_lane=False):
+              de_junctions=False, towns_on=False, wear=None, de_detail=None, fast_lane=False, scenery_delta=False):
     """earthd.Server.build_roads_geo here (road-tile pool): geotile (gx, gy)'s content (content: built in its own
     frame, or from the revisit cache; gzoom its DEM zoom, the rules its own place's), anchor aid's skin (skin) and its
     parts' exact variants for that anchor (exact: {what: {pivot}}, or "auto": those of the content built here that its
@@ -2793,6 +2858,10 @@ def roads_geo(aid, lat, lon, zoom, gx, gy, gzoom, out_dir, vfs_dir, sidewalks, l
         if content:
             out["content"] = build_content()
             out["stages"]["content"] = last_tile_stages()
+            if scenery_delta and not fast_lane and out["content"] is not None:
+                import geotiles
+                tile_key = geotiles.geobox(gx, gy).key
+                out["scenery"] = _write_geo_scenery(out_dir, vfs_dir, tile_key, out["content"][2])
         t1, c1 = time.perf_counter(), time.process_time()
         if skin:
             import de_enhancer

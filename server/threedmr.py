@@ -2736,3 +2736,40 @@ def _update_materials_file(path, user_dir, material_name, texture_vfs, factor, h
         f.write("\n")
     staging.replace(tmp, path)
     return None
+
+
+_MAT_REV_CACHE = {}
+
+
+def materials_rev(user_dir, fallback_entries=None):
+    """Positive integer revision of three_dmr.materials.json under `user_dir`, changing whenever the materials file
+    contents change (or derived from `fallback_entries` when no mod materials file exists)."""
+    import zlib
+    if user_dir:
+        path = os.path.join(user_dir, *MOD_MATERIALS_REL, MATERIALS_FILE)
+        try:
+            st = os.stat(path)
+            sig = (st.st_mtime_ns, st.st_size)
+            cached = _MAT_REV_CACHE.get(path)
+            if cached is not None and cached[0] == sig:
+                return cached[1]
+            with open(path, "rb") as f:
+                rev = (zlib.crc32(f.read()) & 0x7FFFFFFF) or 1
+            if len(_MAT_REV_CACHE) > 32:
+                _MAT_REV_CACHE.clear()
+            _MAT_REV_CACHE[path] = (sig, rev)
+            return rev
+        except OSError:
+            pass
+    if fallback_entries:
+        raw = json.dumps(fallback_entries, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return (zlib.crc32(raw) & 0x7FFFFFFF) or 1
+    return 1
+
+
+def materials_rev_for_out(out_dir, fallback_entries=None):
+    """Convenience wrapper deriving `user_dir` from a session directory `<user_dir>/temp/beamngEarth/<sid>`."""
+    user_dir = None
+    if out_dir:
+        user_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(out_dir))))
+    return materials_rev(user_dir, fallback_entries=fallback_entries)

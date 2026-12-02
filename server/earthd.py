@@ -341,6 +341,8 @@ ROUTE_SAME_DEST_DEG = 1e-5       # destinations this close (about a metre) are t
 ROUTE_WHOLE_MAX_M = 500000.0
 ROUTE_IMG_TRIES = 5               # a route download's ground-photo tile the limiter deferred: asked this often
 ROUTE_RETRY_S = 2.0               # a deferred tile/cell backs off this long before the next one in the corridor
+ROUTE_SLIDE_WINDOW_M = 4000.0     # sliding-window lookahead [routeS, routeS + 4000 m] for mode="ahead"
+ROUTE_SLIDE_STEP_M = 500.0        # advance sliding window when routeS progresses this far
 # (70 m/s until 2026-10-31: at 130-157 mph each block waited 2.5 s for its photo, then its stand-in, the edge guard
 # holding the car; the user: "lower it or do whatever you need to do to get high speed driving viable". The stand-in
 # has the roads painted in and the last photos' overlap now, so the swap to the photo shows less)
@@ -481,6 +483,7 @@ FIN_WORKER = os.environ.get("BNGE_FIN_WORKER", "1") != "0"     # (A/B: 0 renders
 # the cells' paint lists are kept (paintlist.py); 0: painted here (the same paint lists, the same pixels)
 PAINT_WORKER = os.environ.get("BNGE_PAINT_WORKER", "1") != "0"
 NAV_LEAD_S, NAV_LEAD_MAX_M = 12.0, 500.0     # the nav graph's centre ahead of a moving car (navgraph.WINDOW_M 1100)
+NAV_ROUTE_LEAD_S, NAV_ROUTE_LEAD_MAX_M = 15.0, 1200.0  # nav graph centre lookahead along an active GPS route
 LAG_STALL_S = 2.0                     # s: a stall this long is logged without -v (its stack, then its length)
 LAG_DUMP_S = 300.0                    # s: at most one every-thread stack dump per this long (a stall's)
 # The event loop's thread a step above the server's other threads (budget.raise_thread, Windows): a block built 17 s
@@ -966,6 +969,48 @@ def warm_cell_key(frame, key, x, y, vx, vy):
         side = abs(dx * vy - dy * vx) / v
         d += side * 1.5
     return d
+
+
+def navgraph_center(x, y, vx, vy, route_xy=None):
+    """Navgraph build center: along `route_xy` at min(1200 m, v * 15s) when on a planned GPS route,
+    otherwise along the current velocity vector with (NAV_LEAD_S, NAV_LEAD_MAX_M)."""
+    sp = math.hypot(vx, vy)
+    if route_xy is not None and len(route_xy) >= 2:
+        lead_r = min(NAV_ROUTE_LEAD_MAX_M, sp * NAV_ROUTE_LEAD_S)
+        pts = routeaheadmod.points_at_distances(route_xy, x, y, [lead_r])
+        if pts:
+            return float(pts[0][0]), float(pts[0][1])
+    lead = min(NAV_LEAD_S * sp, NAV_LEAD_MAX_M)
+    sp_safe = max(sp, 1e-6)
+    return x + vx / sp_safe * lead, y + vy / sp_safe * lead
+
+
+_RESUME_HYST_CACHE = {}
+
+
+def _resume_supports_hysteresis(resume_low):
+    """Cached capability check for `resume_low(..., hysteresis_s=...)` without calling inspect.signature in hot loops."""
+    fn_ref = getattr(resume_low, "__func__", resume_low)
+    if fn_ref is poolsmod.RespawningPool.resume_low:
+        return True
+    try:
+        cached = _RESUME_HYST_CACHE.get(fn_ref)
+        if cached is not None:
+            return cached
+        keyable = True
+    except TypeError:
+        keyable = False
+    try:
+        sig = inspect.signature(resume_low)
+        has_hyst = "hysteresis_s" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    except (TypeError, ValueError):
+        has_hyst = False
+    if keyable:
+        if len(_RESUME_HYST_CACHE) > 64:
+            _RESUME_HYST_CACHE.clear()
+        _RESUME_HYST_CACHE[fn_ref] = has_hyst
+    return has_hyst
 
 
 def ahead_points(x, y, vx, vy, tree=None):
@@ -2221,7 +2266,7 @@ class Server:
         most): one at a time, after the road tiles (RespawningPool.submit_low), each waited out the whole queue of
         road tiles for its ~10 ms of work, and the trees fell behind the car (533 tree tiles pending, 22 s each,
         2026-11-08)."""
-        submit = getattr(self.road_pool, "submit_low_lazy", None)
+        submit = getattr(self.road_pool, "submit_mid_lazy", None) or getattr(self.road_pool, "submit_low_lazy", None)
         st = Server.stale_of(self, anchor)      # (an older version's trees with its ground, where there are)
         vfn = revisitmod.StaleJob(blockworker.veg_geo_many, st) if st else blockworker.veg_geo_many
         if submit is None:                  # (a plain executor: one tile a job)
@@ -2415,9 +2460,10 @@ class Server:
             rules["de_junctions"] = designsmod.enabled(self.dej_on)
             fast_busy = getattr(self, "_road_pool_fast_busy", None)
             busy_now = fast_busy() if callable(fast_busy) else Server._road_pool_fast_busy(self)
-            submit = (self.road_pool.submit_low
-                      if serial > 1 and busy_now and hasattr(self.road_pool, "submit_low")
-                      else self.road_pool.submit)
+            submit_tier1 = (getattr(self.road_pool, "submit_mid", None)
+                            or getattr(self.road_pool, "submit_low", None)
+                            or self.road_pool.submit)
+            submit = submit_tier1 if serial > 1 and busy_now else self.road_pool.submit
             path, n_nodes, n_edges = submit(
                 blockworker.navgraph, aid, anchor.lat, anchor.lon, anchor.zooms[0], x, y, self.out_dir,
                 self.vfs_dir, serial, self.left_hand(anchor), self.mph(anchor), rules).result()
@@ -2997,7 +3043,7 @@ class Server:
             self.buildings, lh, mph, self.anchor_q(anchor) if skin else None, self.gas_stations, buried, lamps,
             country, content, skin, exact, Server.pole_profile(self), designsmod.enabled(self.dej_on),
             Server.towns_enabled(self), Server.wear_arg(self), Server.de_detail_arg(self),
-            fast_lane=fast_lane)
+            fast_lane=fast_lane, scenery_delta=bool(low_prio and not fast_lane))
         t0, waited = time.perf_counter(), []
         try:
             res = poolsmod.result_running(fut, ROAD_TILE_TIMEOUT_S, waited, abandon=lambda: Server.is_abandoned(self, aid)
@@ -3035,7 +3081,7 @@ class Server:
                 late.note(gx, gy)
         return res
 
-    def geo_content_key(self, gx, gy):
+    def geo_content_key(self, gx, gy, fast_lane=False):
         """The revisit key geotile (gx, gy)'s road content has with this server's settings (blockworker._geo_content_key,
         its own place's rules), or None (no map data). Near Germany with its junction signs on the key names the border
         data in use (designs.cache_parts): the first such key fetches it here once (regionaldata, then on disk)."""
@@ -3051,7 +3097,8 @@ class Server:
                                             towns_on=Server.towns_enabled(self), wear=Server.wear_arg(self),
                                             rules=Server.ground_rules(self),
                                             cache_dir=getattr(self.mapdata, "cache_dir", None),
-                                            de_detail=Server.de_detail_arg(self))
+                                            de_detail=Server.de_detail_arg(self),
+                                            fast_lane=bool(fast_lane))
 
     def ground_rules(self):
         """This server's ground rules fingerprint (blockcache.ground_rules), as its road processes make it
@@ -3061,11 +3108,17 @@ class Server:
                                           getattr(self, "sea", None), getattr(self, "airports", None),
                                           getattr(self, "lids", None))
 
-    def geo_prebuilt(self, gx, gy):
+    def geo_prebuilt(self, gx, gy, fast_lane=False):
         """Is geotile (gx, gy)'s road content in the revisit cache (no worker; no network but Germany's border data
         once, geo_content_key)? -> its key or None."""
-        k = self.geo_content_key(gx, gy)
-        return k if k is not None and revisitmod.has(self.cache_dir, "roadsg", k) else None
+        k = self.geo_content_key(gx, gy, fast_lane=False)
+        if k is not None and revisitmod.has(self.cache_dir, "roadsg", k):
+            return k
+        if fast_lane:
+            kf = self.geo_content_key(gx, gy, fast_lane=True)
+            if kf is not None and revisitmod.has(self.cache_dir, "roadsg", kf):
+                return kf
+        return None
 
     def fast_precache(self, on):
         """The saved areas' fast mode (areas.py; the mod pauses the game meanwhile): road processes of its own for the
@@ -3091,7 +3144,7 @@ class Server:
                 log.info("fast pre-cache: its road processes closed")
             self.split_boost(False, "fast pre-cache")
 
-    def prebuild_geo(self, gx, gy):
+    def prebuild_geo(self, gx, gy, fast_lane=False, tier=None):
         """Saved areas' world phase: geotile (gx, gy)'s road content built into the revisit cache in a road process
         (blockworker.prebuild_geo), the game sent nothing. -> its revisit key, or None (not complete: tried later)."""
         if self.mapdata is None or self.road_pool is None or not revisitmod.ON:
@@ -3102,7 +3155,14 @@ class Server:
         # game path and the mod's materials file where the game's own tiles do: buildings._custom_tile_entries, PR #626)
         scratch = os.path.join(self.root, "areas_scratch")
         fast = self.fast_pool           # (fast mode: its own processes, the game paused: no need to stand back)
-        submit = fast.submit if fast is not None else getattr(self.road_pool, "submit_low", self.road_pool.submit)
+        if fast is not None:
+            submit = fast.submit
+        elif tier == 1:
+            submit = (getattr(self.road_pool, "submit_mid", None)
+                      or getattr(self.road_pool, "submit_low", None)
+                      or self.road_pool.submit)
+        else:
+            submit = getattr(self.road_pool, "submit_low", self.road_pool.submit)
         # (the fast mode's own processes may wait for a cell's lidar; the live pool keeps its short wait)
         timeout = (max(ROAD_TILE_TIMEOUT_S, roadz.PRECACHE_LIDAR_WAIT_S + 120.0) if fast is not None
                    else ROAD_TILE_TIMEOUT_S)
@@ -3110,7 +3170,7 @@ class Server:
             blockworker.prebuild_geo, gx, gy, gzoom, scratch, self.buildings, lh, mph, self.gas_stations, buried,
             lamps, country, "/temp/beamngEarth/areas_scratch", pole_profile=Server.pole_profile(self),
             wait_gaps=fast is not None, de_junctions=designsmod.enabled(self.dej_on),
-            towns_on=Server.towns_enabled(self), wear=Server.wear_arg(self)), timeout)
+            towns_on=Server.towns_enabled(self), wear=Server.wear_arg(self), fast_lane=bool(fast_lane)), timeout)
 
     def _plan_anchor(self, lat=0.0, lon=0.0):
         a = next(iter(self.anchors.values()), None)
@@ -3131,7 +3191,7 @@ class Server:
         g = self.grader_for(self._plan_anchor(cla, clo))
         return g is None or getattr(g, "shared", None) is None or bool(g.shared.has(k))
 
-    def prebuild_plan(self, z, x, y):
+    def prebuild_plan(self, z, x, y, tier=None):
         """Compute and persist grading plan for map cell (z, x, y) for route / area pre-caching."""
         if not self.grading or self.mapdata is None:
             return True
@@ -3146,7 +3206,12 @@ class Server:
         fast = self.fast_pool
         pool = fast or self.road_pool
         if pool is not None:
-            submit = fast.submit if fast is not None else getattr(pool, "submit_low", pool.submit)
+            if fast is not None:
+                submit = fast.submit
+            elif tier == 1:
+                submit = getattr(pool, "submit_mid", None) or getattr(pool, "submit_low", None) or pool.submit
+            else:
+                submit = getattr(pool, "submit_low", pool.submit)
             return bool(poolsmod.result_running(
                 submit(blockworker.plan_cell, anc.id, anc.lat, anc.lon, (k.z, k.x, k.y)),
                 ROAD_TILE_TIMEOUT_S))
@@ -4202,10 +4267,10 @@ class Server:
         log.info("anchor %d: %d of the first block's %d cells handed to worker processes", anchor.id, n, len(keys))
         return n
 
-    def warm_roads(self, anchor, x, y, vx, vy, tree=None):
-        """Queue the road plans of the cells the physics block will cover along the player's straight path
+    def warm_roads(self, anchor, x, y, vx, vy, tree=None, route_xy=None):
+        """Queue the road plans of the cells the physics block will cover along the player's path
         (WARM_STEPS_S / WARM_STEPS_FAST_S; the block's half width + the grading pad), then those within WARM_AROUND.
-        tree: the car's time-to-reach tree (reach.Tree): along its most probable path instead."""
+        Uses `tree` (reach.Tree) or `route_xy` when available, else straight-line heading."""
         g = self.grader_for(anchor)
         if g is None:
             return
@@ -4221,8 +4286,14 @@ class Server:
         else:
             steps = [max(t, m / v) if v > 1.0 else t for t, m in zip(WARM_STEPS_S, WARM_STEPS_MIN_M)]
             around_r = WARM_AROUND
-        ahead = tree.points_at(steps) if tree is not None else \
-            [(x + vx * t, y + vy * t) for t in steps]
+        ahead = None
+        if route_xy is not None and len(route_xy) >= 2:
+            dists = [v * t if fast else (max(v * t, m) if v > 1.0 else 0.0)
+                     for t, m in zip(steps, WARM_STEPS_MIN_M if not fast else [0.0] * len(steps))]
+            ahead = routeaheadmod.points_at_distances(route_xy, x, y, dists)
+        if ahead is None:
+            ahead = tree.points_at(steps) if tree is not None else \
+                [(x + vx * t, y + vy * t) for t in steps]
         fwd_keys = []
         for (px, py), r in [(p, reach) for p in ahead] + [((x, y), around_r)]:
             la, lo, _ = anchor.frame.enu_to_geodetic(px, py, 0.0)
@@ -4255,11 +4326,13 @@ class Server:
                 q.put_nowait((anchor.id, anchor.lat, anchor.lon, keys, split and lane == LANE_REQUEST))
             except Exception as e:      # a full / closed queue only costs the lookahead
                 log.debug("road plans ahead: %s", e)
-        if self.road_pool is not None:      # road tiles plan in their processes: high-priority nearest corridor + low beyond
+        if self.road_pool is not None:      # road tiles plan in their processes: Tier 0 immediate + Tier 1 beyond
             if fast and getattr(g, "shared", None) is not None:
                 submit_hi = getattr(self.road_pool, "submit", None)
+                submit_mid = getattr(self.road_pool, "submit_mid", None)
                 submit_low = getattr(self.road_pool, "submit_low", None)
-                if submit_hi is not None or submit_low is not None:
+                submit_tier1 = submit_mid or submit_low or submit_hi
+                if submit_hi is not None or submit_tier1 is not None:
                     seen = self.__dict__.setdefault("_warm_road_cells", {})
                     now_m = time.monotonic()
                     if len(seen) > 512:
@@ -4278,7 +4351,7 @@ class Server:
                         except Exception:
                             continue
                         seen[k] = now_m
-                        sub = submit_hi if (not busy_now and queued < 2 and submit_hi is not None) else (submit_low or submit_hi)
+                        sub = submit_hi if (not busy_now and queued < 2 and submit_hi is not None) else submit_tier1
                         try:
                             sub(blockworker.plan_cell, anchor.id, anchor.lat, anchor.lon,
                                 (int(k[0]), int(k[1]), int(k[2])))
@@ -7985,6 +8058,10 @@ class Connection:
         self.route_points = []                  # the last planned route's points ([lat, lon]: a saved route's)
         self.route_dest = None                  # that route's asked destination (lat, lon): a failed re-plan toward
                                                 # it keeps route_points (the mod keeps drawing the route it has)
+        self.route_s = 0.0                      # arc-length progress along route_points (from pose.routeS / route_sync)
+        self.route_mode = "ahead"               # active route download mode ("off" / "ahead" / "route")
+        self.route_dl_s = None                  # start_s of the latest sliding-window route_download
+        self._route_dl_busy = False
         self.sea_busy = False                   # a water-tile plan is running (sea_tiles)
         self.sea_checked = None                 # (anchor id, 512 m square, monotonic, complete) of the last plan
         self.sea_sent = None                    # (anchor id, tiles) of the last "sea" message
@@ -8086,14 +8163,55 @@ class Connection:
         self.send(out)
         if "error" not in out:
             self.route_points, self.route_dest = out["points"], (float(msg["lat1"]), float(msg["lon1"]))
+            self.route_s, self.route_dl_s, self._route_xy = 0.0, None, None
         elif not same_route_dest(self.route_dest, msg):
             # a failed plan toward a NEW destination: the mod draws no route (gps.lua setDestination dropped its
             # own), so pre-cache must see none either; a failed RE-plan of the saved destination keeps the points
             # instead (the mod keeps drawing the route it has, and "Pre-cache route" answered "no route: plan one
             # with the GPS first" while the map drew one, every rate-limited off-route re-plan having wiped them)
             self.route_points, self.route_dest = [], None
+            self.route_s, self.route_dl_s, self._route_xy = 0.0, None, None
         mode = msg.get("download")
-        self.route_download(version, self.route_points, mode if mode in ROUTE_DOWNLOAD_MODES else "ahead")
+        mode = mode if mode in ROUTE_DOWNLOAD_MODES else "ahead"
+        self.route_mode = mode
+        self.route_download(version, self.route_points, mode, start_s=0.0)
+
+    def route_sync(self, msg):
+        """Sync non-OSRM route points & progress (`route_sync`: {points, routeS?, download?}) onto this connection
+        so route_xy injection and the 0-4 km sliding-window route_download follow custom/transport routes too."""
+        self.route_dl_version += 1
+        version = self.route_dl_version
+        raw_pts = msg.get("points")
+        if isinstance(raw_pts, dict):
+            raw_pts = [raw_pts[k] for k in sorted(raw_pts, key=lambda x: int(x) if str(x).isdigit() else str(x))]
+        pts = []
+        if isinstance(raw_pts, list):
+            for p in raw_pts:
+                if isinstance(p, (list, tuple)) and len(p) >= 2:
+                    try:
+                        la, lo = float(p[0]), float(p[1])
+                    except (TypeError, ValueError):
+                        continue
+                    if math.isfinite(la) and math.isfinite(lo):
+                        pts.append([la, lo])
+        self.route_points = pts
+        self._route_xy = None
+        rs = msg.get("routeS")
+        if isinstance(rs, (int, float)) and not isinstance(rs, bool) and math.isfinite(rs) and rs >= 0.0:
+            self.route_s = float(rs)
+        else:
+            self.route_s = 0.0
+        self.route_dl_s = None
+        if len(pts) < 2:
+            self.route_dest = None
+        else:
+            self.route_dest = (pts[-1][0], pts[-1][1])
+        mode = msg.get("download")
+        if mode in ROUTE_DOWNLOAD_MODES:
+            self.route_mode = mode
+        else:
+            mode = getattr(self, "route_mode", "ahead")
+        self.route_download(version, self.route_points, mode, start_s=self.route_s)
 
     def _route_elevation(self, points):
         """The route's elevation profile for the map (routing.resample onto even steps, dem.sample): [[dist_m,
@@ -8112,12 +8230,10 @@ class Connection:
         elev = route_profile_smooth(self.s.dem.sample(lats, lons, zoom))
         return [[round(p[2], 1), round(float(e), 1)] for p, e in zip(pts, elev)]
 
-    def route_download(self, version, points, mode="ahead"):
-        """Prefetch the route's corridor (elevation tiles and road/building map cells) up to
-        ROUTE_AHEAD_MAX_M ahead (mode "ahead"; "route": ROUTE_WHOLE_MAX_M, "off": none), at "prefetch" priority,
-        pushing route_download {total, done, active} (throttled like Server._progress) until it finishes or a newer
-        route() supersedes it (checked by version, since self.route_pool's single worker already serializes a newer
-        job behind this one)."""
+    def route_download(self, version, points, mode="ahead", start_s=None):
+        """Prefetch the route's corridor in 500 m nearest-first slices across [routeS, routeS + 4000 m]
+        (mode "ahead"; "route": ROUTE_WHOLE_MAX_M, "off": none), interleaving per slice:
+        (1) DEM+roads -> (2) plan_cell+roadsurf -> (3) fast_lane prebuild_geo for bridge/highway tiles -> (4) imagery."""
         empty = {"type": "route_download", "total": 0, "done": 0, "active": False}
         if not ROUTE_AHEAD_ON or mode == "off" or self.s.dem is None or len(points) < 2:
             self.send(empty)
@@ -8126,124 +8242,183 @@ class Connection:
         zoom = self.s.anchors[aid].hm_zoom if aid in self.s.anchors else demmod.FINE_ZOOM
         reach = self.s.layout.block * heightmap.SQUARE / 2 + AHEAD_MARGIN_M
         layers = (AHEAD_LAYERS if self.s.buildings else ("roads",)) if self.s.mapdata is not None else ()
-        pts = routeaheadmod.arc_length_points(points, ROUTE_WHOLE_MAX_M if mode == "route" else ROUTE_AHEAD_MAX_M)
-        dem_keys, cell_layer_pairs = routeaheadmod.need(self.s.dem, self.s.mapdata, pts, reach, zoom, layers)
-        route_cells = []
-        if self.s.mapdata is not None and pts and (self.s.grading or self.s.surface is not None):
-            lats_r = np.array([p[0] for p in pts])
-            lons_r = np.array([p[1] for p in pts])
-            dlat_r = reach / 111320.0
-            dlon_r = reach / (111320.0 * max(0.05, dmath.cos(math.radians(float(lats_r[0])))))
-            route_cells = list(dict.fromkeys(mapcells.cells_near_points(lats_r, lons_r, dlat_r, dlon_r)))
-        imagery = getattr(self.s, "imagery", None)
-        if len(dem_keys) + len(cell_layer_pairs) + len(route_cells) == 0 and imagery is None:
+        s0 = max(0.0, float(getattr(self, "route_s", 0.0) if start_s is None else start_s))
+        self.route_dl_s = s0
+        window_m = ROUTE_WHOLE_MAX_M if mode == "route" else ROUTE_SLIDE_WINDOW_M
+        slices = routeaheadmod.window_slices(points, start_s=s0, window_m=window_m,
+                                             slice_m=routeaheadmod.SLICE_M, step_m=routeaheadmod.ROUTE_SAMPLE_M)
+        if not slices:
             self.send(empty)
             return
         dem, mapdata = self.s.dem, self.s.mapdata
+        grading_on = bool(getattr(self.s, "grading", False))
+        surf_on = getattr(self.s, "surface", None) is not None and roadsurf.ON
+        imagery = getattr(self.s, "imagery", None)
+        geo_on = (bool(getattr(self.s, "geo_tiles", False))
+                  and getattr(self.s, "road_pool", None) is not None
+                  and revisitmod.ON
+                  and mapdata is not None
+                  and callable(getattr(self.s, "prebuild_geo", None))
+                  and callable(getattr(self.s, "geo_prebuilt", None)))
         texel = self.s.layout.block * heightmap.SQUARE / BASE_RENDER_PX
+        self._route_dl_busy = True
 
         def run():
-            # the ground photo's high-resolution tiles along the corridor too (Imagery.route_keys, the blocks' base
-            # photo zoom): the pre-cache fetched only heights and map cells, and a pre-cached long drive still
-            # stopped to download every few km at 40-55 mph (GitHub #755); listed here, off the event loop
-            img_keys = []
-            if imagery is not None and pts:
-                try:
-                    img_keys = imagery.route_keys(np.array([p[0] for p in pts]), np.array([p[1] for p in pts]), reach,
-                                                  texel)
-                except Exception as e:
-                    log.debug("route download: imagery keys: %s: %s", type(e).__name__, e)
-            plan_cells = route_cells if self.s.grading else []
-            surf_cells = route_cells if getattr(self.s, "surface", None) is not None and roadsurf.ON else []
-            total = len(dem_keys) + len(cell_layer_pairs) + len(img_keys) + len(surf_cells) + len(plan_cells)
-            if total == 0:
-                self.loop.call_soon_threadsafe(self.send, empty)
-                return
-            # counted once, up front: an already-cached key is skipped below (has() is re-checked only to
-            # decide what to fetch), never re-counted, or a route with nothing left to do would inflate past
-            # total and spam a push every iteration (push's own throttle only skips while done < total)
-            done = routeaheadmod.done_count(dem, mapdata, dem_keys, cell_layer_pairs)
-            done += sum(1 for k in img_keys if imagery.key_done(k))
-            done += sum(1 for k in surf_cells if self.s.roadsurf_prebuilt(k.z, k.x, k.y))
-            done += sum(1 for k in plan_cells if self.s.plan_prebuilt(k.z, k.x, k.y))
-            last_push = [0.0]
+            try:
+                seen_dem, seen_pairs, seen_cells, seen_img, seen_geo = set(), set(), set(), set(), set()
+                slice_plans = []
+                total = 0
+                done = 0
+                for _s0, _s1, s_pts in slices:
+                    s_dem, s_pairs = routeaheadmod.need(dem, mapdata, s_pts, reach, zoom, layers)
+                    s_dem = [k for k in s_dem if k not in seen_dem and not seen_dem.add(k)]
+                    s_pairs = [p for p in s_pairs if p not in seen_pairs and not seen_pairs.add(p)]
+                    s_rcells = []
+                    if mapdata is not None and s_pts and (grading_on or surf_on or geo_on):
+                        lats_r = np.array([p[0] for p in s_pts])
+                        lons_r = np.array([p[1] for p in s_pts])
+                        dlat_r = reach / 111320.0
+                        dlon_r = reach / (111320.0 * max(0.05, dmath.cos(math.radians(float(lats_r[0])))))
+                        s_rcells = [k for k in mapcells.cells_near_points(lats_r, lons_r, dlat_r, dlon_r)
+                                    if k not in seen_cells and not seen_cells.add(k)]
+                    s_img = []
+                    if imagery is not None and s_pts:
+                        try:
+                            raw_img = imagery.route_keys(np.array([p[0] for p in s_pts]),
+                                                         np.array([p[1] for p in s_pts]), reach, texel)
+                            s_img = [k for k in raw_img if k not in seen_img and not seen_img.add(k)]
+                        except Exception as e:
+                            log.debug("route download: imagery keys: %s: %s", type(e).__name__, e)
+                    s_plan = s_rcells if grading_on else []
+                    s_surf = s_rcells if surf_on else []
+                    total += len(s_dem) + len(s_pairs) + len(s_img) + len(s_surf) + len(s_plan)
+                    done += routeaheadmod.done_count(dem, mapdata, s_dem, s_pairs)
+                    done += sum(1 for k in s_img if imagery.key_done(k))
+                    done += sum(1 for k in s_surf if self.s.roadsurf_prebuilt(k.z, k.x, k.y))
+                    done += sum(1 for k in s_plan if self.s.plan_prebuilt(k.z, k.x, k.y))
+                    slice_plans.append((s_pts, s_dem, s_pairs, s_rcells, s_surf, s_plan, s_img))
 
-            def push(active):
-                now = time.monotonic()
-                if active and done < total and now - last_push[0] < 0.25:
+                if total == 0 and not geo_on:
+                    self.loop.call_soon_threadsafe(self.send, empty)
                     return
-                last_push[0] = now
-                self.loop.call_soon_threadsafe(
-                    self.send, {"type": "route_download", "total": total, "done": done, "active": active})
-            if done >= total:           # the whole corridor is already cached: nothing to show a bar for
-                push(False)
-                return
-            push(True)
-            for z, x, y in dem_keys:
-                if self.route_dl_version != version:
+
+                last_push = [0.0]
+
+                def push(active):
+                    now = time.monotonic()
+                    if active and done < total and now - last_push[0] < 0.25:
+                        return
+                    last_push[0] = now
+                    self.loop.call_soon_threadsafe(
+                        self.send, {"type": "route_download", "total": total, "done": done, "active": active})
+
+                if done >= total and not geo_on:
+                    push(False)
                     return
-                if dem.has(z, x, y):
-                    continue
-                try:
-                    got, deferred = dem.prefetch([(z, x, y)])
-                except Exception as e:
-                    log.debug("route download: %s: %s", type(e).__name__, e)
-                    continue
-                if deferred:             # no spare tokens now: wait rather than give up on the corridor
-                    time.sleep(ROUTE_RETRY_S)
-                    continue
-                done += got
-                push(True)
-            for key, layer in cell_layer_pairs:
-                if self.route_dl_version != version:
-                    return
-                if mapdata.has(key, layer):
-                    continue
-                try:
-                    mapdata.cell(key, layers=(layer,), kind="prefetch")
-                    done += 1
+
+                started_push = False
+                if done < total:
                     push(True)
-                except mapdatamod.DEFERRED:
-                    time.sleep(ROUTE_RETRY_S)
-                except Exception as e:
-                    log.debug("route download: %s: %s", type(e).__name__, e)
-            for key in img_keys:
-                for _try in range(ROUTE_IMG_TRIES):     # (a deferred one asked again: an overnight pre-cache left no holes)
+                    started_push = True
+
+                for s_pts, s_dem, s_pairs, s_rcells, s_surf, s_plan, s_img in slice_plans:
                     if self.route_dl_version != version:
                         return
-                    try:
-                        if imagery.fetch_key(key):
+                    # (1) DEM + roads/layers
+                    for z, x, y in s_dem:
+                        if self.route_dl_version != version:
+                            return
+                        if dem.has(z, x, y):
+                            continue
+                        try:
+                            got, deferred = dem.prefetch([(z, x, y)])
+                        except Exception as e:
+                            log.debug("route download: %s: %s", type(e).__name__, e)
+                            continue
+                        if deferred:
+                            time.sleep(ROUTE_RETRY_S)
+                            continue
+                        done += got
+                        push(True)
+                    for key, layer in s_pairs:
+                        if self.route_dl_version != version:
+                            return
+                        if mapdata.has(key, layer):
+                            continue
+                        try:
+                            mapdata.cell(key, layers=(layer,), kind="prefetch")
                             done += 1
                             push(True)
-                        break
-                    except imagerymod.ImageryError as e:
-                        if not e.deferred:
-                            break
-                        time.sleep(ROUTE_RETRY_S)
-                    except Exception as e:
-                        log.debug("route download: imagery: %s: %s", type(e).__name__, e)
-                        break
-            for k in surf_cells:
-                if self.route_dl_version != version:
-                    return
-                if not self.s.roadsurf_prebuilt(k.z, k.x, k.y):
-                    try:
-                        self.s.prebuild_roadsurf(k.z, k.x, k.y)
-                    except Exception as e:
-                        log.debug("route download: roadsurf %s: %s: %s", k, type(e).__name__, e)
-                    done += 1
-                    push(True)
-            for k in plan_cells:
-                if self.route_dl_version != version:
-                    return
-                if not self.s.plan_prebuilt(k.z, k.x, k.y):
-                    try:
-                        self.s.prebuild_plan(k.z, k.x, k.y)
-                    except Exception as e:
-                        log.debug("route download: plan %s: %s: %s", k, type(e).__name__, e)
-                    done += 1
-                    push(True)
-            push(False)
+                        except mapdatamod.DEFERRED:
+                            time.sleep(ROUTE_RETRY_S)
+                        except Exception as e:
+                            log.debug("route download: %s: %s", type(e).__name__, e)
+                    # (2) plan_cell (Tier 1) + roadsurf
+                    for k in s_surf:
+                        if self.route_dl_version != version:
+                            return
+                        if not self.s.roadsurf_prebuilt(k.z, k.x, k.y):
+                            try:
+                                self.s.prebuild_roadsurf(k.z, k.x, k.y)
+                            except Exception as e:
+                                log.debug("route download: roadsurf %s: %s: %s", k, type(e).__name__, e)
+                            done += 1
+                            push(True)
+                    for k in s_plan:
+                        if self.route_dl_version != version:
+                            return
+                        if not self.s.plan_prebuilt(k.z, k.x, k.y):
+                            try:
+                                self.s.prebuild_plan(k.z, k.x, k.y, tier=1)
+                            except Exception as e:
+                                log.debug("route download: plan %s: %s: %s", k, type(e).__name__, e)
+                            done += 1
+                            push(True)
+                    # (3) fast_lane prebuild_geo for bridge/highway tiles in this slice
+                    if geo_on:
+                        geo_cells = s_rcells or [k for k, _ in s_pairs]
+                        for gx, gy in routeaheadmod.bridge_highway_geotiles(mapdata, s_pts, geo_cells):
+                            if self.route_dl_version != version:
+                                return
+                            if (gx, gy) in seen_geo:
+                                continue
+                            seen_geo.add((gx, gy))
+                            if self.s.geo_prebuilt(gx, gy, fast_lane=True) is not None:
+                                continue
+                            total += 1
+                            if not started_push:
+                                push(True)
+                                started_push = True
+                            try:
+                                self.s.prebuild_geo(gx, gy, fast_lane=True, tier=1)
+                            except Exception as e:
+                                log.debug("route download: geo %d_%d: %s: %s", gx, gy, type(e).__name__, e)
+                            done += 1
+                            push(True)
+                    # (4) imagery for this slice
+                    for key in s_img:
+                        for _try in range(ROUTE_IMG_TRIES):
+                            if self.route_dl_version != version:
+                                return
+                            try:
+                                if imagery.fetch_key(key):
+                                    done += 1
+                                    push(True)
+                                break
+                            except imagerymod.ImageryError as e:
+                                if not e.deferred:
+                                    break
+                                time.sleep(ROUTE_RETRY_S)
+                            except Exception as e:
+                                log.debug("route download: imagery: %s: %s", type(e).__name__, e)
+                                break
+
+                if total == 0:
+                    self.loop.call_soon_threadsafe(self.send, empty)
+                else:
+                    push(False)
+            finally:
+                self._route_dl_busy = False
         self.s.route_pool.submit(run)
 
     async def server_list(self):
@@ -9484,6 +9659,8 @@ class Connection:
             self.spawn(self.stations(msg))
         elif kind == "route":                   # the GPS: the whole road route (routing.py)
             self.spawn(self.route(msg))
+        elif kind == "route_sync":              # non-OSRM route & progress sync (gps.lua)
+            self.route_sync(msg)
         elif kind == "where":                   # the status bar's street, town and country (geocode.py)
             self.spawn(self.where(msg))
         elif kind == "map_labels":              # the 3D map's labels, every kind by zoom (maplabels.py)
@@ -10705,10 +10882,21 @@ class Connection:
         if self.teleport_pending:           # the old place's work waits: the new place has the CPU and the network
             self.refresh_status()
             return
+        rs = msg.get("routeS")
+        if isinstance(rs, (int, float)) and not isinstance(rs, bool) and math.isfinite(rs) and rs >= 0.0:
+            self.route_s = float(rs)
+            if (len(self.route_points) >= 2 and getattr(self, "route_mode", "ahead") == "ahead"
+                    and ROUTE_AHEAD_ON):
+                last_s = self.route_dl_s
+                if last_s is None or (self.route_s - last_s) >= ROUTE_SLIDE_STEP_M:
+                    self.route_dl_version += 1
+                    self.route_download(self.route_dl_version, self.route_points,
+                                        self.route_mode, start_s=self.route_s)
         self.maybe_prefetch()
         self.send_ready_set()
+        route_xy = self.route_xy(aid) if aid == self.active else None
         if aid == self.active and self.following:
-            self.s.warm_roads(self.s.anchors[aid], *self.focus, *self.vel, tree=tree)
+            self.s.warm_roads(self.s.anchors[aid], *self.focus, *self.vel, tree=tree, route_xy=route_xy)
             self.s.warm_imagery(self.s.anchors[aid], *self.focus, *self.vel, tree=tree)
             self.s.download_ahead(self.s.anchors[aid], *self.focus, *self.vel, tree=tree)
             self.s.bake_sync(self.s.anchors[aid], *self.focus)
@@ -10729,7 +10917,8 @@ class Connection:
                 self.roads.deck_first = deckspansmod.wait_keys(msg.get("deckWait"))
                 self.roads.on_pose(self, aid, *self.focus, asyncio.get_running_loop(), self.s.build_roads_geo,
                                    vel=self.vel, ground_busy=ground_wait, view=self.view_at,
-                                   foci=self.foci, frame=anchor.frame if anchor is not None else None, tree=tree)
+                                   foci=self.foci, frame=anchor.frame if anchor is not None else None, tree=tree,
+                                   route_xy=route_xy)
                 # (the sign tiles stay the anchor's: each once the road geotiles under it are in)
                 ready = self.roads.ready_tiles(anchor.frame, *self.focus, roadsmod.SEND_M) if anchor is not None \
                     else set()
@@ -10753,17 +10942,10 @@ class Connection:
                 roads_busy = bool(getattr(self.roads, "deck_first", None) or (set(building) - set(building_low)))
                 if fast_drv and (ground_wait or roads_busy):
                     pause_low(("hw", id(self)))
+                elif _resume_supports_hysteresis(resume_low):
+                    resume_low(("hw", id(self)), hysteresis_s=getattr(rp, "PAUSE_HYSTERESIS_S", 1.5))
                 else:
-                    try:
-                        sig = inspect.signature(resume_low)
-                        has_hyst = "hysteresis_s" in sig.parameters or any(
-                            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-                    except (TypeError, ValueError):
-                        has_hyst = False
-                    if has_hyst:
-                        resume_low(("hw", id(self)), hysteresis_s=getattr(rp, "PAUSE_HYSTERESIS_S", 1.5))
-                    else:
-                        resume_low(("hw", id(self)))
+                    resume_low(("hw", id(self)))
         low_detail_ok = not (fast_drv and ground_wait)
         if self.turbine_geo and aid == self.active and detail and low_detail_ok:
             anchor = self.s.anchors.get(aid)
@@ -10813,12 +10995,9 @@ class Connection:
                                    self.build_far_geo("brfar") if geo else self.s.build_far_bridge_tile,
                                    view=self.view_at, frame=frame)
         if self.s.traffic and aid == self.active and not self.map_view and self.nav_may_start(aid):
-            # (centred ahead of a moving car: the minimap's roads, the AI's and the GPS's graph, ran out in front at
-            # speed, a graph built round where the car was when it started; the user, 2026-11-04)
+            # (centred ahead of a moving car: along GPS route up to min(1200 m, v*15s), else velocity lookahead)
             vx, vy = getattr(self, "vel", (0.0, 0.0))
-            lead = min(NAV_LEAD_S * math.hypot(vx, vy), NAV_LEAD_MAX_M)
-            sp = max(math.hypot(vx, vy), 1e-6)
-            cx, cy = self.focus[0] + vx / sp * lead, self.focus[1] + vy / sp * lead
+            cx, cy = navgraph_center(self.focus[0], self.focus[1], vx, vy, route_xy=route_xy)
             self.nav.on_pose(self, aid, cx, cy, asyncio.get_running_loop(), self.s.build_navgraph)
         if self.traffic_on and aid == self.active and not self.map_view and self.nav_may_start(aid):
             self.distant_traffic.on_pose(self, aid, *self.focus, asyncio.get_running_loop(), self.s.build_traffic_geo,
@@ -10850,10 +11029,11 @@ class Connection:
         if not r.busy:
             r.busy = True
             x, y, (vx, vy) = self.focus[0], self.focus[1], self.vel
+            route_cells = self.route_xy(aid)
 
             def run():
                 try:
-                    r.update_cells(x, y, vx, vy)
+                    r.update_cells(x, y, vx, vy, route_xy=route_cells)
                 except Exception:
                     log.exception("reach: the road graph's cells")
                 finally:
@@ -11480,10 +11660,11 @@ class Connection:
         frame = anchor.frame
         sp = getattr(self.s, "speed", 0.0)
         radius = max(deckspansmod.RADIUS_M, min(2000.0, sp * 28.0)) if sp > HIGH_SPEED_WARM_V else deckspansmod.RADIUS_M
+        route_xy = self.route_xy(aid) if hasattr(self, "route_xy") else None
 
         async def run():
             try:
-                msg = await self.loop.run_in_executor(self.s.deck_pool, d.make, aid, frame, x, y, radius)
+                msg = await self.loop.run_in_executor(self.s.deck_pool, d.make, aid, frame, x, y, radius, route_xy)
                 if msg is not None and aid == self.active:
                     self.send(msg)
             except Exception as e:      # (no spans: the guard does nothing, as before it)
