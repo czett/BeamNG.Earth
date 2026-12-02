@@ -628,6 +628,7 @@ local tiles = {}        -- key "a:tx_ty" -> { anchor, cx, cy, f (flat items), s 
 -- ... their keys in an array too (key -> its index in tileAt), for the tree passes' loops over every tile: a numeric
 -- loop is compiled, pairs() runs in LuaJIT's interpreter (5,500 tiles: most of a pass, 2026-11-02). setTile keeps both.
 local tileList, tileAt = {}, {}
+local barrierTileList, barrierTileAt = {}, {}
 local function setTile(key, t)
   if t == nil then
     local i = tileAt[key]
@@ -637,9 +638,32 @@ local function setTile(key, t)
       tileList[i], tileAt[last] = last, i
       tileList[n], tileAt[key] = nil, nil
     end
-  elseif not tileAt[key] then
-    tileList[#tileList + 1] = key
-    tileAt[key] = #tileList
+    local bi = barrierTileAt[key]
+    if bi then
+      local bn = #barrierTileList
+      local blast = barrierTileList[bn]
+      barrierTileList[bi], barrierTileAt[blast] = blast, bi
+      barrierTileList[bn], barrierTileAt[key] = nil, nil
+    end
+  else
+    if not tileAt[key] then
+      tileList[#tileList + 1] = key
+      tileAt[key] = #tileList
+    end
+    if t.isBarrierTile then
+      if not barrierTileAt[key] then
+        barrierTileList[#barrierTileList + 1] = key
+        barrierTileAt[key] = #barrierTileList
+      end
+    else
+      local bi = barrierTileAt[key]
+      if bi then
+        local bn = #barrierTileList
+        local blast = barrierTileList[bn]
+        barrierTileList[bi], barrierTileAt[blast] = blast, bi
+        barrierTileList[bn], barrierTileAt[key] = nil, nil
+      end
+    end
   end
   tiles[key] = t
 end
@@ -1659,11 +1683,7 @@ function M.update(anchorId, player, view, frameMs, fill)
   frameN = frameN + 1
   local barrierOnly = frameN % M.EVERY_N ~= 0
   if barrierOnly then
-    local hasBarrier = false
-    for li = 1, #tileList do
-      if tiles[tileList[li]].isBarrierTile then hasBarrier = true; break end
-    end
-    if not hasBarrier then return end
+    if #barrierTileList == 0 then return end
   elseif not dirty and not ghostSince and #foci == 0 and lastPass and lastPass.anchor == anchorId and player
       and math.abs(player.x - lastPass.x) + math.abs(player.y - lastPass.y) < M.RECHECK_M
       and (view and lastPass.vx and math.abs(view.x - lastPass.vx) + math.abs(view.y - lastPass.vy) < M.RECHECK_M
@@ -1707,8 +1727,9 @@ function M.update(anchorId, player, view, frameMs, fill)
   newShapeCap = frameMs == nil and math.huge or (fill and M.NEW_SHAPES_FILL or M.NEW_SHAPES_PER_FRAME)
   if not barrierOnly then releaseGhosts(anchorId, player) end
   bandCapsUpdate()
-  for li = #tileList, 1, -1 do               -- (backwards: a tile removed takes the last one's place, already seen)
-    local key = tileList[li]
+  local activeList = barrierOnly and barrierTileList or tileList
+  for li = #activeList, 1, -1 do               -- (backwards: a tile removed takes the last one's place, already seen)
+    local key = activeList[li]
     local t = tiles[key]
     if (not barrierOnly or t.isBarrierTile)
         and ((not t.geo and t.anchor ~= anchorId and not t.ghost) or t.drop or t.flush) then
@@ -1786,10 +1807,10 @@ function M.update(anchorId, player, view, frameMs, fill)
     if hasVel then lhx, lhy = ux, uy else lhx, lhy = pvx / psp, pvy / psp end
   end
   local nOrder, minDist = 0, math.huge
-  for li = 1, #tileList do
-    local key = tileList[li]
+  for li = 1, #activeList do
+    local key = activeList[li]
     local t = tiles[key]
-    if (barrierOnly and not t.isBarrierTile) or (not t.geo and t.anchor ~= anchorId) or t.drop or t.flush then goto continue end     -- still being emptied
+    if (not t.geo and t.anchor ~= anchorId) or t.drop or t.flush then goto continue end     -- still being emptied
     do
       local dCar = boxDist(player, t)
       local dist = view and math.min(boxDist(view, t), dCar) or dCar
@@ -1848,8 +1869,11 @@ function M.update(anchorId, player, view, frameMs, fill)
     if nearMade then
       local ok, roads = pcall(require, 'beamngEarth/roads')
       if ok and roads.requestCollision then
-        roads.requestCollision()
-        for _, b in ipairs(madeBoxes or {}) do roads.requestCollision({ b[1], b[2], 0, b[3], b[4], 0 }) end
+        if madeBoxes and #madeBoxes > 0 then
+          for _, b in ipairs(madeBoxes) do roads.requestCollision({ b[1], b[2], 0, b[3], b[4], 0 }) end
+        else
+          roads.requestCollision()
+        end
       end
       nearMade, madeBoxes, cb = false, nil, nil
     end
@@ -2013,13 +2037,13 @@ function M.clear()
     for i, it in pairs(t.made) do if fd then removeItem(fd, it, t.madeShape[i]) end end
     releaseForest(t)
   end
-  tiles, tileList, tileAt, frameN, dirty, lastPass = {}, {}, {}, 0, true, nil
+  tiles, tileList, tileAt, barrierTileList, barrierTileAt, frameN, dirty, lastPass = {}, {}, {}, {}, {}, 0, true, nil
   liveItems = 0
 end
 
 -- Level end: the level deletes its objects itself.
 function M.reset()
-  tiles, tileList, tileAt, types, ready, pool, forestCount, pop = {}, {}, {}, {}, false, {}, 0, {}
+  tiles, tileList, tileAt, barrierTileList, barrierTileAt, types, ready, pool, forestCount, pop = {}, {}, {}, {}, {}, {}, false, {}, 0, {}
   basePop, warmForestId = {}, nil
   everMade, everN, savedN = {}, 0, 0
   dirty, lastPass = true, nil

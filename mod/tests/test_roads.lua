@@ -894,7 +894,10 @@ do
   T.check(count() == c1 + 1, '... made once the car turns back')
   roads.onDrop({ anchorId = 7, key = '0_0' })
   upd7()
-  -- AHEAD_LEAD_S: with the heading, the colliders ahead made farther out (not beside the car)
+  -- AHEAD_LEAD_S: default 14 s; when turned off, neither; when turned on, ahead collides
+  T.check(roads.AHEAD_LEAD_S == 14, 'AHEAD_LEAD_S defaults to 14 s')
+  local savedAhead = roads.AHEAD_LEAD_S
+  roads.AHEAD_LEAD_S = 0
   files['/t/ah1.json'] = '{ chunks = { }, bldcol = { shape = "/t/bldcol_ah_1.cdae", pos = { 512, 0, 0 } } }'
   files['/t/ah2.json'] = '{ chunks = { }, bldcol = { shape = "/t/bldcol_ah_2.cdae", pos = { 0, 512, 0 } } }'
   local c2 = count()
@@ -906,7 +909,7 @@ do
   roads.AHEAD_LEAD_S = 30
   for _ = 1, 3 do upd7() end
   T.check(count() == c2 + 1, 'AHEAD_LEAD_S: the tile 640 m ahead collides, the one beside waits')
-  roads.AHEAD_LEAD_S = 0
+  roads.AHEAD_LEAD_S = savedAhead
   for _, k in ipairs({ '2_0', '0_2' }) do roads.onDrop({ anchorId = 7, key = k }) end
   upd7()
   -- another module's colliders: urgent with a distance within needReach, else the throttled slot
@@ -1248,5 +1251,41 @@ do -- P2.3: delivery point roadClass propagation and gating
     and acc[3].roadClass == 'unclassified'
     and acc[4].roadClass == 'service',
     'p23: accepts residential, living_street, unclassified, service clusters with roadClass')
+end
+
+-- Phase A2 Perf #2: onlyColliderDirt treats boxed extBox as collider dirt (deferring at speed),
+-- and reloadCollision coalesces upcoming ready decks/walkcols before rebuilding + signals requestQuietSpike
+do
+  T.check(roads.onlyColliderDirt({ extBox = 1, tile = 2 }) == true and roads.onlyColliderDirt({ extBox = 1, delete = 1 }) == false,
+    'onlyColliderDirt treats extBox as box-deferrable collider dirt')
+  roads.reset()
+  car.pos, car.v = vec3(128, 128, 0.5), vec3(0, 0, 0)
+  getPlayerVehicle = function() return car end
+  files['/t/co_0.json'] = '{ chunks = { }, bldcol = { shape = "/t/co_bldcol_0.cdae", pos = { 0, 0, 0 } } }'
+  files['/t/co_1.json'] = '{ chunks = { }, deck = { shape = "/t/co_deck_1.cdae", pos = { 256, 0, 0 } } }'
+  files['/t/co_2.json'] = '{ chunks = { }, deck = { shape = "/t/co_deck_2.cdae", pos = { 0, 256, 0 } } }'
+  local rBefore = S.calls.reloadCollision or 0
+  local quietCalls = 0
+  local govCo = { allow = 1, tries = 0 }
+  function govCo:try() self.tries = self.tries + 1; return self.allow == nil or self.tries <= self.allow end
+  function govCo:charge() end
+  function govCo:chargeMotion() end
+  function govCo:requestQuietSpike() quietCalls = quietCalls + 1 end
+  roads.onTile({ anchorId = 1, key = '0_0', path = '/t/co_0.json', n = 0 }, 1)
+  -- Drain bldcol on frame 1 (sets collisionDirty), then queue two nearby decks and deny main walkQ budget on frame 2
+  govCo.tries, govCo.allow = 0, 1
+  roads.update(govCo, 1)
+  roads.onTile({ anchorId = 1, key = '1_0', path = '/t/co_1.json', n = 0 }, 1)
+  roads.onTile({ anchorId = 1, key = '0_1', path = '/t/co_2.json', n = 0 }, 1)
+  elapsedMs = elapsedMs + (roads.RELOAD_EVERY_S + 1) * 1000
+  govCo.tries, govCo.allow = 0, 0 -- walkQ main pass gets 0 tries, so only coalesceReloadColliders can pull them
+  roads.update(govCo, 1)
+  local madeDecks = 0
+  for _, o in ipairs(statics()) do
+    if o.fields.shapeName == '/t/co_deck_1.cdae' or o.fields.shapeName == '/t/co_deck_2.cdae' then madeDecks = madeDecks + 1 end
+  end
+  T.check((S.calls.reloadCollision or 0) == rBefore + 1 and quietCalls >= 1 and madeDecks == 2,
+    'reloadCollision coalesces upcoming ready deck entries and requests quiet spike (decks=' .. madeDecks .. ')')
+  roads.reset()
 end
 T.done('test_roads')

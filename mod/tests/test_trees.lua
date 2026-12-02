@@ -171,8 +171,8 @@ do
   trees.update(1, { x = 50, y = 256 + trees.SOLID_M + trees.SOLID_HYST_M + 20 })
   reqs = {}
   trees.update(1, { x = 50, y = 100 })
-  b = reqs[#reqs]
-  T.check(solidCount() == count() and type(b) == 'table' and b[2] == 10, 'made solid 90 m off: a box')
+  local b = reqs[#reqs]
+  T.check(solidCount() == count() and type(b) == 'table' and b[2] == 10 and #reqs == 1, 'made solid 90 m off: a box only (no unboxed rebuild)')
   dir = { x = 0, y = -1 }
   trees.update(1, { x = 50, y = 256 + 130 })
   T.check(solidCount() == count(), 'heading towards the tile: solid')
@@ -1047,6 +1047,30 @@ do -- P1.3: dedicated every-frame guardrail pass, forward velocity alignment, an
   T.check(count() == 0 and trees.lastRows == 3500, 'speed > HIGH_SPEED_MS caps non-barrier rowsScanned at 3000')
   trees.update(22, { x = 50, y = 50, vx = 35, vy = 0, speed = 35 })
   T.check(count() == 1, 'deferred vegetation tile processed on next pass')
+  trees.clear()
+end
+
+-- Phase A2 Perf #6: barrierOnly frames use barrierTileList (early exit when empty; scan only barrier tiles when populated)
+do
+  trees.clear()
+  trees.reset()
+  for k in pairs(items) do items[k] = nil end
+  trees.EVERY_N = 3
+  trees.onRows(23, '0_0', { { 0, 50, 50, 0, 0, 1, 12, 0.0 } }, { 'deciduous' })
+  trees.onRows(23, '1_0', { { 0, 300, 50, 0, 0, 1, 12, 0.0 } }, { 'deciduous' })
+  -- Frames 1 & 2 (barrierOnly, #barrierTileList == 0): early return before scanning veg tiles (count stays 0)
+  trees.update(23, { x = 50, y = 50 })
+  trees.update(23, { x = 50, y = 50 })
+  T.check(count() == 0, 'barrierOnly with empty barrierTileList exits early without touching veg tiles')
+  -- Frame 3 (EVERY_N): scans veg tiles and spawns within budget
+  trees.update(23, { x = 50, y = 50 })
+  T.check(count() >= 1 and trees.lastRows == 2, 'frame 3 (EVERY_N) scans veg tiles (count=' .. count() .. ', rows=' .. tostring(trees.lastRows) .. ')')
+  local beforeBarrier = count()
+  -- Frame 4 (barrierOnly): add a barrier tile and verify it spawns immediately via barrierTileList without resetting veg lastRows
+  trees.onRows(23, 'g2_0', { { 0, 100, 50, 0, 0, 1, 0.9, 0.0 } }, { 'guardrail' })
+  trees.update(23, { x = 50, y = 50 })
+  T.check(count() == beforeBarrier + 1 and trees.lastRows == 2,
+    'barrierOnly scans newly queued guardrail tile from barrierTileList (count=' .. count() .. ')')
   trees.clear()
 end
 T.done('test_trees')

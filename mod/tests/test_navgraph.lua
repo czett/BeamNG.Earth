@@ -2676,4 +2676,63 @@ do
   N.reset()
 end
 
+-- 14. Phase A2 Perf #4: RULES_FILE write cache, highway corridor skip, quiet spike isolation & inline msg.data
+do
+  N.reset()
+  local sg = {}
+  local keys = { 'writeFile', 'readFile', 'jsonDecode', 'jsonEncode', 'path', 'map', 'be', 'getObjectByID', 'gameplay_traffic' }
+  for _, k in ipairs(keys) do sg[k] = rawget(_G, k) end
+  local clock0 = os.clock
+  local tc0 = rawget(table, 'clear')
+  table.clear = tc0 or function(t) for k in pairs(t) do t[k] = nil end end
+  local simT = 10000
+  os.clock = function() return simT end
+  local writes, resets, quietSpikes = 0, 0, 0
+  writeFile = function() writes = writes + 1; return true end
+  readFile = function() return nil end
+  jsonDecode = function(s) return s end
+  jsonEncode = function() return '{"roadRules":{}}' end
+  path = { getPathLevelInfo = function() return 'old.json' end }
+  be = { getPlayerVehicleID = function() return 1 end, queueAllObjectLua = function() end, sendToMailbox = function() end }
+  getObjectByID = function(id)
+    if id == 1 then return { getPosition = function() return { x = 0, y = 0, z = 0 } end } end
+    return nil
+  end
+  gameplay_traffic = { getState = function() return 'off' end }
+  map = {
+    reset = function() resets = resets + 1 end,
+    getMap = function() return { nodes = {} } end,
+  }
+  local govMock = { requestQuietSpike = function() quietSpikes = quietSpikes + 1 end }
+  local inlineGraph = {
+    anchorId = 1,
+    serial = 1,
+    data = {
+      nodes = {
+        a = { -500, 0, 0, 5 },
+        b = { 500, 0, 0, 5 },
+      },
+      edges = {
+        { 'a', 'b', 1, 1, 0, 30, 1, 5, 'motorway' },
+      },
+    },
+  }
+  T.check(N.onMessage(inlineGraph, 1), 'onMessage accepts inline msg.data without disk read')
+  N.update(1, { -500, -500, 500, 500 }, govMock)
+  T.check(writes == 1 and resets == 1 and quietSpikes == 1,
+    'first apply writes RULES_FILE once, calls map.reset once, and triggers gov:requestQuietSpike()')
+  local bSame = { -400, -400, 400, 400 }
+  T.check(N.highwayCorridorIntact(bSame, { -300, -400, 500, 400 }, 250, 0) == false, 'car within HWY_CORRIDOR_MARGIN_M of edge requires reclip')
+  T.check(N.highwayCorridorIntact({ -600, -600, 600, 600 }, { -500, -600, 700, 600 }, 0, 0) == true,
+    'highwayCorridorIntact skips reclip when car & traffic stay deep inside applied box')
+  simT = simT + 10
+  N.onMessage({ anchorId = 1, serial = 2, data = inlineGraph.data }, 1)
+  N.update(1, { -500, -500, 500, 500 }, govMock)
+  T.check(writes == 1 and resets == 2, 'identical RULES_FILE payload skips redundant disk write')
+  os.clock = clock0
+  table.clear = tc0
+  for k, val in pairs(sg) do _G[k] = val end
+  N.reset()
+end
+
 T.done('test_navgraph')

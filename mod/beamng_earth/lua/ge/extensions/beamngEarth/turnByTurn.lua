@@ -38,7 +38,7 @@ M.MINI_ROUTE_MAX_PTS = 70
 M.MINI_ROAD_RADIUS_M = 950.0
 M.MINI_ROAD_MAX_SEGS = 2500
 M.MINI_ROAD_REFRESH_M = 35.0
-M.POSE_HZ_INTERVAL = 1.0 / 60.0
+M.POSE_HZ_INTERVAL = 1.0 / 30.0
 
 local HIGH_CLASS = { motorway = true, trunk = true }
 local LINK_CLASS = { motorway_link = true, trunk_link = true }
@@ -1006,12 +1006,15 @@ function M.computeCameraHeading(cam, fallbackRad)
   return isFinite(fallbackRad) and fallbackRad or 0
 end
 
--- High-rate (60 Hz) pose emitter called every frame from core.lua while BeamNGEarthNav is mounted.
+local poseOut = {}
+local lastSentPose = { x = nil, y = nil, veh = nil, cam = nil, speedKph = nil }
+
+-- High-rate (30 Hz, delta-gated) pose emitter called every frame from core.lua while BeamNGEarthNav is mounted.
 function M.onFrame(player, clock)
   if not state.enabled or not player then return false end
   local now = tonumber(clock) or os.clock()
+  if state.lastPoseClock == -math.huge then lastSentPose.x = nil end
   if now - state.lastPoseClock < M.POSE_HZ_INTERVAL then return false end
-  state.lastPoseClock = now
 
   local px = tonumber(player.x) or state.playerX or 0
   local py = tonumber(player.y) or state.playerY or 0
@@ -1021,26 +1024,40 @@ function M.onFrame(player, clock)
   local veh = rawget(_G, 'getPlayerVehicle') and getPlayerVehicle(0) or nil
   local vehRad, hDeg = M.computeHeading(veh, player, state.vehHeadingRad or state.headingRad)
   local camRad = state.northUp and 0 or M.computeCameraHeading(rawget(_G, 'core_camera'), vehRad)
+  local speedKph = math.floor(speedMs * 3.6 + 0.5)
+
+  if lastSentPose.x ~= nil
+      and math.abs(px - lastSentPose.x) <= 0.01
+      and math.abs(py - lastSentPose.y) <= 0.01
+      and math.abs(vehRad - lastSentPose.veh) <= 0.001
+      and math.abs(camRad - lastSentPose.cam) <= 0.001
+      and speedKph == lastSentPose.speedKph then
+    state.lastPoseClock = now
+    return false
+  end
+
+  state.lastPoseClock = now
+  lastSentPose.x, lastSentPose.y = px, py
+  lastSentPose.veh, lastSentPose.cam, lastSentPose.speedKph = vehRad, camRad, speedKph
 
   state.playerX, state.playerY = px, py
   state.vehHeadingRad, state.camHeadingRad = vehRad, camRad
   state.headingRad, state.headingDeg = vehRad, hDeg
   state.speedMs = speedMs
-  state.speedKph = math.floor(speedMs * 3.6 + 0.5)
+  state.speedKph = speedKph
 
   local gh = rawget(_G, 'guihooks')
   if gh and gh.trigger then
-    gh.trigger('BeamNGEarthNavPose', {
-      x = px,
-      y = py,
-      vehHeadingRad = vehRad,
-      camHeadingRad = camRad,
-      headingRad = vehRad,
-      headingDeg = hDeg,
-      speedMs = speedMs,
-      speedKph = state.speedKph,
-      t = now,
-    })
+    poseOut.x = px
+    poseOut.y = py
+    poseOut.vehHeadingRad = vehRad
+    poseOut.camHeadingRad = camRad
+    poseOut.headingRad = vehRad
+    poseOut.headingDeg = hDeg
+    poseOut.speedMs = speedMs
+    poseOut.speedKph = speedKph
+    poseOut.t = now
+    gh.trigger('BeamNGEarthNavPose', poseOut)
   end
   if state.navDesign == 'round_minimap' then
     M.pushRoads(px, py, false)

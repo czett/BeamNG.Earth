@@ -556,4 +556,6 @@ do
   readFile, jsonDecode = oldRead, oldDecode
 end
 
+T.check(G.LOOK_MAX_M == 1400, 'LOOK_MAX_M == 1400 for highway approach lookahead')
+
 T.done('test_deckguard')

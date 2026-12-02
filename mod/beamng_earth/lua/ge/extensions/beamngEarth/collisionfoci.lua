@@ -11,6 +11,8 @@
 local M = {}
 local localplayers = require('beamngEarth/localplayers')
 local controlled = {}
+local tableClear = table.clear or function(t) for k in pairs(t) do t[k] = nil end end
+local jbeamCache, jbeamNext = {}, {}
 
 M.PLAYER_R = 320        -- m: another player's or a player-spawned car (roads.lua COLLIDE_M min, the active car's slow radius)
 M.TRAFFIC_R = 80        -- m: an AI traffic car
@@ -89,7 +91,9 @@ end
 -- terrain block and its own island follow it as for any car.
 M.WALKER_JBEAM = 'unicycle'
 function M.isWalker(o)
-  local ok, name = pcall(function() return o.getJBeamFilename and o:getJBeamFilename() end)
+  local fn = o and o.getJBeamFilename
+  if not fn then return false end
+  local ok, name = pcall(fn, o)
   return ok and name == M.WALKER_JBEAM
 end
 
@@ -100,7 +104,9 @@ end
 -- parked (0 in 40 s with them left out).
 M.PROP_JBEAMS = { spikestrip = true }
 function M.isProp(o)
-  local ok, name = pcall(function() return o.getJBeamFilename and o:getJBeamFilename() end)
+  local fn = o and o.getJBeamFilename
+  if not fn then return false end
+  local ok, name = pcall(fn, o)
   return ok and name ~= nil and M.PROP_JBEAMS[name] == true
 end
 
@@ -134,16 +140,34 @@ function M.vehicles()
   -- (other BeamMP players' cars floating off our block, mpsession.lua: nothing is made solid round them)
   local ms = package.loaded['beamngEarth/mpsession']
   local floats = ms and ms.isFloating
+  tableClear(jbeamNext)
   for i = 0, be:getObjectCount() - 1 do
     local o = be:getObject(i)
-    if o and o.getPosition and not (floats and floats(o:getId())) and not M.isWalker(o) and not M.isProp(o) then
+    if o and o.getPosition then
       local id = o:getId()
-      local p = o:getPosition()
-      local occupied = localplayers.controlled(id, o, controlled)
-      out[#out + 1] = { id = id, x = p.x, y = p.y, z = p.z, controlled = occupied,
-        kind = occupied and 'player' or traffic[id] and 'traffic' or parked[id] and 'parked' or 'player' }
+      if not (floats and floats(id)) then
+        local jb = jbeamCache[id]
+        if jb == nil then
+          local fn = o.getJBeamFilename
+          if fn then
+            local ok, name = pcall(fn, o)
+            jb = (ok and type(name) == 'string') and name or false
+          else
+            jb = false
+          end
+        end
+        jbeamNext[id] = jb
+        if jb ~= M.WALKER_JBEAM and M.PROP_JBEAMS[jb] ~= true then
+          local p = o:getPosition()
+          local occupied = localplayers.controlled(id, o, controlled)
+          out[#out + 1] = { id = id, x = p.x, y = p.y, z = p.z, controlled = occupied,
+            kind = occupied and 'player' or traffic[id] and 'traffic' or parked[id] and 'parked' or 'player' }
+        end
+      end
     end
   end
+  jbeamCache, jbeamNext = jbeamNext, jbeamCache
+  tableClear(jbeamNext)
   return out
 end
 

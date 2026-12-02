@@ -15,6 +15,7 @@ local M = {}
 
 M.CELL_M = 128
 M.BUILD_EDGES = 1500        -- links indexed a frame (~0.3 ms)
+M.HIGHWAY_MAX_SEGS = 700    -- cap highway minimap pushes to major segments (~600-800)
 
 local index = nil           -- the index drawn: { links = {x1, y1, x2, y2, class, ...}, cells = {key -> {lIdx...}}, graph }
 local indexSerial = 0       -- bumped whenever index finishes building a new road graph
@@ -42,13 +43,16 @@ function M.build(g, cellM, yieldEvery)
   cellM = cellM or M.CELL_M
   local links, cells = {}, {}
   local done = {}
-  local n = 0
+  local n, hwyCount = 0, 0
+  local edgeCount = 0
   for c, e in ipairs(g.edges or {}) do
     local a, b = g.nodes[e[1]], g.nodes[e[2]]
     if a and b and e[1] ~= e[2] then
       local pk = e[1] < e[2] and (e[1] .. '|' .. e[2]) or (e[2] .. '|' .. e[1])
       if not done[pk] then
         done[pk] = true
+        edgeCount = edgeCount + 1
+        if e[13] == 1 or e[13] == 2 then hwyCount = hwyCount + 1 end
         local l = #links + 1
         links[l], links[l + 1], links[l + 2], links[l + 3], links[l + 4] = a[1], a[2], b[1], b[2], M.class(e[7])
         local ra, rb = a[4] or 0, b[4] or 0
@@ -83,7 +87,9 @@ function M.build(g, cellM, yieldEvery)
     if yieldEvery and c % yieldEvery == 0 then coroutine.yield() end
   end
   n = #links / 5
-  return { links = links, cells = cells, cellM = cellM, count = n, graph = g }
+  local isHighway = (g.trafficProfile and g.trafficProfile.band == 'highway')
+    or (edgeCount > 0 and hwyCount * 2 >= edgeCount)
+  return { links = links, cells = cells, cellM = cellM, count = n, graph = g, highway = isHighway }
 end
 
 -- Pure: the links (their first index in idx.links) whose cells meet the square of half size r round (x, y), each once.
@@ -188,40 +194,51 @@ end
 
 function M.indexSerial() return indexSerial end
 
+local qDists, qOut = {}, {}
+local function cmpWorldDist(a, b) return qDists[a] < qDists[b] end
+
 -- World-space road segments within radius of (x, y) from the already-built spatial grid (for BeamNGEarthNav).
--- Prioritizes segments closest to (x, y) across all directions when exceeding maxSegs so no side streets drop.
+-- Prioritizes segments closest to (x, y) across all directions when exceeding maxSegs so no side streets drop,
+-- and caps highway views to HIGHWAY_MAX_SEGS major segments using reused buffers.
 -- Returns flat array { x1, y1, x2, y2, cls, ... }, the graph reference, and indexSerial (or nil if not ready).
 function M.queryWorld(x, y, radius, maxSegs)
   if not index or not index.links then return nil, nil, indexSerial end
   radius = radius or 950
-  maxSegs = maxSegs or 2500
+  local cap = maxSegs or 2500
+  local isHwy = index.highway == true
+  if isHwy and cap > M.HIGHWAY_MAX_SEGS then cap = M.HIGHWAY_MAX_SEGS end
   table.clear(list)
+  table.clear(qDists)
+  table.clear(qOut)
   M.query(index, x, y, radius, list)
   local links = index.links
   local count = #list
-  if count > maxSegs then
-    local dists = {}
+  if count > cap then
     for t = 1, count do
       local l = list[t]
       local mx = (links[l] + links[l + 2]) * 0.5 - x
       local my = (links[l + 1] + links[l + 3]) * 0.5 - y
-      dists[l] = mx * mx + my * my
+      local d2 = mx * mx + my * my
+      if isHwy then
+        qDists[l] = (links[l + 4] - 1) * 1e12 + d2
+      else
+        qDists[l] = d2
+      end
     end
-    table.sort(list, function(a, b) return dists[a] < dists[b] end)
-    count = maxSegs
+    table.sort(list, cmpWorldDist)
+    count = cap
   end
-  local out = {}
   local o = 0
   for t = 1, count do
     local l = list[t]
-    out[o + 1] = floor(links[l] * 10 + 0.5) / 10
-    out[o + 2] = floor(links[l + 1] * 10 + 0.5) / 10
-    out[o + 3] = floor(links[l + 2] * 10 + 0.5) / 10
-    out[o + 4] = floor(links[l + 3] * 10 + 0.5) / 10
-    out[o + 5] = links[l + 4]
+    qOut[o + 1] = floor(links[l] * 10 + 0.5) / 10
+    qOut[o + 2] = floor(links[l + 1] * 10 + 0.5) / 10
+    qOut[o + 3] = floor(links[l + 2] * 10 + 0.5) / 10
+    qOut[o + 4] = floor(links[l + 3] * 10 + 0.5) / 10
+    qOut[o + 5] = links[l + 4]
     o = o + 5
   end
-  return out, index.graph, indexSerial
+  return qOut, index.graph, indexSerial
 end
 
 function M.status()

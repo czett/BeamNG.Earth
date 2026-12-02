@@ -185,9 +185,10 @@ function M.new(opts)
     frameKinds = {},    -- kinds run this frame -> units
     prevLua = 0, prevDef = 0, prevOther = 0, prevUnits = 0, prevKinds = {},
     lastStreamFrame = -huge, -- last frame a unit ran in
-    heavyPending = false, heavySince = nil, heavyReqFrame = nil,
+    heavyPending = false, heavySince = nil, heavyReqFrame = nil, heavyRamp = nil,
     heavyFrame = -huge, -- last frame that ran a heavy op
     quiet = 0,          -- quiet frames still to come after a heavy op
+    quietKeepB = false, -- quiet spike preserves b while blocking streaming
     blocked = false,    -- no units this frame (quiet or heavy)
     stats = { heavy = 0, units = 0, maxFrameSpent = 0 },
     frameLog = {},      -- this frame's charges "kind:ms" (the slow-frame record)
@@ -301,13 +302,15 @@ function Gov:beginFrame(hasWork, wallMs)
   local decay = M.LANE_DECAY
   self.laneUse.mid, self.laneUse.far = self.laneUse.mid * decay, self.laneUse.far * decay
   -- a heavy request lives as long as the caller repeats it every frame
-  if self.heavyPending and self.heavyReqFrame < self.frame - 1 then self.heavyPending = false end
+  if self.heavyPending and self.heavyReqFrame < self.frame - 1 then self.heavyPending, self.heavyRamp = false, nil end
 
   local target = self:targetNow()
   self.bPrev = self.b
   if self.quiet > 0 then
     self.quiet = self.quiet - 1
-    self.b, self.tokens, self.blocked = 0, 0, true
+    if not self.quietKeepB then self.b = 0 end
+    self.tokens, self.blocked = 0, true
+    if self.quiet == 0 then self.quietKeepB = false end
     return
   end
   self.blocked = false
@@ -321,7 +324,7 @@ function Gov:beginFrame(hasWork, wallMs)
     self.b = max(target, self.b - 1.0)       -- (the cover just ended: down to the normal budgets within ~20 frames)
   end
   if self.heavyPending then
-    self.b = max(0, self.b - M.RAMP_DOWN_HEAVY)
+    self.b = max(0, self.b - (self.heavyRamp or M.RAMP_DOWN_HEAVY))
   elseif hasWork then
     if self.b < target then
       local up = self.loading and M.RAMP_UP_LOADING or M.RAMP_UP
@@ -463,7 +466,7 @@ function Gov:roomFor(ms)
 end
 
 local function grant(self)
-  self.heavyPending, self.heavySince = false, nil
+  self.heavyPending, self.heavySince, self.heavyRamp, self.quietKeepB = false, nil, nil, false
   self.heavyFrame = self.frame
   self.quiet = M.QUIET_AFTER
   self.b, self.tokens, self.blocked = 0, 0, true
@@ -475,12 +478,17 @@ end
 -- Ask for a heavy slot this frame. Returns true when the caller may run its heavy op NOW (in this
 -- frame, before any streaming); false = ask again next frame (the request lapses if not repeated).
 -- urgent = grant at once (teleport: the user asked for a jump, a hitch is expected).
-function Gov:requestHeavy(urgent)
+-- fast = scale ramp-down to max(RAMP_DOWN_HEAVY, b / 6) (e.g. .ter swaps: 6-8 frames instead of 60).
+function Gov:requestHeavy(urgent, fast)
   if self.heavyFrame == self.frame then return true end -- one slot per frame, shared
   if not self.heavyPending then
     self.heavyPending, self.heavySince = true, self.frame
+    local b0 = (self.frameUnits == 0 and not self.blocked) and self.bPrev or self.b
+    self.heavyRamp = (fast or b0 > M.DEFAULT_TARGET_MS) and max(M.RAMP_DOWN_HEAVY, b0 / 6) or M.RAMP_DOWN_HEAVY
     -- this frame already ramped for streaming: ramp down from the previous frame's b instead
-    if self.frameUnits == 0 and not self.blocked then self.b = max(0, self.bPrev - M.RAMP_DOWN_HEAVY) end
+    if self.frameUnits == 0 and not self.blocked then self.b = max(0, self.bPrev - self.heavyRamp) end
+  elseif fast then
+    self.heavyRamp = max(self.heavyRamp or M.RAMP_DOWN_HEAVY, self.b / 6)
   end
   self.heavyReqFrame = self.frame
   self.tokens = min(self.tokens, self.b)
@@ -490,6 +498,25 @@ function Gov:requestHeavy(urgent)
     and self.w1 <= self.base + M.CALM_MARGIN_MS and self.w2 <= self.base + M.CALM_MARGIN_MS
   if calm or self.frame - self.heavySince >= M.CALM_TIMEOUT then return grant(self) end
   return false
+end
+
+-- Isolate an unavoidable single-frame spike (be:reloadCollision, navgraph map.reset) so trees/farfield
+-- are suppressed this frame and QUIET_AFTER calm frames follow for the dt median filter, without wiping b.
+function Gov:requestQuietSpike()
+  if self.cover then
+    self.prevHeavy = true
+    return true
+  end
+  if self.heavyFrame ~= self.frame then
+    self.heavyFrame = self.frame
+    self.prevHeavy = true
+    self.stats.heavy = self.stats.heavy + 1
+  end
+  if (self.quiet or 0) <= 0 then self.quietKeepB = true end
+  self.quiet = max(self.quiet or 0, M.QUIET_AFTER)
+  self.blocked = true
+  self.tokens = min(self.tokens, 0)
+  return true
 end
 
 -- A heavy op that must run now regardless (rebase phase 2, an immediate teleport commit).

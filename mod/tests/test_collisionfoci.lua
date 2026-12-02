@@ -59,6 +59,15 @@ do
   local ids = {}
   for _, v in ipairs(cf.vehicles()) do ids[#ids + 1] = v.id end
   T.check(#ids == 2 and ids[1] == 1 and ids[2] == 3, 'the walker and the spike strip left out: ' .. table.concat(ids, ','))
+
+  -- Phase A2 Perf #6: getJBeamFilename is cached per vehicle id across frames without closures
+  local jbeamCalls = 0
+  local cachedVeh = veh(101, 10, 'pickup')
+  cachedVeh.getJBeamFilename = function() jbeamCalls = jbeamCalls + 1; return 'pickup' end
+  objs[#objs + 1] = cachedVeh
+  cf.vehicles()
+  cf.vehicles()
+  T.check(jbeamCalls == 1, 'getJBeamFilename cached per object id across repeated vehicles() calls (got ' .. jbeamCalls .. ')')
   be = oldBe
 end
 
