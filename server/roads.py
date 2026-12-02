@@ -12891,7 +12891,8 @@ class GeoTracker:
             if k not in self.skins or make:
                 jobs.append((k, False, k not in self.skins, make, False, False))
 
-        if self.fast_sent and (not fast_lane or not jobs):
+        # (run the upgrade sweep even at highway speed, else a continuous job stream defers it forever)
+        if self.fast_sent:
             queued_hi = {j[0] for j in jobs}
             for k in self.fast_sent & wanted:
                 if k in self.building or self.retry.get(k, 0.0) > now or k in queued_hi:
@@ -13032,21 +13033,20 @@ class GeoTracker:
         if not jobs:
             return
         n_args = self._build_n_args(build)
-        while jobs:
-            item = jobs[0]
-            k, content, skin, make = item[:4]
-            fast_lane = bool(item[4]) if len(item) > 4 else False
+
+        def start(item):
+            """Hand one job of the order to its pool: True when it is done with (dispatched, or dropped as dead)."""
+            k = item[0]
             low_prio = bool(item[5]) if len(item) > 5 else False
             if k in self.building or self.retry.get(k, 0.0) > now:
-                jobs.pop(0)
-                continue
-            hi_active = len(self.building - getattr(self, "building_low", set()))
-            if not low_prio:
-                if hi_active >= limit:
-                    break
-            elif len(getattr(self, "building_low", set())) >= 2:
-                break
-            jobs.pop(0)
+                return True                 # (a build of it runs, or it waits for its retry)
+            if low_prio:
+                if len(self.building_low) >= 2:
+                    return False
+            elif len(self.building - self.building_low) >= limit:
+                return False
+            content, skin, make = item[1], item[2], item[3]
+            fast_lane = bool(item[4]) if len(item) > 4 else False
             self.building.add(k)
             if low_prio:
                 self.building_low.add(k)
@@ -13066,6 +13066,20 @@ class GeoTracker:
             fut = self.futs[k] = loop.run_in_executor(target_pool, job, *bargs)
             fut.add_done_callback(lambda f, kk=k, a=aid, c=content, sk=skin, m=make, lp=loop, fl=fast_lane:
                                   self._built(conn, a, kk, f, c, sk, m, lp, fl))
+            return True
+
+        # (the deferred scenery upgrades are sorted last: a break on the high tier's limit would strand them at the end
+        # of an order the next pose replaces, so they are dispatched on their own after the tiles)
+        lows = [j for j in jobs if len(j) > 5 and j[5]]
+        if lows:
+            jobs[:] = [j for j in jobs if not (len(j) > 5 and j[5])]
+        while jobs:
+            if not start(jobs[0]):
+                break
+            jobs.pop(0)
+        for item in lows:
+            if not start(item):
+                jobs.append(item)           # (no room: kept in the order for the next dispatch)
 
     def _built(self, conn, aid, key, fut, content, skin, make, loop=None, fast_lane=False):
         import geotiles

@@ -1154,7 +1154,9 @@ end
 -- The rows of tile t (key) handed to their modules, mapped into its current placement (made: replaced in place).
 local function geoRows(key, t, data, replacing, merging)
   local pl = t.rowPl.pl
-  if type(data.props) == 'table' and type(data.props.items) == 'table' and not (merging and t.props) then   -- street lights, poles (trees.lua)
+  -- an empty list (a fast_lane tile) must not mark the props done, else the scenery delta's real rows are skipped
+  if type(data.props) == 'table' and type(data.props.items) == 'table' and #data.props.items > 0
+      and not (merging and t.props) then   -- street lights, poles (trees.lua)
     -- (at a rebase trees.lua places its own geotiles: trees.transform)
     if not replacing then
       -- the town signs' faces: their Materials and shapes first (townsigns.lua)

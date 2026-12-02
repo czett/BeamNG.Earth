@@ -550,7 +550,10 @@ local function apply(b, pre, moved, gov)
   -- before the reset: its onNavgraphReloaded would place the old instances on the new graph (research §2.8)
   if ts then pcall(ts.resetSignals) end
   local rulesJson = jsonEncode({ roadRules = M.rules })
-  if rulesJson ~= lastRulesJson then
+  -- (the file may be gone (a temp clean-up) while the rules are the same: path.getPathLevelInfo would point at
+  -- nothing and map.reset would fail)
+  local gone = FS and FS.fileExists and not FS:fileExists(M.RULES_FILE) or false
+  if rulesJson ~= lastRulesJson or gone then
     writeFile(M.RULES_FILE, rulesJson)
     lastRulesJson = rulesJson
   end
@@ -3986,13 +3989,13 @@ function M.update(aid, b, gov)
   end
   prep = nil
   lastApply = t
-  dirty, foreign = false, false
   local moved = urgent
   urgent = false
   local sw = stopwatch.new()
   local okA = apply(b, pre, moved, gov)
   if gov and gov.noteFrame then gov:noteFrame(sw()) end
   if okA then
+    dirty, foreign = false, false
     applied = { anchor = aid, serial = graph.serial, box = b and { b[1], b[2], b[3], b[4] } or {} }
     if not started then startTraffic() end
     if respawnAll then
@@ -4013,6 +4016,10 @@ function M.update(aid, b, gov)
         pcall(guard, b, true)
       end
     end
+  else
+    -- (map.reset failed: the game's map is not this graph yet, so ask again. foreign is cleared, else M.update's
+    -- MIN_GAP_S test skips the wait and the reset retries every frame)
+    dirty, foreign = true, false
   end
 end
 

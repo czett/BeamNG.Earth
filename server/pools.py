@@ -608,7 +608,9 @@ class RespawningPool:
     def _low_can_run(self):
         if not self._low or self._low_pauses:
             return False
-        if getattr(self, "_mid", None):
+        if getattr(self, "_mid", None) and self.inflight >= self.workers:
+            # (Tier 1 goes first, but a free worker still takes a Tier 2 job: the vegetation's Tier 1 batches keep the
+            # mid queue loaded for a whole drive, and the deferred scenery upgrades waited behind it forever)
             return False
         if time.monotonic() < getattr(self, "_low_resume_at", 0.0):
             return False

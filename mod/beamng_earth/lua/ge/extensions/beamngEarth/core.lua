@@ -1153,7 +1153,9 @@ end
 -- single 230-470 ms frames of tile imports at loads and teleports (Windows, game perf report 2026-11-12, #5).
 M._netq = { q = {}, head = 1, rq = {}, rhead = 1, cost = {}, budgetMs = 4.0, busyMs = 12.0, busyN = 24, drainDiv = 16,
   coverMs = 30.0, coverDecode = 4,
-  roadPrio = { roads_tile = true, roads_scenery = true, roads_skin = true, roads_exact = true, roads_drop = true },
+  qShare = 0.35,        -- share of the per-frame budget reserved for the general queue (veg_tile, navgraph, far buildings)
+  -- navgraph: the AI graph is one message that must not wait behind a saturated tile queue
+  roadPrio = { roads_tile = true, roads_scenery = true, roads_skin = true, roads_exact = true, roads_drop = true, navgraph = true },
   -- handled at once, ahead of the queue: the terrain's and the UI's answers (a player on dev.151, 2026-11-03: holds for
   -- terrain grew over a session, even at 19 mph, a block's terrain_ready waiting behind hundreds of tile messages)
   -- (and a block's photo and patches with it, in their order: a photo update queued behind tiles while its block was
@@ -3174,21 +3176,32 @@ local function onUpdate(dtReal, dtSim)
     -- (and at least 1/drainDiv of what waits: under a fixed budget a slower PC's backlog grew for the whole drive)
     local minN, done = math.ceil(waiting / nq.drainDiv), 0
     local n0 = hitchClock()
+    -- (the road queue must not starve the rest: the trees' veg tiles, the AI road graph and the far buildings wait in
+    -- nq.q, and a saturated road queue held them back for the whole drive; a share of the budget is theirs)
+    local qWait = #nq.q - nq.head + 1
+    local rqBudget = (qWait > 0 and nq.qShare) and budget * (1 - nq.qShare) or budget
     while nq.rhead <= #nq.rq do
       local msg = nq.rq[nq.rhead]
-      nq.rq[nq.rhead] = nil
-      nq.rhead = nq.rhead + 1
+      nq.rhead = nq.rhead + 1       -- (the slot kept, as nq.q's: holes make #nq.rq collapse and the tail was dropped)
       handle(msg)
       done = done + 1
-      if done >= minN and hitchClock() - n0 >= budget then break end
+      if done >= minN and hitchClock() - n0 >= rqBudget then break end
     end
-    if nq.rhead > #nq.rq then nq.rq, nq.rhead = {}, 1 end
+    if nq.rhead > #nq.rq then
+      nq.rq, nq.rhead = {}, 1
+    elseif nq.rhead > 256 then     -- (a lasting backlog: the handled ones dropped, the rest moved to the front)
+      local rest = {}
+      for k = nq.rhead, #nq.rq do rest[#rest + 1] = nq.rq[k] end
+      nq.rq, nq.rhead = rest, 1
+    end
+    local qFirst = true
     while nq.head <= #nq.q do
-      if done >= minN and hitchClock() - n0 >= budget then break end
+      if not qFirst and done >= minN and hitchClock() - n0 >= budget then break end
       local msg = nq.q[nq.head]
       nq.head = nq.head + 1       -- (the slot kept: holes would make #nq.q, where the next ones go, unreliable)
       handle(msg)
       done = done + 1
+      qFirst = false
       if done >= minN and hitchClock() - n0 >= budget then break end
     end
     if nq.head > #nq.q then

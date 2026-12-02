@@ -2735,4 +2735,106 @@ do
   N.reset()
 end
 
+-- 15. Failed map.reset preserves dirty so the initial graph apply is retried on the next update
+do
+  N.reset()
+  local sg = {}
+  local keys = { 'writeFile', 'readFile', 'jsonDecode', 'jsonEncode', 'path', 'map', 'be', 'getObjectByID', 'gameplay_traffic', 'FS' }
+  for _, k in ipairs(keys) do sg[k] = rawget(_G, k) end
+  local clock0 = os.clock
+  local tc0 = rawget(table, 'clear')
+  table.clear = tc0 or function(t) for k in pairs(t) do t[k] = nil end end
+  local simT = 20000
+  os.clock = function() return simT end
+  writeFile = function() return true end
+  readFile = function() return nil end
+  jsonDecode = function(s) return s end
+  jsonEncode = function() return '{"roadRules":{}}' end
+  path = { getPathLevelInfo = function() return 'old.json' end }
+  be = { getPlayerVehicleID = function() return 1 end, queueAllObjectLua = function() end, sendToMailbox = function() end }
+  getObjectByID = function(id)
+    if id == 1 then return { getPosition = function() return { x = 0, y = 0, z = 0 } end } end
+    return nil
+  end
+  gameplay_traffic = { getState = function() return 'off' end }
+  local resets = 0
+  map = {
+    reset = function()
+      resets = resets + 1
+      if resets == 1 then error('boom') end
+    end,
+    getMap = function() return { nodes = {} } end,
+  }
+  local govMock = { requestQuietSpike = function() end }
+  local g = {
+    anchorId = 1,
+    serial = 1,
+    data = {
+      nodes = { a = { -500, 0, 0, 5 }, b = { 500, 0, 0, 5 } },
+      edges = { { 'a', 'b', 1, 1, 0, 30, 1, 5, 'motorway' } },
+    },
+  }
+  N.onMessage(g, 1)
+  local box = { -500, -500, 500, 500 }
+  N.update(1, box, govMock)
+  simT = simT + 10
+  N.update(1, box, govMock)
+  T.check(resets == 2, 'a failed map.reset keeps the graph due: the initial apply is retried, never skipped')
+  os.clock = clock0
+  table.clear = tc0
+  for _, k in ipairs(keys) do _G[k] = sg[k] end    -- (nil originals too: pairs() would skip them)
+  N.reset()
+end
+
+-- 16. RULES_FILE is rewritten if it disappeared from disk, even when rulesJson matches lastRulesJson
+do
+  N.reset()
+  local sg = {}
+  local keys = { 'writeFile', 'readFile', 'jsonDecode', 'jsonEncode', 'path', 'map', 'be', 'getObjectByID', 'gameplay_traffic', 'FS' }
+  for _, k in ipairs(keys) do sg[k] = rawget(_G, k) end
+  local clock0 = os.clock
+  local tc0 = rawget(table, 'clear')
+  table.clear = tc0 or function(t) for k in pairs(t) do t[k] = nil end end
+  local simT = 30000
+  os.clock = function() return simT end
+  local writes = 0
+  writeFile = function() writes = writes + 1; return true end
+  readFile = function() return nil end
+  jsonDecode = function(s) return s end
+  jsonEncode = function() return '{"roadRules":{}}' end
+  path = { getPathLevelInfo = function() return 'old.json' end }
+  be = { getPlayerVehicleID = function() return 1 end, queueAllObjectLua = function() end, sendToMailbox = function() end }
+  getObjectByID = function(id)
+    if id == 1 then return { getPosition = function() return { x = 0, y = 0, z = 0 } end } end
+    return nil
+  end
+  gameplay_traffic = { getState = function() return 'off' end }
+  map = {
+    reset = function() end,
+    getMap = function() return { nodes = {} } end,
+  }
+  FS = { fileExists = function() return false end }
+  local govMock = { requestQuietSpike = function() end }
+  local data = {
+    nodes = { a = { -500, 0, 0, 5 }, b = { 500, 0, 0, 5 } },
+    edges = { { 'a', 'b', 1, 1, 0, 30, 1, 5, 'motorway' } },
+  }
+  local box = { -500, -500, 500, 500 }
+  N.onMessage({ anchorId = 1, serial = 1, data = data }, 1)
+  N.update(1, box, govMock)
+  simT = simT + 10
+  N.onMessage({ anchorId = 1, serial = 2, data = data }, 1)
+  N.update(1, box, govMock)
+  T.check(writes == 2, 'the rules file is written again when it has gone from disk')
+  FS = { fileExists = function() return true end }
+  simT = simT + 10
+  N.onMessage({ anchorId = 1, serial = 3, data = data }, 1)
+  N.update(1, box, govMock)
+  T.check(writes == 2, 'rules file write is skipped when payload matches and file is on disk')
+  os.clock = clock0
+  table.clear = tc0
+  for _, k in ipairs(keys) do _G[k] = sg[k] end    -- (nil originals too: pairs() would skip them)
+  N.reset()
+end
+
 T.done('test_navgraph')

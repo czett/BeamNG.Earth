@@ -2058,7 +2058,7 @@ SCENERY_JSON_KEYS = frozenset((
     "bld", "bld2", "bld3", "bld4", "bldcol", "buscol", "bldNone",
     "wire", "props", "townsigns", "park", "b3dmr", "b3dmrMatRev",
     "turbines", "wells", "sound",
-    "destreets", "deshops", "deFaces", "deSpeedCameras", "deRoadworks",
+    "destreets", "deshops", "deFaces", "deSpeedCameras", "deRoadworks", "speedTraps",
 ))
 
 

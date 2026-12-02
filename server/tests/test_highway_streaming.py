@@ -453,6 +453,12 @@ class GeoTrackerFastLaneTest(unittest.TestCase):
         recorded.clear()
         tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(0.0, -5.0), ground_busy=False, frame=frame)
         self.assertGreater(len(loop.jobs) + len(tr._pending[0]), 0)
+        # High-prio jobs precede low_prio upgrades in both the initial dispatch and the pending queue
+        # (low_prio upgrades still dispatch concurrently onto low_pool past the high-tier limit)
+        init_low_flags = [args[7] for _, _, args in loop.jobs]
+        self.assertEqual(init_low_flags, sorted(init_low_flags))
+        pend_low_flags = [bool(j[5]) if len(j) > 5 else False for j in tr._pending[0]]
+        self.assertEqual(pend_low_flags, sorted(pend_low_flags))
         low_prio_seen = False
         upgrade_keys = set()
         while loop.jobs:
@@ -465,9 +471,6 @@ class GeoTrackerFastLaneTest(unittest.TestCase):
                 self.assertEqual(args[5], "auto")   # exact="auto"
                 self.assertFalse(args[6])           # fast_lane=False
                 upgrade_keys.add((args[1], args[2]))
-            else:
-                # High-prio jobs (newly wanted behind/beside tiles) must always precede low_prio upgrades
-                self.assertFalse(low_prio_seen)
             fut.set_result(fn(*args))
             loop.drain_callbacks()
 
@@ -663,6 +666,83 @@ class GeoTrackerFastLaneTest(unittest.TestCase):
         for fut, fn, args in loop.jobs:
             self.assertEqual(len(args), 6)
             fut.set_result(fn(*args))
+        tr.close()
+
+    def test_fast_speed_pose_still_schedules_scenery_upgrade(self):
+        frame = geodesy.EnuFrame(47.855, 11.405)
+        tr = roads.GeoTracker()
+        conn = _FakeConn(road_workers=4)
+        loop = _SyncLoop()
+        try:
+            def build(aid, gx, gy, content, skin, exact, fast_lane=False, low_prio=False):
+                return {"content": (f"/v/rg_{gx}_{gy}.json", 1, {"h": f"h_{fast_lane}", "parts": {}}, []),
+                        "skin": (f"/v/rs_{gx}_{gy}.json", {"h": "s1"}), "exact": {}}
+
+            # First high-speed pose builds fast_lane tiles and populates tr.fast_sent
+            tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(0.0, -55.0), ground_busy=False, frame=frame)
+            while loop.jobs:
+                fut, fn, args = loop.jobs.pop(0)
+                fut.set_result(fn(*args))
+                loop.drain_callbacks()
+
+            fast_sent_snapshot = set(tr.fast_sent)
+            self.assertGreater(len(fast_sent_snapshot), 0)
+
+            # Second high-speed pose (still > HIGH_SPEED_MS with new forward corridor jobs) must still schedule upgrades
+            tr.on_pose(conn, 1, 0.0, -250.0, loop, build, vel=(0.0, -55.0), ground_busy=False, frame=frame)
+            queued_hi = [j for j in tr._pending[0] if not (len(j) > 5 and j[5])]
+            self.assertGreater(len(loop.jobs) + len(queued_hi), 0)
+
+            upgrades = [(args[1], args[2]) for _, _, args in loop.jobs if args[6] is False and args[7] is True]
+            upgrades += [j[0] for j in tr._pending[0] if len(j) > 5 and j[4] is False and j[5] is True]
+            self.assertTrue(any(k in fast_sent_snapshot for k in upgrades),
+                            "expected at least one fast_lane=False, low_prio=True upgrade for a fast_sent tile")
+        finally:
+            tr.close()
+
+    def test_low_priority_scenery_upgrade_dispatches_past_high_tier_limit(self):
+        tr = roads.GeoTracker()
+        conn = _FakeConn(road_workers=4)
+        loop = _SyncLoop()
+        try:
+            def build(aid, gx, gy, content, skin, exact, fast_lane=False, low_prio=False):
+                return None
+
+            tr.aid = 1
+            tr.building = {(100 + i, 100) for i in range(8)}
+            tr.building_low = set()
+            hi_job = ((90, 91), True, True, "auto", True, False)
+            low_job = ((10, 20), True, True, "auto", False, True)
+            tr._pending = ([hi_job, low_job], conn, 1, loop, build, 4)
+
+            tr._dispatch_pending()
+
+            self.assertIn((10, 20), tr.futs)
+            self.assertTrue(
+                any(len(args) == 8 and args[1:3] == (10, 20) and args[7] is True for _, _, args in loop.jobs)
+            )
+            self.assertNotIn((90, 91), tr.futs)
+            self.assertIn(hi_job, tr._pending[0])
+        finally:
+            tr.close()
+
+    def test_stationary_pose_requests_full_scenery(self):
+        frame = geodesy.EnuFrame(47.855, 11.405)
+        tr = roads.GeoTracker()
+        conn = _FakeConn(road_workers=4)
+        loop = _SyncLoop()
+        try:
+            def build(aid, gx, gy, content, skin, exact, fast_lane=False, low_prio=False):
+                return None
+
+            tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(0.0, 0.0), ground_busy=False, frame=frame)
+            self.assertGreater(len(loop.jobs), 0)
+            for _fut, _fn, args in loop.jobs:
+                self.assertEqual(len(args), 8)
+                self.assertIs(args[6], False)
+                self.assertIs(args[7], False)
+        finally:
+            tr.close()
 
 
 class PoolHysteresisAndRoutingTest(unittest.TestCase):

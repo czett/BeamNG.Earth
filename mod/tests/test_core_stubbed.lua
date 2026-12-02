@@ -1199,4 +1199,30 @@ do
   T.check(core.headingDir(nil, x, y) == nil and core.headingDir(0 / 0, x, y) == nil, 'no heading: nothing to turn to')
   stH.anchor, veh.getDirectionVector = savedA, savedDir
 end
+-- The road-priority queue's drain keeps its slots (core.lua nq.rq): setting the handled slot to nil made #nq.rq
+-- collapse at a power-of-two boundary, and the tail was wiped — road tiles (buildings, guardrails) and their skins
+-- dropped without a word whenever three or more waited in one frame.
+do
+  local roads = require('beamngEarth/roads')
+  local seen, origDrop = 0, roads.onDrop
+  roads.onDrop = function() seen = seen + 1 end
+  local nq = core._netq
+  nq.rq, nq.rhead = {}, 1
+  local aid = core._state().anchorId
+  for i = 1, 5 do                                   -- (5: two past the 3-message boundary that used to lose its tail)
+    nq.rq[#nq.rq + 1] = { type = 'roads_drop', anchorId = aid, key = 'g17_' .. i .. '_1' }
+  end
+  frames(1)
+  roads.onDrop = origDrop
+  T.check(seen == 5, string.format('every road-priority message waiting is handled (%d of 5)', seen))
+  -- and one of them may break on the budget: what is left is kept, in order, for the next frame
+  nq.rq, nq.rhead = {}, 1
+  seen = 0
+  roads.onDrop = function() seen = seen + 1 end
+  for i = 1, 3 do nq.rq[#nq.rq + 1] = { type = 'roads_drop', anchorId = aid, key = 'g17_y' .. i .. '_1' } end
+  frames(1)
+  local left = #nq.rq - nq.rhead + 1
+  roads.onDrop = origDrop
+  T.check(seen + left == 3, string.format('a road queue split over frames loses nothing (%d handled + %d left)', seen, left))
+end
 T.done('test_core_stubbed')

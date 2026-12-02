@@ -515,3 +515,20 @@ class ThreeTierPoolTest(unittest.TestCase):
             self.assertEqual(p.submit_mid_lazy(sorted, lambda: (([3, 1, 2],), {})).result(timeout=30), [1, 2, 3])
         finally:
             p.shutdown()
+
+    def test_tier2_scenery_jobs_run_with_a_free_worker_while_tier1_waits(self):
+        import collections
+        import time
+        p = object.__new__(pools.RespawningPool)
+        p._low = collections.deque()
+        p._mid = collections.deque()
+        p._low_pauses = set()
+        p._last_high_at = 0.0
+        p._low.append((None, abs, (-1,), {}, None))   # (a Tier 2 job waiting)
+        p._mid.append((time.monotonic(), None, abs, (-2,), {}, None))  # (a Tier 1 job queued)
+        p._low_pauses.clear()
+        p._low_resume_at = 0.0
+        p._low_active, p.inflight, p.workers = 0, 1, 2
+        self.assertTrue(p._low_can_run(), "a free worker must take a Tier 2 job while Tier 1 waits")
+        p.inflight = 2
+        self.assertFalse(p._low_can_run(), "no free worker: Tier 1 goes first")
