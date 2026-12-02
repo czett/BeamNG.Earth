@@ -691,4 +691,79 @@ do  -- the fixed view distance's fog in manual weather (viewFog alone): raised, 
   T.check(fog == 0.02, 'a fog set by something else is never taken back')
   beamngEarth_settings = saved
 end
+
+-- tunnel suppression (rain/snow particles + ground wind suppressed inside tunnel, smoothly restored on exit)
+-- and thunderstorm lightning flash + speed-of-sound delayed thunder audio
+do
+  local origEmit = S.newObject
+  local origCreate = createObject
+  local function patchEmitter(o)
+    function o:setTransform(m) self.xf = m end
+    function o:play() self.playing = true end
+    function o:setVolumePitchCT(v, p) self.vol = v; self.pitch = p end
+    return o
+  end
+  createObject = function(cls) return patchEmitter(origEmit(cls)) end
+  MatrixF = function() return {} end
+  Sim = { upcast = function(o) return o end }
+  Engine = { generateUUID = function() return 'th' end }
+  function simObjectExists(o) return S.objects[o.id] ~= nil end
+
+  level = 'beamng_earth'
+  W.onClientEndMission()
+  W.onClientStartMission()
+  W.setMode('real')
+  local tunnelOn = false
+  package.loaded['beamngEarth/ambience'] = { inTunnel = function() return tunnelOn end }
+  W.onWeather({
+    cover = { low = 100, mid = 100, high = 80 }, rainMmH = 8, snowCmH = 2, visM = 3000,
+    slTempC = 15, thunder = true, wind = { ms = 12, gustMs = 18, fromDeg = 270 },
+    baseAglM = 1200, lat = 36.58, lon = -118.29,
+  })
+  run(W.GRACE_S + W.LERP_S)
+  check(rain.hidden == false and rain.pct > 0.8 and snow.hidden == false and snow.pct > 0.8,
+    'before tunnel: rain and snow particles active')
+  check(math.abs(env.ground.x) > 4, 'before tunnel: ground wind active')
+
+  -- enter tunnel: immediate suppression of particles and external wind gusts
+  tunnelOn = true
+  run(0.1)
+  check(rain.hidden == true and rain.pct == 0 and snow.hidden == true and snow.pct == 0,
+    'in tunnel: rain and snow particles suppressed')
+  check(math.abs(env.ground.x) < 1e-6 and math.abs(env.ground.y) < 1e-6,
+    'in tunnel: external ground wind suppressed')
+  check(W.rainNow > 0.8, 'in tunnel: atmospheric rainNow preserved for ambience fade')
+
+  -- exit tunnel: smooth restore over TUNNEL_EXIT_S
+  tunnelOn = false
+  run(W.TUNNEL_EXIT_S * 0.4)
+  check(rain.hidden == false and rain.pct > 0.1 and rain.pct < 0.7,
+    'tunnel exit midpoint: rain restores smoothly (' .. tostring(rain.pct) .. ')')
+  check(env.ground.x > 1 and env.ground.x < 9,
+    'tunnel exit midpoint: wind restores smoothly (' .. tostring(env.ground.x) .. ')')
+  run(W.TUNNEL_EXIT_S)
+  check(rain.pct > 0.85 and env.ground.x > 5, 'after tunnel exit: rain and wind fully restored')
+
+  -- lightning flash + speed-of-sound delayed thunder audio (686 m / 343 m/s = 2.0 s)
+  local baseSun = sunB()
+  local _, delay = W.triggerLightning(686)
+  near(delay, 2.0, 1e-9, 'thunder delay = dist / 343 m/s')
+  check(sunB() > baseSun * 1.5, 'lightning immediately flashes ScatterSky brightness')
+  run(1.0)
+  check(math.abs(sunB() - baseSun) < 0.05, 'flash decays back to overcast brightness')
+  local thunderCountBefore = 0
+  for _, o in ipairs(S.liveOf('SFXEmitter')) do
+    if o.fields.fileName == W.THUNDER_SOUND_FILE then thunderCountBefore = thunderCountBefore + 1 end
+  end
+  check(thunderCountBefore == 0, 'no thunder audio before speed-of-sound arrival')
+  run(1.2)
+  local thunderEm = nil
+  for _, o in ipairs(S.liveOf('SFXEmitter')) do
+    if o.fields.fileName == W.THUNDER_SOUND_FILE then thunderEm = o end
+  end
+  check(thunderEm ~= nil and thunderEm.playing == true, 'thunder audio fires after speed-of-sound delay')
+
+  package.loaded['beamngEarth/ambience'] = nil
+  createObject = origCreate
+end
 T.done('test_weather')

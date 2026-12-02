@@ -27,7 +27,10 @@ angular.module('beamng.apps')
               '<span style="font-weight:800;font-style:italic;font-size:12.5px;color:var(--bng-off-white,#f0f0f0);white-space:nowrap;' + NUM + '"><span style="' + RIBBON + '"></span>{{ freqText }}</span>' +
               '<span ng-if="scopeLabel" ng-style="scopeStyle" style="' + PILL + '">{{ scopeLabel }}</span>' +
             '</div>' +
-            '<span ng-style="statusStyle" style="' + PILL + '">{{ statusLabel }}</span>' +
+            '<div style="display:flex;align-items:center;gap:4px;">' +
+              '<span ng-if="signalLabel" ng-style="signalStyle" style="' + PILL + NUM + '">{{ signalLabel }}</span>' +
+              '<span ng-style="statusStyle" style="' + PILL + '">{{ statusLabel }}</span>' +
+            '</div>' +
           '</div>' +
 
           '<div style="font-weight:700;font-size:13.5px;color:var(--bng-off-white,#f0f0f0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ stationName }}</div>' +
@@ -68,6 +71,8 @@ angular.module('beamng.apps')
       scope.scopeStyle = {}
       scope.statusLabel = 'STOPPED'
       scope.statusStyle = { background: 'var(--bng-ter-blue-gray-800,#303846)', color: 'var(--bng-cool-gray-200,#c8ccd4)' }
+      scope.signalLabel = ''
+      scope.signalStyle = {}
       scope.roamBtnStyle = {}
       scope.presets = []
 
@@ -194,13 +199,20 @@ angular.module('beamng.apps')
         handleStreamFailure(code, code ? (codeName + ' (' + code + ')') : 'Stream unavailable')
       })
 
+      function effectiveSignal (r) {
+        if (!r || r.signalQuality == null) return 1
+        var s = Number(r.signalQuality)
+        return isFinite(s) ? Math.max(0, Math.min(1, s)) : 1
+      }
+
       function syncAudio (r) {
         if (!r || !r.enabled || !r.playing || !r.currentStation || !r.currentStation.streamUrl) {
           stopAudio()
           activeStationId = (r && r.currentStation && r.currentStation.id) || ''
           return
         }
-        audio.volume = Math.max(0, Math.min(1, Number(r.volume != null ? r.volume : 0.55)))
+        var sig = effectiveSignal(r)
+        audio.volume = Math.max(0, Math.min(1, Number(r.volume != null ? r.volume : 0.55) * sig))
         var st = r.currentStation
         var primaryChanged = candidateUrls.length > 0 && st.streamUrl !== candidateUrls[0]
         if (st.id !== activeStationId || !activeUrl || primaryChanged) {
@@ -246,7 +258,7 @@ angular.module('beamng.apps')
       scope.onVolInput = function () {
         if (ignoreNextVol) { ignoreNextVol = false; return }
         var v = Math.max(0, Math.min(1, Number(scope.volUi) || 0))
-        audio.volume = v
+        audio.volume = v * effectiveSignal(scope.radio)
         bngApi.engineLua('if beamngEarth_locationRadio then beamngEarth_locationRadio.setVolume(' + v + ') end')
       }
       scope.presetStyle = function (st) {
@@ -298,6 +310,17 @@ angular.module('beamng.apps')
               scope.statusStyle = { background: 'var(--bng-add-red-700,#7a2620)', color: 'var(--bng-off-white,#f0f0f0)' }
             } else {
               scope.statusStyle = { background: 'var(--bng-ter-blue-gray-800,#303846)', color: 'var(--bng-cool-gray-200,#c8ccd4)' }
+            }
+
+            var sig = effectiveSignal(r)
+            if (r.inTunnel || sig < 0.99) {
+              var pct = Math.round(sig * 100)
+              scope.signalLabel = pct <= 5 ? 'NO SIGNAL' : ('FM ' + pct + '%')
+              scope.signalStyle = pct <= 25
+                ? { background: 'var(--bng-add-red-700,#7a2620)', color: 'var(--bng-off-white,#f0f0f0)' }
+                : { background: 'var(--bng-ter-yellow-700,#6b5816)', color: 'var(--bng-off-white,#f0f0f0)' }
+            } else {
+              scope.signalLabel = ''
             }
 
             scope.roamBtnStyle = r.autoRoam

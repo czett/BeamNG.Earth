@@ -39,6 +39,48 @@ MAX_SPANS = 400         # spans in a message at most (the nearest)
 MAX_CELLS = 24          # cells kept read at most
 PROTO = 1               # hello.deckGuard: the mod's deck guard (deckguard.lua PROTO)
 WAIT_KEYS = 8           # pose.deckWait: road geotile keys taken at most
+PIER_JOINT_SPAN_M = 32.0     # m between multi-span pier expansion joints (matches roads.PIER_SPAN_M)
+PIER_JOINT_MIN_LEN_M = 48.0  # m: segments at least this long get intermediate pier joints
+
+
+class _BridgeXY(np.ndarray):
+    """(k, 2) ndarray carrying optional bridge_kind metadata without changing the (fid, xy) tuple shape."""
+
+    def __new__(cls, arr, bridge_kind=0):
+        obj = np.asarray(arr, dtype=np.float64).view(cls)
+        obj.bridge_kind = int(bridge_kind)
+        return obj
+
+    def __array_finalize__(self, obj):
+        if obj is None:
+            return
+        self.bridge_kind = getattr(obj, "bridge_kind", 0)
+
+
+def _piece_kind(feats, idx, frame, xy):
+    """Bridge kind from bridgetypes (1 = steel truss, 0 = plain/other)."""
+    import json
+    import bridgetypes
+    tags = feats.attrs.get("tags") if hasattr(feats, "attrs") else None
+    if tags is not None and 0 <= idx < len(tags) and tags[idx] is not None:
+        raw = str(tags[idx])
+        if "bridge:structure" in raw:
+            try:
+                bs = str(json.loads(raw).get("bridge:structure", "")).lower()
+            except ValueError:
+                bs = ""
+            if bs in ("truss", "cantilever"):
+                return 1
+    try:
+        found = bridgetypes.matches(frame, [xy])
+        if found and bridgetypes.record(found[0][1])["type"] in bridgetypes.TRUSS_TYPES:
+            return 1
+        wdm = bridgetypes.wd_matches(frame, [xy])
+        if wdm and bridgetypes.wd_record(wdm[0][1])["type"] in bridgetypes.TRUSS_TYPES:
+            return 1
+    except Exception:
+        pass
+    return 0
 
 
 def wait_keys(v):
@@ -98,7 +140,9 @@ def cell_pieces(feats, frame):
                         continue
                     r = np.asarray(r, np.float64)
                     x, y, _ = geotiles.geodetic_to_world(frame, r[:, 1], r[:, 0])
-                    out.append((fid, np.stack([np.asarray(x, np.float64), np.asarray(y, np.float64)], 1)))
+                    xy = np.stack([np.asarray(x, np.float64), np.asarray(y, np.float64)], 1)
+                    bkind = _piece_kind(feats, i, frame, xy)
+                    out.append((fid, _BridgeXY(xy, bkind)))
     return out
 
 
@@ -107,10 +151,31 @@ def _end(xy, i):
     return (int(round(float(p[0]) / JOIN_Q)), int(round(float(p[1]) / JOIN_Q)))
 
 
-def chains(pieces):
+def _chain_joints(arr, joins_mask):
+    """Sorted metric positions (m along span, 0 < u < len) of piece joins and multi-span pier joints."""
+    if len(arr) < 2:
+        return []
+    seg = dnp.hypot(np.diff(arr[:, 0]), np.diff(arr[:, 1]))
+    s = np.r_[0.0, np.cumsum(seg)]
+    total = float(s[-1])
+    if total <= 0.0:
+        return []
+    raw = [float(s[i]) for i in range(1, len(arr) - 1) if joins_mask[i]]
+    anchors = [0.0] + sorted(raw) + [total]
+    for a, b in zip(anchors[:-1], anchors[1:]):
+        if b - a >= PIER_JOINT_MIN_LEN_M:
+            n = int(round((b - a) / PIER_JOINT_SPAN_M))
+            for k in range(1, n):
+                raw.append(a + (b - a) * k / n)
+    top = round(total, 1)
+    return sorted({round(float(u), 1) for u in raw if 0.0 < round(float(u), 1) < top})
+
+
+def chains(pieces, with_meta=False):
     """[(xy (k, 2), abut bits)] of pieces [(fid, xy)] joined end to end where exactly two pieces' ends meet (a long
     bridge mapped as several segments: one span from abutment to abutment). abut bit 1: the first end is no other
-    piece's end (the ground), bit 2: the last. Pure; the same pieces in the same order give the same chains."""
+    piece's end (the ground), bit 2: the last. with_meta=True returns [(xy, bits, kind, joints)].
+    Pure; the same pieces in the same order give the same chains."""
     ends = {}
     for k, (_fid, xy) in enumerate(pieces):
         for side, i in ((0, 0), (1, len(xy) - 1)):
@@ -131,6 +196,8 @@ def chains(pieces):
             continue
         used[k0] = True
         pts = [p for p in np.asarray(xy0, np.float64)]
+        joins_mask = [False] * len(pts)
+        bkind = int(getattr(xy0, "bridge_kind", 0))
         # forwards from the last end, then backwards from the first
         for forward in (True, False):
             k = k0
@@ -141,16 +208,27 @@ def chains(pieces):
                     break
                 k, side = nxt
                 used[k] = True
-                xy = np.asarray(pieces[k][1], np.float64)
+                raw_xy = pieces[k][1]
+                if int(getattr(raw_xy, "bridge_kind", 0)) == 1:
+                    bkind = 1
+                xy = np.asarray(raw_xy, np.float64)
                 seq = list(xy) if side == 0 else list(xy[::-1])     # (from the shared end on)
                 if forward:
+                    joins_mask[-1] = True
                     pts.extend(seq[1:])
+                    joins_mask.extend([False] * (len(seq) - 1))
                 else:
-                    pts[:0] = seq[::-1][:-1]
+                    pre = seq[::-1][:-1]
+                    joins_mask[0] = True
+                    pts[:0] = pre
+                    joins_mask[:0] = [False] * len(pre)
         arr = np.asarray(pts, np.float64)
         bits = (1 if len(ends.get(_end(arr, 0), ())) == 1 else 0) | (2 if len(ends.get(_end(arr, len(arr) - 1), ()))
                                                                           == 1 else 0)
-        out.append((arr, bits))
+        if with_meta:
+            out.append((arr, bits, bkind, _chain_joints(arr, joins_mask)))
+        else:
+            out.append((arr, bits))
     return out
 
 
@@ -182,18 +260,20 @@ def message(aid, x, y, pieces, radius=RADIUS_M):
         seen.add(key)
         uniq.append((fid, xy))
     near = []
-    for xy, bits in chains(uniq):
+    for xy, bits, bkind, jts in chains(uniq, with_meta=True):
         d = line_dist(xy, x, y)
         if d <= radius:
-            near.append((d, len(near), xy, bits))
+            near.append((d, len(near), xy, bits, bkind, jts))
     near.sort(key=lambda t: (t[0], t[1]))
-    spans, abut = [], []
-    for _d, _k, xy, bits in near[:MAX_SPANS]:
+    spans, abut, kinds, joints = [], [], [], []
+    for _d, _k, xy, bits, bkind, jts in near[:MAX_SPANS]:
         xy = thin(xy)
         spans.append([round(float(v), 1) for v in xy.reshape(-1)])
         abut.append(int(bits))
+        kinds.append(int(bkind))
+        joints.append(jts)
     return {"type": "deck_spans", "anchorId": int(aid), "cx": round(float(x), 1), "cy": round(float(y), 1),
-            "r": float(radius), "spans": spans, "abut": abut}
+            "r": float(radius), "spans": spans, "abut": abut, "kind": kinds, "joints": joints}
 
 
 class Spans:

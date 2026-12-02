@@ -122,6 +122,17 @@ M.GRAVITY_CHECK_S = 1
 M.GRAVITY_DEFAULT = 9.81   -- the level's value, restored when switched off
 M.GRAVITY_STEP = 1e-3      -- m/s^2 per check at most (100 mGal/s) once ours is set: a smooth approach
 M.FREE_AIR = 3.086e-6      -- m/s^2 per m of height (normal free-air gradient)
+M.TUNNEL_EXIT_S = 2.0      -- s to smoothly restore rain/snow particles and wind gusts on tunnel exit
+M.SPEED_OF_SOUND_MS = 343  -- m/s for speed-of-sound delayed thunder audio after lightning flash
+M.LIGHTNING_MIN_GAP_S = 8
+M.LIGHTNING_MAX_GAP_S = 28
+M.LIGHTNING_MIN_DIST_M = 400
+M.LIGHTNING_MAX_DIST_M = 4500
+M.LIGHTNING_FLASH_MULT = 3.5
+M.LIGHTNING_FLASH_S = 0.28
+M.THUNDER_SOUND_FILE = '/levels/beamng_earth/art/sound/thunder_crack.wav'
+M.THUNDER_SOUND_LEN_S = 3.0
+M.THUNDER_MAX_VOL = 0.9
 
 -- core_environment's onEnvironmentChanged keys that are real weather -> the core_environment getter
 -- of the engine's value (the hook fires before a value is applied) and the tolerance within which
@@ -281,6 +292,34 @@ function M.dirStdDeg(ms, gustMs)
   return clamp(M.DIR_STD_MIN_DEG + M.DIR_GUSTINESS_DEG * (math.max(ms, gustMs) / ms - 1), M.DIR_STD_MIN_DEG, M.DIR_STD_MAX_DEG)
 end
 
+-- Speed-of-sound thunder delay (s) for a strike distM metres away.
+function M.thunderDelay(distM)
+  return math.max(0, (tonumber(distM) or 0) / M.SPEED_OF_SOUND_MS)
+end
+
+-- Distance-attenuated thunder volume (0..M.THUNDER_MAX_VOL).
+function M.thunderVolume(distM)
+  local d = clamp(tonumber(distM) or M.LIGHTNING_MIN_DIST_M, M.LIGHTNING_MIN_DIST_M, M.LIGHTNING_MAX_DIST_M * 1.5)
+  local f = clamp(1 - (d - M.LIGHTNING_MIN_DIST_M) / (M.LIGHTNING_MAX_DIST_M * 1.1), 0.25, 1.0)
+  return f * M.THUNDER_MAX_VOL
+end
+
+-- Lightning flash intensity envelope (0..1) over LIGHTNING_FLASH_S with a secondary return stroke.
+function M.flashEnvelope(elapsed)
+  local t = tonumber(elapsed) or -1
+  if t < 0 or t >= M.LIGHTNING_FLASH_S then return 0 end
+  if t < 0.06 then return 1.0 - (t / 0.06) * 0.4 end
+  if t < 0.12 then return 0.6 - ((t - 0.06) / 0.06) * 0.4 end
+  if t < 0.17 then return 0.2 + ((t - 0.12) / 0.05) * 0.55 end
+  return math.max(0, 0.75 * (1 - (t - 0.17) / math.max(0.01, M.LIGHTNING_FLASH_S - 0.17)))
+end
+
+-- Whether a weather message indicates active thunderstorm conditions.
+function M.hasThunder(msg)
+  if type(msg) ~= 'table' then return false end
+  return (msg.thunder == true) or ((tonumber(msg.code) or 0) >= 95)
+end
+
 -- The weather message -> the targets every value moves towards.
 function M.targets(msg)
   local cover, wind = msg.cover or {}, msg.wind or {}
@@ -424,7 +463,18 @@ local lastGravity = nil                 -- the latest 'gravity' message (server)
 local applying = false                  -- our own core_environment calls (their hook is not a change)
 local S
 
+local function clearThunderEmitters()
+  if not S or not S.thunderEmitters then return end
+  for _, item in ipairs(S.thunderEmitters) do
+    if item.object and simObjectExists and simObjectExists(item.object) then
+      pcall(item.object.delete, item.object)
+    end
+  end
+  S.thunderEmitters = {}
+end
+
 local function resetState()
+  clearThunderEmitters()
   S = {
     clock = 0, graceUntil = M.GRACE_S, quietUntil = 0, mission = false, bigMapUntil = 0,
     gravityOverride = nil, cur = nil, tgt = lastMsg and M.targets(lastMsg) or nil,
@@ -436,6 +486,10 @@ local function resetState()
     switched = nil, -- the last switch to manual: { at, keys, bwm }
     inOurLevel = false,
     sun = { base = nil, applied = nil }, -- the level's ScatterSky.brightness, the value we wrote
+    tunnelIn = false, tunnelExposure = 1,
+    thunder = lastMsg and M.hasThunder(lastMsg) or false,
+    flashStart = nil, flashUntil = nil, flashActive = false,
+    nextStrikeAt = nil, thunderQueue = {}, thunderEmitters = {},
   }
 end
 resetState()
@@ -567,6 +621,26 @@ local function cameraZ()
   return ok and tonumber(z) or nil
 end
 
+local function inTunnelNow()
+  local amb = rawget(_G, 'beamngEarth_ambience') or package.loaded['beamngEarth/ambience']
+  if not amb or type(amb.inTunnel) ~= 'function' then return false end
+  local p = playerPos()
+  if not p then
+    local cam = rawget(_G, 'core_camera')
+    p = cam and cam.getPosition and cam.getPosition()
+  end
+  if not p then return false end
+  local ok, inside = pcall(amb.inTunnel, p.x, p.y, (p.z or 0) + 1)
+  return ok and inside == true
+end
+
+local function currentFlashBoost()
+  if not S.flashActive or not S.flashStart then return 0 end
+  local envVal = M.flashEnvelope(S.clock - S.flashStart)
+  if envVal <= 0 then return 0 end
+  return envVal * M.LIGHTNING_FLASH_MULT * (S.tunnelExposure or 1)
+end
+
 local function applyPrecip(e, c)
   local rain, snow = c.rainPct, c.snowPct
   -- no rain above the cloud base
@@ -575,8 +649,9 @@ local function applyPrecip(e, c)
   if alt and cz and cz > alt * 1000 then rain, snow = 0, 0 end
   M.rainNow = rain                          -- (its sound: ambience.lua; api.weather)
   M.snowNow = snow
-  drivePrecip(M.RAIN_NAME, rain, M.RAIN_POOL)
-  drivePrecip(M.SNOW_NAME, snow, M.SNOW_POOL)
+  local exp = S.tunnelExposure or 1
+  drivePrecip(M.RAIN_NAME, rain * exp, M.RAIN_POOL)
+  drivePrecip(M.SNOW_NAME, snow * exp, M.SNOW_POOL)
 end
 
 -- The sun: ScatterSky.brightness = the level's own value * factor. Restored only while it still
@@ -670,7 +745,7 @@ local viewFog       -- (below: a fixed view distance's fog)
 local function apply(e)
   local c = S.cur
   setIf(e.getCloudCover, e.setCloudCover, c.coverage, 0.005)
-  writeSun(c.sunDim)
+  writeSun(c.sunDim + currentFlashBoost())
   setIf(e.getCloudCirrusCoverage, e.setCloudCirrusCoverage, c.cirrusCoverage, 0.005)
   setIf(e.getCloudCirrusDensity, e.setCloudCirrusDensity, c.cirrusDensity, 0.005)
   local l = math.sqrt(c.cloudDirX ^ 2 + c.cloudDirY ^ 2)
@@ -725,10 +800,87 @@ local function applyWind(e, dt)
   end
   local l = math.sqrt(dx ^ 2 + dy ^ 2)
   local x, y = 0, 0
-  if l > 1e-3 then x, y = speed * dx / l, speed * dy / l end
+  local exp = S.tunnelExposure or 1
+  if l > 1e-3 and exp > 0 then x, y = speed * exp * dx / l, speed * exp * dy / l end
   local have = e.getGroundWind and e.getGroundWind()
   if have and have.x and math.abs(have.x - x) < M.WIND_EPS_MS and math.abs(have.y - y) < M.WIND_EPS_MS then return end
   if envCall(e.setGroundWind, x, y, 0) then S.windSent = { x = x, y = y } end
+end
+
+local function playThunder(vol, distM)
+  if not (createObject and Sim and FS and FS.fileExists and FS:fileExists(M.THUNDER_SOUND_FILE)) then return false end
+  local pitch = clamp(1.08 - (tonumber(distM) or 1000) / 8000, 0.72, 1.05)
+  local ok, emitter = pcall(function()
+    local e = Sim.upcast(createObject('SFXEmitter'))
+    if not e then return nil end
+    e:setTransform(MatrixF(true))
+    e:setField('fileName', 0, M.THUNDER_SOUND_FILE)
+    e:setField('playOnAdd', 0, '1')
+    e:setField('is3D', 0, '0')
+    e:setField('isLooping', 0, '0')
+    e:setField('volume', 0, tostring(vol))
+    e.canSave = false
+    e:registerObject('bngEarthThunder_' .. (Engine and Engine.generateUUID and Engine.generateUUID() or tostring(S.clock)))
+    e:play()
+    if e.setVolumePitchCT then pcall(e.setVolumePitchCT, e, vol, pitch, 0, 0) end
+    return e
+  end)
+  if ok and emitter then
+    S.thunderEmitters[#S.thunderEmitters + 1] = { object = emitter, expires = S.clock + M.THUNDER_SOUND_LEN_S }
+    return true
+  end
+  return false
+end
+
+function M.triggerLightning(distM)
+  local d = tonumber(distM) or (M.LIGHTNING_MIN_DIST_M + math.random() * (M.LIGHTNING_MAX_DIST_M - M.LIGHTNING_MIN_DIST_M))
+  local delay = M.thunderDelay(d)
+  S.flashStart = S.clock
+  S.flashUntil = S.clock + M.LIGHTNING_FLASH_S
+  S.flashActive = true
+  S.thunderQueue[#S.thunderQueue + 1] = { at = S.clock + delay, dist = d, vol = M.thunderVolume(d) }
+  if S.inOurLevel and S.cur then
+    writeSun(S.cur.sunDim + currentFlashBoost())
+  end
+  return d, delay
+end
+
+local function updateLightning()
+  for i = #S.thunderEmitters, 1, -1 do
+    local item = S.thunderEmitters[i]
+    if S.clock >= item.expires then
+      if item.object and simObjectExists and simObjectExists(item.object) then pcall(item.object.delete, item.object) end
+      table.remove(S.thunderEmitters, i)
+    end
+  end
+  for i = #S.thunderQueue, 1, -1 do
+    local item = S.thunderQueue[i]
+    if S.clock >= item.at then
+      table.remove(S.thunderQueue, i)
+      local shelter = S.tunnelIn and 0.25 or (0.25 + 0.75 * (S.tunnelExposure or 1))
+      playThunder(item.vol * shelter, item.dist)
+    end
+  end
+  local activeThunder = S.thunder == true
+  if activeThunder then
+    if not S.nextStrikeAt then
+      S.nextStrikeAt = S.clock + 2 + math.random() * 4
+    elseif S.clock >= S.nextStrikeAt then
+      M.triggerLightning()
+      S.nextStrikeAt = S.clock + M.LIGHTNING_MIN_GAP_S + math.random() * (M.LIGHTNING_MAX_GAP_S - M.LIGHTNING_MIN_GAP_S)
+    end
+  else
+    S.nextStrikeAt = nil
+  end
+  if S.flashActive then
+    local sunDim = S.cur and S.cur.sunDim or 1
+    if S.clock >= S.flashUntil then
+      S.flashActive = false
+      writeSun(sunDim)
+    else
+      writeSun(sunDim + currentFlashBoost())
+    end
+  end
 end
 
 local function applyGravity(e)
@@ -871,10 +1023,20 @@ local function update(dt)
   if mode ~= 'real' or not S.tgt or S.clock < S.quietUntil or bigMapBusy() then return end
   if not S.cur then S.cur = readEngine(e, S.tgt) end
   M.step(S.cur, S.tgt, dt, M.LERP_S)
+  local inTun = inTunnelNow()
+  local prevExp = S.tunnelExposure
+  S.tunnelIn = inTun
+  if inTun then
+    S.tunnelExposure = 0
+  elseif S.tunnelExposure < 1 then
+    S.tunnelExposure = math.min(1, S.tunnelExposure + dt / M.TUNNEL_EXIT_S)
+  end
+  local tunnelChanged = (S.tunnelExposure == 0 and prevExp > 0)
   S.applyTimer = S.applyTimer + dt
-  if S.applyTimer >= M.APPLY_S then S.applyTimer = 0; apply(e) end
+  if S.applyTimer >= M.APPLY_S or tunnelChanged then S.applyTimer = 0; apply(e) end
   S.windTimer = S.windTimer + dt
-  if S.windTimer >= M.WIND_APPLY_S then applyWind(e, S.windTimer); S.windTimer = 0 end
+  if S.windTimer >= M.WIND_APPLY_S or tunnelChanged then applyWind(e, S.windTimer); S.windTimer = 0 end
+  updateLightning()
 end
 
 ------------------------------------------------------------------------------------------
@@ -885,6 +1047,7 @@ function M.onWeather(msg)
   if not preset then
     lastMsg = msg
     S.tgt = M.targets(msg)
+    S.thunder = M.hasThunder(msg)
   end
   local sk = sky()
   local off = tonumber(msg.utcOffsetS)
@@ -1002,6 +1165,10 @@ function M.setMode(m)
     local sk = sky()
     if sk and sk.setCloudFollow then sk.setCloudFollow(true) end
   else
+    S.thunderQueue = {}
+    S.flashActive = false
+    S.nextStrikeAt = nil
+    clearThunderEmitters()
     hidePrecip()
   end
   return 'weather mode: ' .. mode
@@ -1014,7 +1181,7 @@ function M.setPreset(name)
   preset = m
   if m then
     lastMsg = m
-    if S then S.tgt = M.targets(m) end
+    if S then S.tgt = M.targets(m); S.thunder = M.hasThunder(m) end
   end
   return m ~= nil
 end

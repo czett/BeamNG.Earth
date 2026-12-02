@@ -9,6 +9,12 @@ M.POLL_S = 4.0
 M.MOVE_M = 2500.0
 M.PREFS_FILE = '/settings/beamngEarth_radio.json'
 M.VERSION = 1
+M.TUNNEL_FADE_M = 35.0
+M.SIGNAL_RECOVER_S = 0.7
+M.STATIC_SOUND_FILE = '/levels/beamng_earth/art/sound/radio_static.wav'
+M.STATIC_MAX_VOL = 0.35
+
+local staticEm = nil
 
 local state = {
   enabled = false,
@@ -28,6 +34,11 @@ local state = {
   streamError = '',
   roamNotice = '',
   roamNoticeUntil = 0,
+  signalQuality = 1.0,
+  inTunnel = false,
+  tunnelDepthM = 0.0,
+  lastSigX = nil,
+  lastSigY = nil,
   lastReqLat = nil,
   lastReqLon = nil,
   lastReqPlace = '',
@@ -187,10 +198,91 @@ local function sendRequest(lat, lon, loc)
   return false
 end
 
+local function stopStaticAudio()
+  if staticEm then
+    if not simObjectExists or simObjectExists(staticEm) then
+      pcall(staticEm.delete, staticEm)
+    end
+    staticEm = nil
+  end
+end
+
+local function updateStaticAudio()
+  local want = state.enabled and state.playing and (state.signalQuality < 0.99)
+  local vol = want and (state.volume * M.STATIC_MAX_VOL * (1.0 - state.signalQuality)) or 0
+  if staticEm and simObjectExists and not simObjectExists(staticEm) then staticEm = nil end
+  if vol <= 0.001 then
+    stopStaticAudio()
+    return
+  end
+  if not staticEm then
+    if createObject and Sim and FS and FS.fileExists and FS:fileExists(M.STATIC_SOUND_FILE) then
+      local ok, emitter = pcall(function()
+        local e = Sim.upcast(createObject('SFXEmitter'))
+        if not e then return nil end
+        if MatrixF then e:setTransform(MatrixF(true)) end
+        e:setField('fileName', 0, M.STATIC_SOUND_FILE)
+        e:setField('playOnAdd', 0, '1')
+        e:setField('is3D', 0, '0')
+        e:setField('isLooping', 0, '1')
+        e:setField('volume', 0, tostring(vol))
+        e.canSave = false
+        e:registerObject('bngEarthRadioStatic')
+        e:play()
+        return e
+      end)
+      if ok and emitter then staticEm = emitter end
+    end
+  end
+  if staticEm and staticEm.setVolumePitchCT then
+    pcall(staticEm.setVolumePitchCT, staticEm, vol, 1, 0, 0)
+  end
+end
+
+local function inTunnelAt(player)
+  local amb = rawget(_G, 'beamngEarth_ambience') or package.loaded['beamngEarth/ambience']
+  if not amb or type(amb.inTunnel) ~= 'function' then return false end
+  if not player or not player.x or not player.y then return false end
+  local ok, inside = pcall(amb.inTunnel, player.x, player.y, (tonumber(player.z) or 0) + 1)
+  return ok and inside == true
+end
+
+local function updateSignal(dtReal, player)
+  local ds = 0
+  if player and player.x and player.y then
+    local px, py = tonumber(player.x), tonumber(player.y)
+    if px and py then
+      if state.lastSigX ~= nil and state.lastSigY ~= nil then
+        local d = math.sqrt((px - state.lastSigX) ^ 2 + (py - state.lastSigY) ^ 2)
+        if d <= 100 then ds = d end
+      end
+      state.lastSigX, state.lastSigY = px, py
+    end
+  end
+  local inTun = inTunnelAt(player)
+  state.inTunnel = inTun
+  if inTun then
+    state.tunnelDepthM = math.min(M.TUNNEL_FADE_M, state.tunnelDepthM + ds)
+    state.signalQuality = math.max(0.0, math.min(1.0, 1.0 - state.tunnelDepthM / M.TUNNEL_FADE_M))
+  else
+    state.tunnelDepthM = 0.0
+    if state.signalQuality < 1.0 then
+      local dt = tonumber(dtReal) or 0
+      local step = dt > 0 and (dt / M.SIGNAL_RECOVER_S) or 1.0
+      state.signalQuality = math.min(1.0, state.signalQuality + step)
+    end
+  end
+  updateStaticAudio()
+end
+
 function M.update(dtReal, player, clock)
   ensurePrefs()
   state.clock = tonumber(clock) or (state.clock + (tonumber(dtReal) or 0))
-  if not state.enabled then return false end
+  if not state.enabled then
+    stopStaticAudio()
+    return false
+  end
+  updateSignal(dtReal, player)
   if not player or not player.lat or not player.lon then return false end
   local lat, lon = tonumber(player.lat), tonumber(player.lon)
   if not lat or not lon then return false end
@@ -338,6 +430,7 @@ function M.togglePlay()
     state.streamStatus = 'STOPPED'
   end
   M.savePrefs()
+  updateStaticAudio()
   return state.playing
 end
 
@@ -345,6 +438,7 @@ function M.setVolume(v)
   ensurePrefs()
   state.volume = clampVolume(v)
   M.savePrefs()
+  updateStaticAudio()
   return state.volume
 end
 
@@ -363,6 +457,7 @@ function M.setEnabled(flag)
     state.streamStatus = 'STOPPED'
   end
   M.savePrefs()
+  updateStaticAudio()
   return state.enabled
 end
 
@@ -411,6 +506,8 @@ function M.hudPayload()
     streamStatus = state.streamStatus,
     streamError = state.streamError,
     roamNotice = notice,
+    signalQuality = math.floor(state.signalQuality * 100 + 0.5) / 100,
+    inTunnel = state.inTunnel,
     stations = list,
   }
 end
@@ -431,6 +528,8 @@ function M.uiState()
     streamStatus = state.streamStatus,
     streamError = state.streamError,
     roamNotice = '',
+    signalQuality = math.floor(state.signalQuality * 100 + 0.5) / 100,
+    inTunnel = state.inTunnel,
     stations = {},
   }
   p.source = state.source
@@ -442,11 +541,17 @@ function M.onExtensionLoaded()
 end
 
 function M.reset()
+  stopStaticAudio()
   state.playing = false
   state.streamStatus = 'STOPPED'
   state.streamError = ''
   state.roamNotice = ''
   state.roamNoticeUntil = 0
+  state.signalQuality = 1.0
+  state.inTunnel = false
+  state.tunnelDepthM = 0.0
+  state.lastSigX = nil
+  state.lastSigY = nil
   state.lastReqLat = nil
   state.lastReqLon = nil
   state.lastReqPlace = ''
@@ -456,6 +561,7 @@ function M.reset()
 end
 
 function M._resetForTest()
+  stopStaticAudio()
   state.enabled = false
   state.playing = false
   state.volume = 0.55
@@ -473,6 +579,11 @@ function M._resetForTest()
   state.streamError = ''
   state.roamNotice = ''
   state.roamNoticeUntil = 0
+  state.signalQuality = 1.0
+  state.inTunnel = false
+  state.tunnelDepthM = 0.0
+  state.lastSigX = nil
+  state.lastSigY = nil
   state.lastReqLat = nil
   state.lastReqLon = nil
   state.lastReqPlace = ''

@@ -86,6 +86,21 @@ class GraphTest(unittest.TestCase):
         self.assertFalse(navgraph.rumble_eligible("GB", rural_primary))
         self.assertFalse(navgraph.rumble_eligible("AU", link))
         self.assertFalse(navgraph.rumble_eligible("AU", gravel))
+        # German Autobahn outer edge Rüttelstreifen: motorways only (not links or lower classes)
+        self.assertTrue(navgraph.rumble_eligible("DE", motorway))
+        self.assertFalse(navgraph.rumble_eligible("DE", rural_primary))
+        self.assertFalse(navgraph.rumble_eligible("DE", urban_primary))
+        self.assertFalse(navgraph.rumble_eligible("DE", link))
+        self.assertFalse(navgraph.rumble_eligible("DE", gravel))
+
+    def test_rumble_flag_is_serialized_for_german_autobahn(self):
+        f = features([[(0, 0), (500, 0)]], ["motorway"])
+        f.rules["connectors"] = rules([(0, "A", 0.0, 0.0), (0, "B", 1.0, 1.0)])
+        de = navgraph.build(FRAME, [f], flat, (0.0, 0.0), mph=False, country="DE",
+                            urban_fn=lambda lat, lon: np.zeros_like(lat, dtype=bool))
+        self.assertTrue(de["edges"])
+        self.assertTrue(all(len(e) > 11 and e[11] is True for e in de["edges"]),
+                        "German Autobahn mainline edges carry the rumble flag")
 
     def test_rumble_flag_is_serialized_for_rural_australian_highway(self):
         f = features([[(0, 0), (500, 0)]], ["primary"])

@@ -217,16 +217,21 @@ def rough_road(feats, i):
 
 
 # Corridor-specific longitudinal rumble strip inventories are not available in OSM. This deliberately narrow
-# country/road heuristic uses the road agency guidance documented in docs/RUMBLE_STRIPS.md.
+# country/road heuristic uses the road agency guidance documented in docs/RUMBLE_STRIPS.md, plus German
+# Autobahn outer-edge Rüttelstreifen (motorways only).
 RUMBLE_COUNTRIES = {"AU", "NZ", "US"}
+RUMBLE_MOTORWAY_ONLY_COUNTRIES = {"DE"}
 RUMBLE_RURAL_CLASSES = {"trunk", "primary", "secondary"}
 
 
 def rumble_eligible(country, spec):
     """Whether this carriageway gets the lane-departure rumble heuristic, not which painted lines exist."""
-    if str(country or "").upper() not in RUMBLE_COUNTRIES or getattr(spec, "kind", None) != "paved":
+    cc = str(country or "").upper()
+    if getattr(spec, "kind", None) != "paved" or getattr(spec, "link", False):
         return False
-    if getattr(spec, "link", False):
+    if cc in RUMBLE_MOTORWAY_ONLY_COUNTRIES:
+        return getattr(spec, "cls", None) == "motorway"
+    if cc not in RUMBLE_COUNTRIES:
         return False
     if getattr(spec, "cls", None) == "motorway":
         return True

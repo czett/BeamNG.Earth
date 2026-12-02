@@ -201,6 +201,37 @@ for i = 1, 12 do clock = 405.5 + i * 0.5; amb.update(3, seaV) end
 T.check(rainEm() == nil, 'the rain stopped: the loop gone')
 beamngEarth_weather = nil
 
+-- overpass (Level_Under_Bridge_A, kind 1) high-speed pass-by whoosh
+do
+  local function whooshEms()
+    local out = {}
+    for _, o in ipairs(S.liveOf('SFXEmitter')) do
+      if o.fields.fileName == amb.WHOOSH_FILE then out[#out + 1] = o end
+    end
+    return out
+  end
+  amb.onSpaces('1:7_7', { 1, 1000, 0, 0, 20, 12, 8, 0 })
+  local count0 = amb.whooshCount
+  -- slow entry (5 m/s): no whoosh
+  lx = 985; clock = 500; amb.update(3, seaV)
+  lx = 990; clock = 501; amb.update(3, seaV)
+  lx = 995; clock = 502; amb.update(3, seaV)
+  T.check(amb.whooshCount == count0 and #whooshEms() == 0, 'slow entry under overpass: no whoosh')
+  -- leave, then enter at high speed (30 m/s)
+  lx = 970; clock = 505; amb.update(3, seaV)
+  lx = 985; clock = 505.5; amb.update(3, seaV)
+  lx = 1000; clock = 506.0; amb.update(3, seaV)
+  T.check(amb.whooshCount == count0 + 1 and #whooshEms() == 1 and whooshEms()[1].playing,
+    'high-speed entry under overpass: aerodynamic whoosh fired')
+  -- staying under the same overpass does not re-trigger
+  lx = 1005; clock = 506.15; amb.update(3, seaV)
+  T.check(amb.whooshCount == count0 + 1, 'staying under overpass: no re-trigger')
+  -- expires after WHOOSH_LENGTH_S
+  clock = 508; amb.update(3, seaV)
+  T.check(#whooshEms() == 0, 'whoosh emitter cleaned up after expiry')
+  amb.dropSpaces('1:7_7')
+end
+
 amb.clear()
 T.check(#S.liveOf('SFXEmitter') == 0 and af.enabled == false, 'clear: the room tone goes')
 T.done('test_ambience')

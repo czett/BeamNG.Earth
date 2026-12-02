@@ -34,7 +34,27 @@ local function clearState()
   centreActive, edgeActive = false, false
 end
 
-local function play(pos, now)
+function M.audioParams(speedMs)
+  local s = math.max(0, tonumber(speedMs) or 0)
+  local tv = math.max(0, math.min(1, (s - M.MIN_SPEED_MS) / 32.5))
+  local tp = math.max(0, math.min(1, (s - M.MIN_SPEED_MS) / 45.0))
+  local vol = M.VOLUME * (0.25 + 0.75 * tv)
+  local pitch = 0.55 + 0.90 * tp
+  return vol, pitch
+end
+
+local function updateEmitterAudio(speed)
+  if #emitters == 0 then return end
+  local vol, pitch = M.audioParams(speed)
+  for _, entry in ipairs(emitters) do
+    local e = entry.object
+    if e and simObjectExists and simObjectExists(e) and e.setVolumePitchCT then
+      pcall(e.setVolumePitchCT, e, vol, pitch, 0, 0)
+    end
+  end
+end
+
+local function play(pos, now, speed)
   if not (FS and FS.fileExists and FS:fileExists(M.SOUND_FILE)) then
     if not warnedMissingSound then
       log('W', 'beamngEarth', 'rumble sound file is not available: ' .. M.SOUND_FILE)
@@ -42,6 +62,7 @@ local function play(pos, now)
     end
     return false
   end
+  local vol, pitch = M.audioParams(speed)
   local ok, emitter = pcall(function()
     local e = Sim.upcast(createObject('SFXEmitter'))
     if not e then return nil end
@@ -50,10 +71,11 @@ local function play(pos, now)
     e:setField('playOnAdd', 0, '1')
     e:setField('is3D', 0, '0')
     e:setField('isLooping', 0, '0')
-    e:setField('volume', 0, tostring(M.VOLUME))
+    e:setField('volume', 0, tostring(vol))
     e.canSave = false
     e:registerObject('bngEarthRumble_' .. (Engine and Engine.generateUUID and Engine.generateUUID() or tostring(now)))
     e:play()
+    if e.setVolumePitchCT then pcall(e.setVolumePitchCT, e, vol, pitch, 0, 0) end
     return e
   end)
   if ok and emitter then
@@ -89,6 +111,13 @@ function M.update(dtReal, graph, running)
   local now = os.clockhp()
   prune(now)
   if not M.ON or running == false then clearState(); sample = 0; return end
+  if #emitters > 0 then
+    local vehNow = getPlayerVehicle and getPlayerVehicle(0)
+    if vehNow then
+      local okV, vNow = pcall(function() return vehNow:getVelocity():length() end)
+      if okV and vNow then updateEmitterAudio(vNow) end
+    end
+  end
   sample = sample + dt
   if sample < M.SAMPLE_S then return end
   sample = 0
@@ -106,7 +135,7 @@ function M.update(dtReal, graph, running)
   local atEdge = zones.edge
   local candidate = (atCentre and not centreActive) or (atEdge and not edgeActive)
   if candidate and now - lastHit >= M.COOLDOWN_S then
-    if play(pos, now) then lastHit = now end
+    if play(pos, now, speed) then lastHit = now end
   end
   local d, w = math.abs(road.lateral), road.halfWidth
   if d > M.CENTRE_RESET_M then centreActive = false elseif atCentre then centreActive = true end
