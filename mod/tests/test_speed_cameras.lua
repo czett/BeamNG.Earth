@@ -194,6 +194,34 @@ end
 
 -- Cleanup globals
 transportModes = nil
+
+-- 11. Police patrol respects api.speedLimit() unlimited=true (no speeding citation on unlimited Autobahn)
+do
+  local origApi = rawget(_G, 'beamngEarth_api')
+  local sentCmds = {}
+  local patrolObj = { queueLuaCommand = function(_, cmd) sentCmds[#sentCmds + 1] = cmd end }
+  local trafficData = {
+    [101] = {
+      state = 'active',
+      role = { name = 'police' },
+      model = 'etk800',
+      config = 'polizei',
+      pos = { x = 10, y = 4, z = 101 },
+      obj = patrolObj,
+    },
+  }
+  beamngEarth_api = {
+    speedLimit = function() return { ms = 36.11, mapped = false, unit = 'kmh', unlimited = true } end,
+  }
+  speedCameras.clear()
+  settings.set('expDeStreetImmersion', true)
+  local cited = speedCameras.update({
+    vehicleId = 1, x = 0, y = 0, z = 101, vx = 220 / 3.6, vy = 0, vz = 0, speed = 220 / 3.6,
+  }, 0.1, 0.1, { trafficData = trafficData })
+  T.check(cited == false and #sentCmds == 0, 'unlimited Autobahn (api.speedLimit().unlimited=true) never cites for speeding')
+  beamngEarth_api = origApi
+end
+
 settings.set('expDeStreetImmersion', false)
 speedCameras.clear()
 T.done('test_speed_cameras')

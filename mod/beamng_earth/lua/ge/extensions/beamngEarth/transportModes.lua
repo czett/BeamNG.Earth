@@ -530,6 +530,7 @@ function M.computeScore(m)
   local smoothness = math.max(0, math.min(100, math.floor(100 - harshRatio * 45 + 0.5)))
   local collisionPen = math.min(M.COLLISION_PEN_CAP, collisions * 8 + math.min(45, dmg / 400.0))
   local skipPen = skipped * 20
+  local extraPen = math.max(0, tonumber(m.scorePenalty) or 0)
 
   local mode = type(m.mode) == 'string' and m.mode:lower() or ''
   if mode == 'taxi' and m.passengerOnBoard == true then
@@ -542,11 +543,11 @@ function M.computeScore(m)
     local paxComfort = math.max(0, math.min(100, math.floor(100 - fRatio * comfortDrop + 0.5)))
     local _, _, _, timeliness = M.computeTaxiFare(m)
     local blended = paxComfort * 0.65 + smoothness * 0.10 + timeliness * 0.25
-    local score = math.max(0, math.min(100, math.floor(blended - collisionPen - skipPen + 0.5)))
+    local score = math.max(0, math.min(100, math.floor(blended - collisionPen - skipPen - extraPen + 0.5)))
     return score, paxComfort, timeliness
   end
 
-  local score = math.max(0, math.min(100, math.floor(smoothness - collisionPen - skipPen + 0.5)))
+  local score = math.max(0, math.min(100, math.floor(smoothness - collisionPen - skipPen - extraPen + 0.5)))
   local sens = type(m.cargoSensitivity) == 'string' and m.cargoSensitivity:lower() or 'standard'
   if (sens == 'fragile' or sens == 'hazmat') and m.cargoIntegrity ~= nil then
     local integ = math.max(0, math.min(100, tonumber(m.cargoIntegrity) or 100))
@@ -625,6 +626,7 @@ local function defaultCareerStats()
   local rankName = M.computeDriverRank(0, 0)
   return {
     version = M.CAREER_VERSION,
+    balance = 0,
     totalEarnings = 0,
     totalDistanceKm = 0,
     completedJobs = 0,
@@ -640,7 +642,12 @@ end
 local function sanitizeCareerStats(raw)
   local c = defaultCareerStats()
   if type(raw) ~= 'table' then return c end
-  c.totalEarnings = math.max(M.FUEL_OVERDRAFT_LIMIT, round2(raw.totalEarnings))
+  c.totalEarnings = math.max(0, round2(raw.totalEarnings))
+  if raw.balance ~= nil and tonumber(raw.balance) ~= nil then
+    c.balance = round2(raw.balance)
+  else
+    c.balance = math.max(M.FUEL_OVERDRAFT_LIMIT, round2(raw.totalEarnings))
+  end
   c.totalDistanceKm = math.max(0, round2(raw.totalDistanceKm))
   c.completedJobs = math.max(0, math.floor(tonumber(raw.completedJobs) or 0))
   c.scoreSum = math.max(0, math.floor((tonumber(raw.scoreSum) or 0) + 0.5))
@@ -711,6 +718,7 @@ function M.getCareerStats()
   end
   careerStatsCache = {
     version = c.version,
+    balance = c.balance,
     totalEarnings = c.totalEarnings,
     totalDistanceKm = c.totalDistanceKm,
     completedJobs = c.completedJobs,
@@ -2121,12 +2129,12 @@ local function tickFuel(dtSim, anchor, player, paused, rebasing, now)
   local career = ensureCareerLoaded()
   local _, dLiters, dCost, newRatio, ev = M.stepFuelRefuel(
     r, inBayStation ~= nil, player.speed or 0, fuel.ratio, fuel.capacityL,
-    r.pricePerLiter, career.totalEarnings, dtSim, paused
+    r.pricePerLiter, career.balance, dtSim, paused
   )
   if dLiters > 0 then
     fuel.ratio = newRatio
     fuel.volumeL = newRatio * (fuel.capacityL or 55.0)
-    career.totalEarnings = math.max(M.FUEL_OVERDRAFT_LIMIT, round2(career.totalEarnings - dCost))
+    career.balance = math.max(M.FUEL_OVERDRAFT_LIMIT, round2((career.balance or 0) - dCost))
     careerStatsCache = nil
     if pv and pv.queueLuaCommand and ((now - (r.lastCmdAt or -math.huge)) >= 0.15 or ev == 'full' or ev == 'overdraft') then
       r.lastCmdAt = now
@@ -2204,6 +2212,47 @@ end
 
 function M.isActive()
   return activeJob ~= nil or pending ~= nil or pendingProbe ~= nil
+end
+
+function M.hasActiveJob()
+  return activeJob ~= nil
+end
+
+function M.getActiveJob()
+  return activeJob
+end
+
+function M.isEmergencyRun()
+  if not activeJob then return false end
+  if activeJob.exempt == true or activeJob.isEmergency == true or activeJob.isVip == true then
+    return true
+  end
+  local kind = tostring(activeJob.kind or activeJob.type or ''):lower()
+  if kind == 'emergency' or kind == 'vip' or kind == 'ambulance' or kind == 'police' then
+    return true
+  end
+  if activeJob.mode == 'taxi' and activeJob.rideArchetype == 'vip' then
+    return true
+  end
+  return false
+end
+
+function M.deductFine(amount, reason)
+  local amt = tonumber(amount)
+  if not amt or not isFinite(amt) or amt <= 0 then return false end
+  local c = ensureCareerLoaded()
+  c.balance = round2((c.balance or 0) - amt)
+  careerStatsCache = nil
+  M.saveCareerStats()
+  return true, c.balance
+end
+
+function M.applyScorePenalty(pts, reason)
+  if not activeJob then return false end
+  local p = tonumber(pts)
+  if not p or not isFinite(p) or p <= 0 then return false end
+  activeJob.scorePenalty = (tonumber(activeJob.scorePenalty) or 0) + p
+  return true, select(1, M.computeScore(activeJob))
 end
 
 function M.startJob(mode, tier)
@@ -2405,7 +2454,11 @@ function M.onJobResult(msg)
     harshS = 0,
     prevVertSpike = false,
     collisions = 0,
+    scorePenalty = 0,
     damageDelta = 0,
+    exempt = msg.exempt == true or nil,
+    isEmergency = msg.isEmergency == true or nil,
+    isVip = msg.isVip == true or nil,
     prevDamage = M.readDamage(),
     trackedVehId = vehIdOf(M.playerVeh()),
     lastCollisionAt = -math.huge,
@@ -2499,6 +2552,7 @@ local function finishJob(fallbackFinal)
   if (j.stopsCompleted or 0) > 0 then
     c.completedJobs = c.completedJobs + 1
     c.totalEarnings = round2(c.totalEarnings + payout.totalEarned)
+    c.balance = round2((c.balance or 0) + payout.totalEarned)
     c.totalDistanceKm = round2(c.totalDistanceKm + ((tonumber(j.drivenM) or 0) / 1000.0))
     c.scoreSum = (c.scoreSum or 0) + score
     if score > (c.bestScore or 0) then c.bestScore = score end

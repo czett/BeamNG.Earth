@@ -61,4 +61,14 @@ do
   T.check(joined == long:gsub('%s+', ' '), 'nothing lost, nothing broken inside a part')
   T.check(#sb.wrap('averyveryverylongpartwithoutseparators', 50, measure) == 1, 'a part wider than the screen: its own line')
 end
+
+-- speed-limit formatting: numeric, table with ms/kph, and unlimited Autobahn table
+T.check(sb.formatSpeedLimit(0) == 'Autobahn ∞', 'zero km/h formats as Autobahn ∞')
+T.check(sb.formatSpeedLimit({ ms = 36.11, unit = 'kmh', unlimited = true }) == 'Autobahn ∞',
+  'api.speedLimit() table with unlimited=true formats as Autobahn ∞')
+T.check(sb.formatSpeedLimit({ unlimited = true }) == 'Autobahn ∞',
+  'table with unlimited=true without ms formats as Autobahn ∞')
+T.check(sb.formatSpeedLimit({ ms = 50 / 3.6, unit = 'kmh', unlimited = false }) == '50 km/h',
+  'api.speedLimit() table with unlimited=false formats numeric limit')
+
 T.done('test_statusbar')

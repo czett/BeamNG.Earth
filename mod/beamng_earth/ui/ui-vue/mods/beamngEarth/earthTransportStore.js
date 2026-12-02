@@ -20,6 +20,8 @@ export const TRANSPORT_TIERS = {
   bus: [
     { id: "partial", label: "Partial Route (4-6 stops)" },
     { id: "full", label: "Full Line (complete OSM route=bus)" },
+    { id: "regional", label: "Regional Coach (25-60 km)" },
+    { id: "long", label: "Long-Distance Coach (65-150 km)" },
   ],
   logistics: [
     { id: "local", label: "Local Van (3 km, 2-4 stops)" },

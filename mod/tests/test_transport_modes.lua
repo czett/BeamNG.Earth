@@ -942,11 +942,12 @@ do
   jsonWriteFile = function(_, data) savedCareer = data; return true end
   tm.resetCareerStats()
 
-  -- Seed $20.00 career balance
+  -- Seed $20.00 career balance (legacy save without explicit balance field initializes balance from totalEarnings)
   local cInit = tm.getCareerStats()
   savedCareer = { version = 1, totalEarnings = 20.0, completedJobs = 2, scoreSum = 180, bestScore = 95, avgScore = 90, streak = 1 }
   tm.loadCareerStats()
-  T.check(tm.getCareerStats().totalEarnings == 20.0, 'career loaded with $20.00 balance')
+  T.check(tm.getCareerStats().balance == 20.0 and tm.getCareerStats().totalEarnings == 20.0,
+    'career loaded with $20.00 spendable balance and $20.00 lifetime totalEarnings')
 
   -- Pure query throttling (6 s or > 400 m)
   T.check(tm.shouldQueryFuelStations(nil, nil, nil, 100, 48.135, 11.582), 'first fuel query always due')
@@ -1019,12 +1020,14 @@ do
     tm.update(0.5, 0.5, anchorF, plF, false, false)
   end
   local afterCar = tm.getCareerStats()
-  T.check(math.abs(afterCar.totalEarnings - (-50.0)) < 0.02, 'emergency overdraft caps career balance at -$50.00 (got ' .. tostring(afterCar.totalEarnings) .. ')')
-  T.check(savedCareer and math.abs(savedCareer.totalEarnings - (-50.0)) < 0.02, 'saveCareerStats persists negative overdraft balance')
+  T.check(math.abs(afterCar.balance - (-50.0)) < 0.02, 'emergency overdraft caps career balance at -$50.00 (got ' .. tostring(afterCar.balance) .. ')')
+  T.check(math.abs(afterCar.totalEarnings - 20.0) < 0.02, 'refueling never reduces lifetime totalEarnings (got ' .. tostring(afterCar.totalEarnings) .. ')')
+  T.check(savedCareer and math.abs(savedCareer.balance - (-50.0)) < 0.02, 'saveCareerStats persists negative overdraft balance')
 
-  -- Reloading career preserves -$50.00 overdraft
+  -- Reloading career preserves -$50.00 overdraft balance while keeping totalEarnings intact
   tm.loadCareerStats()
-  T.check(math.abs(tm.getCareerStats().totalEarnings - (-50.0)) < 0.02, 'loadCareerStats preserves -$50.00 overdraft')
+  T.check(math.abs(tm.getCareerStats().balance - (-50.0)) < 0.02 and math.abs(tm.getCareerStats().totalEarnings - 20.0) < 0.02,
+    'loadCareerStats preserves -$50.00 overdraft balance and lifetime totalEarnings')
 
   -- One-click routeToNearestFuel sets GPS destination
   local gpsBefore = #gpsCalls.set
@@ -1134,6 +1137,87 @@ do
   T.check(hSum and hSum.state == 'summary' and hSum.stopsCompleted == 3 and hSum.totalEarned > 0,
     'job with rest_stop completes cleanly with full payout')
   tm.reset()
+end
+
+-- 19. Speed-Camera Integration Seams, Balance vs Lifetime Earnings & VIP Exemption
+do
+  tm.reset()
+  local savedCareer = { version = 1, totalEarnings = 120.0, balance = 120.0, completedJobs = 4, scoreSum = 360, bestScore = 95, avgScore = 90, streak = 2 }
+  local origRead, origWrite = rawget(_G, 'jsonReadFile'), rawget(_G, 'jsonWriteFile')
+  jsonReadFile = function() return savedCareer end
+  jsonWriteFile = function(_, data) savedCareer = data; return true end
+  tm.loadCareerStats()
+
+  local c0 = tm.getCareerStats()
+  T.check(c0.driverRank == 'Local Courier' and c0.balance == 120.0 and c0.totalEarnings == 120.0,
+    'career starts at Local Courier with $120 balance and $120 lifetime earnings')
+
+  -- deductFine deducts from spendable balance and NEVER demotes driverRank or totalEarnings
+  T.check(tm.deductFine(140, 'speed_camera') == true, 'deductFine succeeds')
+  local c1 = tm.getCareerStats()
+  T.check(c1.balance == -20.0 and c1.totalEarnings == 120.0 and c1.driverRank == 'Local Courier',
+    'deductFine reduces balance (-$20) without reducing totalEarnings or demoting driverRank')
+  T.check(tm.deductFine(0) == false and tm.deductFine(-10) == false, 'non-positive fine rejected')
+
+  -- hasActiveJob / getActiveJob / applyScorePenalty / isEmergencyRun
+  T.check(tm.hasActiveJob() == false and tm.getActiveJob() == nil and tm.isEmergencyRun() == false,
+    'no active job -> hasActiveJob=false, getActiveJob=nil, isEmergencyRun=false')
+  T.check(tm.applyScorePenalty(12) == false, 'applyScorePenalty returns false when no job is active')
+
+  -- Standard taxi job -> not exempt, score penalty reduces live score & summary score
+  tm.startJob('taxi', 'short')
+  tm.onJobResult({
+    id = sentReqs[#sentReqs].id,
+    ok = true,
+    mode = 'taxi',
+    tier = 'short',
+    title = 'Standard Taxi',
+    taxi = { archetype = 'standard', label = 'Standard Ride', fareMult = 1.0, tipMult = 1.0 },
+    stops = {
+      { index = 1, kind = 'pickup', name = 'A', lat = 48.0, lon = 11.6 },
+      { index = 2, kind = 'dropoff', name = 'B', lat = 48.01, lon = 11.61 },
+    },
+  })
+  T.check(tm.hasActiveJob() == true and type(tm.getActiveJob()) == 'table' and tm.isEmergencyRun() == false,
+    'standard taxi job is active and not exempt')
+  local okPen, newScore = tm.applyScorePenalty(12, 'speed_camera')
+  T.check(okPen == true and newScore == 88 and tm.hudPayload().score == 88,
+    'applyScorePenalty(-12) drops active job score from 100 to 88')
+
+  -- Wire real speedCameras module against real transportModes module
+  local sc = require('beamngEarth/speedCameras')
+  local settings = require('beamngEarth/settings')
+  local origExp = settings.get('expDeStreetImmersion')
+  sc.clear()
+  settings.set('expDeStreetImmersion', true)
+  local prevBal = tm.getCareerStats().balance
+  local okD, okS = sc.applyPenalty(75, 'speed_camera', 12)
+  T.check(okD == true and okS == true, 'speedCameras.applyPenalty wires cleanly to transportModes')
+  T.check(tm.getCareerStats().balance == prevBal - 75 and tm.hudPayload().score == 76,
+    'speedCameras deducts $75 from balance and applies -12 score penalty to active job')
+
+  -- VIP taxi job -> isEmergencyRun() and speedCameras.isExemptRun() return true
+  tm.cancelJob()
+  tm.startJob('taxi', 'city')
+  tm.onJobResult({
+    id = sentReqs[#sentReqs].id,
+    ok = true,
+    mode = 'taxi',
+    tier = 'city',
+    title = 'VIP Ride',
+    taxi = { archetype = 'vip', label = 'VIP Comfort Ride', fareMult = 1.0, tipMult = 1.35 },
+    stops = {
+      { index = 1, kind = 'pickup', name = 'A', lat = 48.0, lon = 11.6 },
+      { index = 2, kind = 'dropoff', name = 'B', lat = 48.02, lon = 11.62 },
+    },
+  })
+  T.check(tm.isEmergencyRun() == true and sc.isExemptRun() == true,
+    'VIP taxi ride exposes isEmergencyRun=true and exempts from speedCameras')
+
+  settings.set('expDeStreetImmersion', origExp)
+  sc.clear()
+  tm.reset()
+  jsonReadFile, jsonWriteFile = origRead, origWrite
 end
 
 T.done('test_transport_modes')

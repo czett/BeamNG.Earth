@@ -144,11 +144,14 @@ function M.applyPenalty(fine, reason, scorePts)
   if type(tm) == 'table' then
     if fine > 0 then
       if type(tm.deductFine) == 'function' then
-        deducted = pcall(tm.deductFine, fine, reason)
+        local ok, res = pcall(tm.deductFine, fine, reason)
+        deducted = ok and res ~= false
       elseif type(tm.chargeFine) == 'function' then
-        deducted = pcall(tm.chargeFine, fine, reason)
+        local ok, res = pcall(tm.chargeFine, fine, reason)
+        deducted = ok and res ~= false
       elseif type(tm.addMoney) == 'function' then
-        deducted = pcall(tm.addMoney, -fine, reason)
+        local ok, res = pcall(tm.addMoney, -fine, reason)
+        deducted = ok and res ~= false
       end
     end
     local hasJob = false
@@ -164,9 +167,11 @@ function M.applyPenalty(fine, reason, scorePts)
     end
     if hasJob and scorePts > 0 then
       if type(tm.applyScorePenalty) == 'function' then
-        scored = pcall(tm.applyScorePenalty, scorePts, reason)
+        local ok, res = pcall(tm.applyScorePenalty, scorePts, reason)
+        scored = ok and res ~= false
       elseif type(tm.adjustJobScore) == 'function' then
-        scored = pcall(tm.adjustJobScore, -scorePts, reason)
+        local ok, res = pcall(tm.adjustJobScore, -scorePts, reason)
+        scored = ok and res ~= false
       end
     end
   end
@@ -441,8 +446,11 @@ local function currentLimitKph()
   local api = rawget(_G, 'beamngEarth_api')
   if type(api) == 'table' and type(api.speedLimit) == 'function' then
     local ok, info = pcall(api.speedLimit)
-    if ok and type(info) == 'table' and tonumber(info.ms) then
-      return tonumber(info.ms) * 3.6
+    if ok and type(info) == 'table' then
+      if info.unlimited == true then return 0 end
+      if tonumber(info.ms) then
+        return tonumber(info.ms) * 3.6
+      end
     end
   end
   return nil
