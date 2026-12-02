@@ -90,6 +90,23 @@ class MessageTest(unittest.TestCase):
         self.assertEqual(s[:2], [0.0, 0.0])
         self.assertEqual(s[-2:], [499.0, 0.0])
 
+    def test_multi_span_joints_and_bridge_kind_included(self):
+        # Two joined pieces (40 m + 60 m) -> piece join at 40.0 m plus pier joint inside 60 m segment
+        ps = [piece("a", [(0, 0), (40, 0)]), piece("b", [(40, 0), (100, 0)])]
+        m = deckspans.message(1, 0.0, 0.0, ps)
+        self.assertEqual(m["kind"], [0])
+        self.assertEqual(len(m["joints"]), 1)
+        self.assertIn(40.0, m["joints"][0])
+        self.assertTrue(any(j > 40.0 for j in m["joints"][0]))
+
+        # Tagged steel truss bridge in cell_pieces -> kind == 1 propagated to message
+        f = features([[(0, 0), (120, 0)]], ["primary"], flags=[(0, "is_bridge")])
+        f.attrs["tags"] = np.array(['{"bridge:structure": "truss"}'], dtype=object)
+        cp = deckspans.cell_pieces(f, FRAME)
+        self.assertEqual(len(cp), 1)
+        m2 = deckspans.message(1, 0.0, 0.0, cp)
+        self.assertEqual(m2["kind"], [1])
+
 
 class WaitKeysTest(unittest.TestCase):
     def test_keys(self):

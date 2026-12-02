@@ -324,6 +324,7 @@ end
 M.SPACES = { [0] = 'Level_Tunnel_Closed', [1] = 'Level_Under_Bridge_A', [2] = 'Level_Tunnel_Open',
   [3] = 'Level_Parking_House' }
 M.ROOFED = { [0] = true, [2] = true, [3] = true }   -- the spaces with a roof (no rain heard)
+M.UNDERPASS = { [1] = true }                        -- under-bridge spaces (overpass pass-by whoosh)
 -- A closed tunnel's mouths (kind 4, a point 10 m inside): the stock portal snapshot event there (West Coast USA's
 -- highway tunnels'), which fades the outside out over ~25 m before the portal instead of at once (recorded 2026-10-26:
 -- cut off within ~10 m of it, 7 dB down at 20 m, untouched from 40 m).
@@ -447,15 +448,23 @@ end
 M.RAIN_TRACK = 'amb_rain_medium'
 M.RAIN_GAIN = 0.5       -- the loop's volume at full rain ...
 M.RAIN_FADE_S = 2       -- ... reached (or left) over this long
+M.WHOOSH_FILE = '/levels/beamng_earth/art/sound/overpass_whoosh.wav'
+M.WHOOSH_MIN_SPEED_MS = 18.0
+M.WHOOSH_FULL_SPEED_MS = 40.0
+M.WHOOSH_GAIN = 0.65
+M.WHOOSH_COOLDOWN_S = 1.2
+M.WHOOSH_LENGTH_S = 0.7
 local rainEm, rainVol, rainAt = nil, 0, nil
+local wasUnderBridge, whooshLast, prevListener = false, -math.huge, nil
+local whooshEmitters = {}
 M.rainVol = 0
+M.whooshCount = 0
 
--- Is (x, y, z) inside one of the road tiles' roofed spaces (tunnels, arches, parking structures: M.ROOFED)?
-local function inTunnel(x, y, z)
+local function inSpaceKind(x, y, z, kindSet)
   for _, list in pairs(spaces) do
     for _, sp in ipairs(list) do
       local r = sp.row
-      if M.ROOFED[r[1]] then
+      if kindSet[r[1]] then
         local dx, dy = x - r[2], y - r[3]
         local c, s = math.cos(r[8]), math.sin(r[8])
         if math.abs(dx * c + dy * s) <= r[5] / 2 and math.abs(-dx * s + dy * c) <= r[6] / 2
@@ -467,7 +476,18 @@ local function inTunnel(x, y, z)
   end
   return false
 end
+
+-- Is (x, y, z) inside one of the road tiles' roofed spaces (tunnels, arches, parking structures: M.ROOFED)?
+local function inTunnel(x, y, z)
+  return inSpaceKind(x, y, z, M.ROOFED)
+end
 M.inTunnel = inTunnel
+
+-- Is (x, y, z) under a bridge / overpass sound space (Level_Under_Bridge_A, kind 1)?
+local function underBridge(x, y, z)
+  return inSpaceKind(x, y, z, M.UNDERPASS)
+end
+M.underBridge = underBridge
 
 -- The tunnels' lights at night (nightlights.lua's pool): along every tunnel box (kinds 0 and 2),
 -- every TUNNEL_LIGHT_M, TUNNEL_LIGHT_DROP_M under its roof.
@@ -525,12 +545,78 @@ local function updateRain()
   end
 end
 
+local function listenerSpeed(now)
+  local veh = getPlayerVehicle and getPlayerVehicle(0)
+  if veh and veh.getVelocity then
+    local ok, v = pcall(veh.getVelocity, veh)
+    if ok and v and v.length then
+      local s = tonumber(v:length())
+      if s then prevListener = { x = listener.x, y = listener.y, z = listener.z, t = now }; return s end
+    end
+  end
+  local speed = 0
+  if prevListener then
+    local dt = now - prevListener.t
+    if dt > 1e-4 then
+      local ds = math.sqrt((listener.x - prevListener.x) ^ 2 + (listener.y - prevListener.y) ^ 2 + (listener.z - prevListener.z) ^ 2)
+      if ds <= 100 then speed = ds / dt end
+    end
+  end
+  prevListener = { x = listener.x, y = listener.y, z = listener.z, t = now }
+  return speed
+end
+
+local function playWhoosh(speed, now)
+  if not (createObject and Sim and FS and FS.fileExists and FS:fileExists(M.WHOOSH_FILE)) then return false end
+  local t = math.max(0, math.min(1, (speed - M.WHOOSH_MIN_SPEED_MS) / (M.WHOOSH_FULL_SPEED_MS - M.WHOOSH_MIN_SPEED_MS)))
+  local vol = M.WHOOSH_GAIN * (0.35 + 0.65 * t)
+  local pitch = 0.85 + 0.35 * t
+  local ok, emitter = pcall(function()
+    local e = Sim.upcast(createObject('SFXEmitter'))
+    if not e then return nil end
+    e:setTransform(MatrixF(true))
+    e:setField('fileName', 0, M.WHOOSH_FILE)
+    e:setField('playOnAdd', 0, '1')
+    e:setField('is3D', 0, '0')
+    e:setField('isLooping', 0, '0')
+    e:setField('volume', 0, tostring(vol))
+    e.canSave = false
+    e:registerObject('bngEarthOverpassWhoosh_' .. (Engine and Engine.generateUUID and Engine.generateUUID() or tostring(now)))
+    e:play()
+    if e.setVolumePitchCT then pcall(e.setVolumePitchCT, e, vol, pitch, 0, 0) end
+    return e
+  end)
+  if ok and emitter then
+    whooshEmitters[#whooshEmitters + 1] = { object = emitter, expires = now + M.WHOOSH_LENGTH_S }
+    M.whooshCount = M.whooshCount + 1
+    return true
+  end
+  return false
+end
+
+local function updateWhoosh(now)
+  for i = #whooshEmitters, 1, -1 do
+    local item = whooshEmitters[i]
+    if now >= item.expires then
+      if item.object and simObjectExists and simObjectExists(item.object) then pcall(item.object.delete, item.object) end
+      table.remove(whooshEmitters, i)
+    end
+  end
+  local speed = listenerSpeed(now)
+  local under = underBridge(listener.x, listener.y, listener.z)
+  if under and not wasUnderBridge and speed >= M.WHOOSH_MIN_SPEED_MS and now - whooshLast >= M.WHOOSH_COOLDOWN_S then
+    if playWhoosh(speed, now) then whooshLast = now end
+  end
+  wasUnderBridge = under
+end
+
 -- Every frame (core.lua): the cloud made again when the listener has moved or the tiles near it changed; the room
 -- tone follows the listener. Another anchor's tiles go (a teleport), but a rebase's ghosts. sea: sea.lua (the rivers).
 function M.update(anchorId, sea)
   listener.x, listener.y, listener.z = SFXSystem.getPositionXYZ()
   updateRivers(anchorId, sea, listener.x, listener.y)
   updateRain()
+  updateWhoosh(os.clockhp())
   if not next(tiles) and not current then return end
   local now = os.clockhp()
   for k, t in pairs(tiles) do
@@ -555,6 +641,10 @@ function M.clear()
   for key in pairs(spaces) do M.dropSpaces(key) end
   if rainEm and simObjectExists(rainEm) then rainEm:delete() end
   rainEm, rainVol, rainAt = nil, 0, nil
+  for _, item in ipairs(whooshEmitters) do
+    if item.object and simObjectExists and simObjectExists(item.object) then pcall(item.object.delete, item.object) end
+  end
+  whooshEmitters, wasUnderBridge, whooshLast, prevListener = {}, false, -math.huge, nil
   tiles, dirty, builtAt, biome, current = {}, false, nil, nil, nil
   setRoomtone(nil)
   local af = forest()
@@ -576,7 +666,7 @@ function M.status()
   return { tiles = n, nodes = M.nodes, builds = M.builds, buildMs = M.buildMs, wind = current and current[1],
     roomtone = current and current[2], ribbons = M.ribbons,
     ribbonMs = M.ribbonMs, ribbonBuilds = M.ribbonBuilds, spacesMade = M.spacesMade, shoreRibbons = M.shoreRibbons,
-    rain = M.rainVol }
+    rain = M.rainVol, whooshes = M.whooshCount }
 end
 
 return M

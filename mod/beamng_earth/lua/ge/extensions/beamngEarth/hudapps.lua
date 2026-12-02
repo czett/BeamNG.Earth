@@ -137,6 +137,7 @@ local function radioKey(r)
     .. tostring(r.currentIndex or 0) .. '\3' .. tostring(cur.streamUrl or '') .. '\3'
     .. tostring(r.regionCode or '') .. '\3' .. tostring(r.regionLabel or '') .. '\3'
     .. tostring(r.streamStatus or '') .. '\3' .. tostring(r.roamNotice or '') .. '\3'
+    .. tostring(math.floor((tonumber(r.signalQuality) or 1) * 20 + 0.5)) .. '\3' .. tostring(r.inTunnel == true) .. '\3'
     .. table.concat(ids, ',')
 end
 

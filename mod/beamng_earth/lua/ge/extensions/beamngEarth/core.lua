@@ -85,6 +85,7 @@ local roads = require('beamngEarth/roads') -- DecalRoads from the server's road 
 local sea = require('beamngEarth/sea') -- the sea's WaterBlock tiles (server seatiles.py)
 local trees = require('beamngEarth/trees') -- trees, bushes, rocks (server vegetation.py)
 local ambience = require('beamngEarth/ambience') -- forest wind and room tone (the stock core_audioForest)
+M._bridgeAudio = require('beamngEarth/bridgeAudio') -- bridge joint thumps and steel-truss deck hum
 local pumpjacks = require('beamngEarth/pumpjacks') -- oil wells' pump jacks (server oilwells.py)
 local nightlights = require('beamngEarth/nightlights') -- the buildings' windows lit at night
 pumpjacks.onCollide = roads.markCollisionDirty
@@ -623,6 +624,7 @@ local function commitTeleport(msg)
   st.block, st.terrainPending, st.terrainErrorAt = { cx = tr.cx, cy = tr.cy }, nil, nil
   edgeguard.newFrame(st.guard)
   M._deckguard.newFrame(st.deck)
+  M._bridgeAudio.newFrame()
   sendCommits(msg.anchorId, tr.cx, tr.cy)
   activateWorld()
   st.skyTimer, st.poseTimer = SKY_INTERVAL, POSE_INTERVAL -- refresh both right away
@@ -683,6 +685,7 @@ local function finishRebase()
   st.block, st.terrainPending, st.terrainErrorAt = tr and { cx = tr.cx, cy = tr.cy } or nil, nil, nil
   edgeguard.newFrame(st.guard)
   M._deckguard.newFrame(st.deck)
+  M._bridgeAudio.newFrame()
   if tr then sendCommits(msg.anchorId, tr.cx, tr.cy)
   else net.send({ type = 'commit_anchor', anchorId = msg.anchorId }) end
   activateWorld()
@@ -1267,6 +1270,7 @@ local function onMessage(msg)
     sea.clear()
     trees.clear()
     ambience.clear()
+    M._bridgeAudio.clear()
     M._trafficvisuals.session(nil, false)
     setStatus('Disconnected from companion server: ' .. tostring(msg.error))
   elseif t == 'runtime_profiler_pong' then
@@ -1612,6 +1616,7 @@ local function onMessage(msg)
   elseif t == 'deck_spans' then
     -- the bridges round the car (server deckspans.py): the deck guard slows the car before one whose tile is late
     M._deckguard.onSpans(st.deck, msg, st.anchorId)
+    M._bridgeAudio.onSpans(msg, st.anchorId)
   elseif t == 'ground_ahead' then
     -- the highest ground near the player's path (server groundahead.py): the altitude rule (follow.lua)
     if tonumber(msg.z) then st.groundAhead = { anchorId = msg.anchorId, z = tonumber(msg.z), at = st.clock } end
@@ -3346,6 +3351,11 @@ local function onUpdate(dtReal, dtSim)
       if not ok then log('W', 'beamngEarth', 'rumble strips: ' .. tostring(err)) end
     end
     t = mark('rumble', t)
+    do
+      local ok, err = pcall(M._bridgeAudio.update, dtReal, not st.paused)
+      if not ok then log('W', 'beamngEarth', 'bridge audio: ' .. tostring(err)) end
+    end
+    t = mark('bridgeAudio', t)
     do                              -- (traffic over the limit as the country drives: speeding.lua)
       local ok, err = pcall(M._mod('speeding').update, dtReal, navgraph.currentGraph())
       if not ok then log('E', 'beamngEarth', 'speeding: ' .. tostring(err)) end
@@ -3554,6 +3564,7 @@ local function onClientEndMission()
   if st.inOurLevel then pcall(trees.saveShapes, true) end    -- (the next level start warms them: prewarmSaved)
   trees.reset()
   ambience.reset()
+  M._bridgeAudio.reset()
   pumpjacks.reset()
   M._mod('windturbines').reset()
   M._mod('turbinestream').reset()
@@ -3607,6 +3618,7 @@ local function onExtensionUnloaded()
   sea.clear()
   trees.clear()
   ambience.clear()
+  M._bridgeAudio.clear()
   terrain.delete()
   -- M1h: the level stays loaded; give it back its sky and view distance
   horizon.restoreSky()
