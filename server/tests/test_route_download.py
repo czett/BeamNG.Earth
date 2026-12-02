@@ -3,6 +3,7 @@ and its progress pushes, superseded by a newer route())."""
 import sys
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -270,8 +271,9 @@ class SlidingWindowAndRouteInjectionTest(unittest.TestCase):
         self.assertLess(first_plan, last_img)
         plan_events = [e for e in events if e[0] == "plan"]
         geo_events = [e for e in events if e[0] == "geo"]
-        self.assertTrue(all(e[2] == 1 for e in plan_events))
-        self.assertTrue(all(e[2] is True and e[3] == 1 for e in geo_events))
+        self.assertEqual(earthd.ROUTE_PREBUILD_TIER, 2, "route prebuilds stay below the live geotiles' tier")
+        self.assertTrue(all(e[2] == earthd.ROUTE_PREBUILD_TIER for e in plan_events))
+        self.assertTrue(all(e[2] is True and e[3] == earthd.ROUTE_PREBUILD_TIER for e in geo_events))
         self.assertEqual(sent[-1]["done"], sent[-1]["total"])
         self.assertFalse(sent[-1]["active"])
 

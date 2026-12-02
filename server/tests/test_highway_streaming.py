@@ -143,7 +143,7 @@ class PoolPriorityTest(unittest.TestCase):
         p = pools.RespawningPool.__new__(pools.RespawningPool)
         p.workers = 4
         p.inflight = 2
-        p._low = [1]
+        p._low = [(time.monotonic(), None, abs, (-1,), {}, None)]
         p._low_active = 1
         p._low_pauses = set()
         p._low_cv = threading.Condition()
@@ -750,7 +750,7 @@ class PoolHysteresisAndRoutingTest(unittest.TestCase):
         p = pools.RespawningPool.__new__(pools.RespawningPool)
         p.workers = 4
         p.inflight = 0
-        p._low = [1]
+        p._low = [(time.monotonic(), None, abs, (-1,), {}, None)]
         p._low_active = 0
         p._low_pauses = set()
         p._low_resume_at = 0.0
@@ -852,12 +852,16 @@ class PoolHysteresisAndRoutingTest(unittest.TestCase):
 
                 with mock.patch.object(earthd.navgraphmod, "country_at", return_value="US"), \
                         mock.patch.object(earthd.navgraphmod, "road_rules", return_value={"mph": True, "rightHandDrive": True}):
-                    # serial=1 -> high priority submit
+                    # serial=1 -> Tier 1 (submit_low fallback on _PoolSpy) when _road_pool_fast_busy is True
                     s.build_navgraph(anchor.id, 0.0, 0.0, 1)
-                    self.assertEqual(s.road_pool.calls[-1][0], "submit")
-                    # serial=2 -> low priority submit_low when _road_pool_fast_busy is True
+                    self.assertEqual(s.road_pool.calls[-1][0], "submit_low")
+                    # serial=2 -> Tier 1 when _road_pool_fast_busy is True
                     s.build_navgraph(anchor.id, 0.0, 0.0, 2)
                     self.assertEqual(s.road_pool.calls[-1][0], "submit_low")
+                    # serial=1 when not busy -> high priority submit
+                    with mock.patch.object(s, "_road_pool_fast_busy", return_value=False, create=True):
+                        s.build_navgraph(anchor.id, 0.0, 0.0, 1)
+                        self.assertEqual(s.road_pool.calls[-1][0], "submit")
 
                 s.build_signs_tile(anchor.id, 0, 0)
                 self.assertEqual(s.sign_pool.calls[-1][0], "submit_low")
@@ -1087,6 +1091,7 @@ class PhaseA1PerfFixesTest(unittest.TestCase):
             "barrier": {"shape": "/v/rg_g17_1_2_barrier.cdae", "pos": [0, 0, 0]},
             "guardrails": {"items": [[0, 1, 2, 3]], "groups": ["g"]},
             "signs": {"shape": "/v/rg_g17_1_2_signs.cdae", "pos": [0, 0, 0]},
+            "regionalSigns": [{"kind": "stop"}],
             "bld": {"shape": "/v/rg_g17_1_2_bld.cdae", "pos": [0, 0, 0]},
             "bldcol": {"shape": "/v/rg_g17_1_2_bldcol.cdae", "pos": [0, 0, 0]},
             "wire": {"shape": "/v/rg_g17_1_2_wire.cdae", "pos": [0, 0, 0]},
@@ -1097,9 +1102,9 @@ class PhaseA1PerfFixesTest(unittest.TestCase):
         }
         delta = blockworker.scenery_delta_data(full_json)
         self.assertTrue(delta["merge"])
-        for kept in ("bld", "bldcol", "wire", "props", "b3dmr", "b3dmrMatRev"):
+        for kept in ("bld", "bldcol", "signs", "regionalSigns", "wire", "props", "b3dmr", "b3dmrMatRev"):
             self.assertIn(kept, delta)
-        for stripped in ("deck", "tunnel", "rail", "barrier", "guardrails", "signs"):
+        for stripped in ("deck", "tunnel", "rail", "barrier", "guardrails"):
             self.assertNotIn(stripped, delta)
         self.assertEqual(delta["colliders"], {"bldcol": [[0, 0, 0, 2, 2, 2]]})
 
@@ -1150,6 +1155,63 @@ class PhaseA1PerfFixesTest(unittest.TestCase):
             self.assertEqual(tr.shown[k]["bld"], 1)
             self.assertNotIn(k, tr.fast_sent)
         tr.close()
+
+    def test_scenery_delta_keeps_buildings_and_signs(self):
+        full_json = {
+            "v": 2,
+            "key": "g17_3_4",
+            "deck": {"shape": "/v/deck.cdae"},
+            "rail": {"shape": "/v/rail.cdae"},
+            "guardrails": {"items": [[0, 1, 2, 3]]},
+            "bld": {"shape": "/v/bld.cdae"},
+            "bldcol": {"shape": "/v/bldcol.cdae"},
+            "signs": {"shape": "/v/signs.cdae", "pos": [0, 0, 0]},
+            "regionalSigns": [{"kind": "stop"}],
+            "b3dmr": [{"shape": "/v/m.cdae"}],
+        }
+        delta = blockworker.scenery_delta_data(full_json)
+        for k in ("bld", "bldcol", "signs", "regionalSigns", "b3dmr", "merge"):
+            self.assertIn(k, delta)
+        self.assertTrue(delta["merge"])
+        for k in ("deck", "rail", "guardrails"):
+            self.assertNotIn(k, delta)
+
+        parts = {
+            "deck": {"col": True},
+            "bld": {"col": False},
+            "bldcol": {"col": True},
+            "signs": {"col": False},
+            "rail": {"col": True},
+        }
+        self.assertEqual(set(blockworker.scenery_delta_parts(parts)), {"bld", "bldcol", "signs"})
+
+    def _nav_conn(self, progress=(0, 8), nav_aid=None):
+        conn = types.SimpleNamespace(
+            roads=types.SimpleNamespace(progress=lambda: progress),
+            nav=types.SimpleNamespace(aid=nav_aid),
+            nav_wait={},
+            s=types.SimpleNamespace(road_pool=None),
+        )
+        return conn
+
+    def test_first_nav_graph_starts_with_one_tile(self):
+        conn = self._nav_conn(progress=(1, 8), nav_aid=99)
+        self.assertTrue(earthd.Connection.nav_may_start(conn, 1))
+
+    def test_first_nav_graph_starts_after_grace(self):
+        conn = self._nav_conn(progress=(0, 8), nav_aid=99)
+        conn.nav_wait[1] = time.monotonic() - earthd.NAV_FIRST_GRACE_S - 1.0
+        self.assertTrue(earthd.Connection.nav_may_start(conn, 1))
+        conn.nav_wait[1] = time.monotonic()
+        self.assertFalse(earthd.Connection.nav_may_start(conn, 1))
+
+    def test_first_nav_graph_uses_tier1_when_busy(self):
+        conn = self._nav_conn()
+        submit_hi = object()
+        submit_mid = object()
+        conn.s.road_pool = types.SimpleNamespace(submit=submit_hi, submit_mid=submit_mid, build_sinks=None)
+        self.assertIs(earthd.Server._nav_submit(conn.s, 1, True), submit_mid)
+        self.assertIs(earthd.Server._nav_submit(conn.s, 1, False), submit_hi)
 
 
 if __name__ == "__main__":

@@ -2837,4 +2837,120 @@ do
   N.reset()
 end
 
+-- 17. Initial AI-traffic startup path on first update at spawn (no prior graph)
+do
+  N.reset()
+  N.enabled = true
+  local sg = {}
+  local keys = { 'writeFile', 'readFile', 'jsonDecode', 'jsonEncode', 'path', 'map', 'be',
+                  'getObjectByID', 'gameplay_traffic', 'FS' }
+  for _, k in ipairs(keys) do sg[k] = rawget(_G, k) end
+  local log0 = rawget(_G, 'log')
+  if not log0 then log = function() end end
+  local clock0 = os.clock
+  local tc0 = rawget(table, 'clear')
+  table.clear = tc0 or function(t) for k in pairs(t) do t[k] = nil end end
+  local simT = 40000
+  os.clock = function() return simT end
+
+  writeFile = function() return true end
+  readFile = function() return nil end
+  jsonDecode = function(s) return s end
+  jsonEncode = function() return '{"roadRules":{}}' end
+  path = { getPathLevelInfo = function() return 'old.json' end }
+  FS = { fileExists = function() return true end }
+  be = {
+    getPlayerVehicleID = function() return 1 end,
+    queueAllObjectLua = function() end,
+    sendToMailbox = function() end,
+  }
+  getObjectByID = function(id)
+    if id == 1 then
+      return {
+        getPosition = function() return { x = 0, y = 0, z = 0 } end,
+        getVelocity = function() return { x = 0, y = 0, z = 0 } end,
+      }
+    end
+    return nil
+  end
+
+  local resets = 0
+  map = {
+    reset = function() resets = resets + 1 end,
+    getMap = function() return { nodes = {} } end,
+  }
+
+  local trafficState = 'off'
+  local setupCalls, lastAmount, lastOpts = 0, nil, nil
+  local tvars = { activeAmount = 8, enableRespawn = true }
+  gameplay_traffic = {
+    getState = function() return trafficState end,
+    setupTraffic = function(amount, opts)
+      setupCalls = setupCalls + 1
+      lastAmount, lastOpts = amount, opts
+      trafficState = 'on'
+    end,
+    setActiveAmount = function(n) tvars.activeAmount = n end,
+    getTrafficVars = function() return tvars end,
+    setTrafficVars = function(vset) for k, val in pairs(vset) do tvars[k] = val end end,
+    getNumOfTraffic = function() return 8 end,
+    getTrafficData = function() return {} end,
+    getTrafficList = function() return {} end,
+  }
+
+  local freeroamOpts = {
+    trafficMode = 'enabled', trafficParked = 'disabled', trafficPolice = 'disabled',
+    trafficAmount = 8, trafficParkedAmount = 0,
+  }
+  N.takeChoice(freeroamOpts)
+  T.check(freeroamOpts.trafficMode == 'disabled',
+    'initial traffic: freeroam choice held disabled before first navgraph apply')
+  T.check(N.status().started == false and gameplay_traffic.getState() == 'off',
+    'initial traffic: not started before first navgraph apply')
+
+  local govMock = {
+    roomFor = function() return true end,
+    requestQuietSpike = function() end,
+    noteFrame = function() end,
+  }
+  local box = { -500, -500, 500, 500 }
+  local msg = {
+    anchorId = 1,
+    serial = 1,
+    data = {
+      nodes = { a = { -500, 0, 0, 5 }, b = { 500, 0, 0, 5 } },
+      edges = { { 'a', 'b', 1, 1, 0, 30, 1, 5, 'motorway' } },
+      rules = { country = 'DE', rightHandDrive = false, turnOnRed = true },
+    },
+  }
+  T.check(N.onMessage(msg, 1), 'initial traffic: navgraph message for current anchor accepted')
+  N.update(1, box, govMock)
+
+  T.check(resets == 1, 'initial traffic: first update reaches map.reset')
+  T.check(setupCalls == 1 and lastAmount == 8 and type(lastOpts) == 'table' and lastOpts.police == false,
+    'initial traffic: first apply calls startTraffic() -> setupTraffic(8, ...)')
+  T.check(gameplay_traffic.getState() == 'on' and N.status().started == true,
+    'initial traffic: traffic system is on and started == true after first apply')
+  T.check(freeroamOpts.trafficMode == 'enabled',
+    'initial traffic: freeroam trafficMode restored once started')
+
+  -- Second update (and even a same-region re-apply) must not call setupTraffic a second time
+  simT = simT + 1
+  N.update(1, box, govMock)
+  T.check(setupCalls == 1 and gameplay_traffic.getState() == 'on',
+    'initial traffic: second update does not set up traffic twice')
+
+  simT = simT + 10
+  N.onMessage({ anchorId = 1, serial = 2, data = msg.data }, 1)
+  N.update(1, box, govMock)
+  T.check(resets == 2 and setupCalls == 1,
+    'initial traffic: subsequent same-region apply does not call setupTraffic again')
+
+  os.clock = clock0
+  table.clear = tc0
+  if not log0 then log = nil end
+  for _, k in ipairs(keys) do _G[k] = sg[k] end
+  N.reset()
+end
+
 T.done('test_navgraph')

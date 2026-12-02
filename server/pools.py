@@ -345,6 +345,8 @@ class RespawningPool:
     LOW_COOLDOWN_S = 2.5
     PAUSE_HYSTERESIS_S = 1.5
     MID_AGING_S = 2.5
+    LOW_AGING_S = 6.0
+    LOW_PAUSE_AGING_S = 20.0
 
     def pause_low(self, key):
         """Pause Tier 2 (low-priority) queue dispatch while `key` holds a burst lease. Tier 1 (mid) is never paused."""
@@ -534,21 +536,37 @@ class RespawningPool:
     def _mid_can_run(self, now=None):
         if not self._mid:
             return False
+        now = time.monotonic() if now is None else now
+        if self._low_eligible(now):
+            return False            # a free worker goes to the Tier 2 job that waited too long
         if self._mid_active == 0:
             return True
         if self.inflight < self.workers:
             return True
-        now = time.monotonic() if now is None else now
-        enqueued_at = self._mid[0][0]
-        return (now - enqueued_at) >= self.MID_AGING_S
+        if self._mid_active >= self.workers:
+            return False            # never queue more Tier 1 than the processes: an aged burst did, ahead of Tier 0
+        return (now - self._mid[0][0]) >= self.MID_AGING_S
 
     def _mid_loop(self):
         while True:
             with self._mid_cv:
                 while not self._mid_can_run():
+                    low_cv = getattr(self, "_low_cv", None)
+                    if low_cv is not None and getattr(self, "_low", None):
+                        with low_cv:
+                            low_cv.notify()
                     timeout = 1.0
-                    if self._mid:
-                        rem = self.MID_AGING_S - (time.monotonic() - self._mid[0][0])
+                    now = time.monotonic()
+                    if self._low_eligible(now):
+                        head = self._low_head_at()
+                        if head is not None:
+                            rem = head + (self.LOW_PAUSE_AGING_S if getattr(self, "_low_pauses", None)
+                                          else self.LOW_AGING_S) - now
+                            timeout = min(timeout, max(0.02, rem)) if rem > 0 else 0.2
+                        else:
+                            timeout = 0.2
+                    elif self._mid and self._mid_active < self.workers:
+                        rem = self.MID_AGING_S - (now - self._mid[0][0])
                         timeout = min(timeout, max(0.02, rem))
                     self._mid_cv.wait(timeout=timeout)
                 enqueued_at, outer, fn, args, kwargs, make_args = self._mid.popleft()
@@ -597,26 +615,67 @@ class RespawningPool:
 
     def _queue_low(self, fn, args, kwargs, make_args):
         outer = concurrent.futures.Future()
+        enqueued_at = time.monotonic()
         with self._low_cv:
-            self._low.append((outer, fn, args, kwargs, make_args))
+            self._low.append((enqueued_at, outer, fn, args, kwargs, make_args))
             if self._low_thread is None:
                 self._low_thread = threading.Thread(target=self._low_loop, daemon=True, name=f"{self.name}-low")
                 self._low_thread.start()
             self._low_cv.notify()
         return outer
 
+    def _low_head_at(self):
+        """The monotonic time the oldest Tier 2 job was queued, or None (none queued). Called from the mid thread
+        without _low_cv: the low thread (or a shutdown) may empty the queue between the look and the read."""
+        low = getattr(self, "_low", None)
+        if not low:
+            return None
+        try:
+            return low[0][0]
+        except (IndexError, TypeError, AttributeError):
+            return None
+
+    def _low_aged(self, now=None):
+        """True when Tier 2's head has waited at least LOW_AGING_S."""
+        head = self._low_head_at()
+        if head is None:
+            return False
+        return ((time.monotonic() if now is None else now) - head) >= self.LOW_AGING_S
+
+    def _low_pause_expired(self, now=None):
+        """True when Tier 2's head has waited through LOW_PAUSE_AGING_S: a pause never starves it."""
+        head = self._low_head_at()
+        if head is None:
+            return False
+        return ((time.monotonic() if now is None else now) - head) >= self.LOW_PAUSE_AGING_S
+
+    def _low_eligible(self, now=None):
+        """True when a Tier 2 job may take a free worker over Tier 1/0 now: at most one at a time (an aged backlog
+        would otherwise flood the processes ahead of the car's own work), and only when a pause has expired."""
+        if not getattr(self, "_low", None) or getattr(self, "_low_active", 0) != 0:
+            return False
+        now = time.monotonic() if now is None else now
+        if self._low_pause_expired(now):
+            return True
+        if getattr(self, "_low_pauses", None) or now < getattr(self, "_low_resume_at", 0.0):
+            return False
+        return self._low_aged(now)
+
     def _low_can_run(self):
-        if not self._low or self._low_pauses:
+        if not self._low:
+            return False
+        now = time.monotonic()
+        if self._low_eligible(now):
+            return True
+        if self._low_pauses or now < getattr(self, "_low_resume_at", 0.0):
             return False
         if getattr(self, "_mid", None) and self.inflight >= self.workers:
             # (Tier 1 goes first, but a free worker still takes a Tier 2 job: the vegetation's Tier 1 batches keep the
             # mid queue loaded for a whole drive, and the deferred scenery upgrades waited behind it forever)
             return False
-        if time.monotonic() < getattr(self, "_low_resume_at", 0.0):
-            return False
         if self._low_active == 0:
             return True
-        if self.workers > 1 and time.monotonic() - self._last_high_at < self.LOW_COOLDOWN_S:
+        if self.workers > 1 and now - self._last_high_at < self.LOW_COOLDOWN_S:
             reserve = max(1, self.workers // 2)
             return self.inflight < self.workers - reserve
         return self.inflight < self.workers
@@ -626,20 +685,30 @@ class RespawningPool:
             with self._low_cv:
                 while not self._low_can_run():
                     timeout = min(1.0, self.LOW_COOLDOWN_S)
+                    now = time.monotonic()
                     resume_at = getattr(self, "_low_resume_at", 0.0)
                     if resume_at > 0.0 and not self._low_pauses and self._low:
-                        rem = resume_at - time.monotonic()
+                        rem = resume_at - now
                         if rem > 0.0:
                             timeout = min(timeout, max(0.05, rem))
+                    head = self._low_head_at()
+                    if head is not None and self._low_active == 0:
+                        # (only while nothing Tier 2 runs: a running one wakes us at _low_done, and an aged head
+                        # waiting for a worker would otherwise wake us every 20 ms, ~50 wakeups a second)
+                        aging_s = self.LOW_PAUSE_AGING_S if self._low_pauses else self.LOW_AGING_S
+                        rem_age = head + aging_s - now
+                        if rem_age > 0.0:
+                            timeout = min(timeout, max(0.02, rem_age))
                     self._low_cv.wait(timeout=timeout)
-                outer, fn, args, kwargs, make_args = self._low.popleft()
+                enqueued_at, outer, fn, args, kwargs, make_args = self._low.popleft()
                 if not outer.set_running_or_notify_cancel():
                     continue                # (cancelled while it waited)
+                aged = (time.monotonic() - enqueued_at) >= self.LOW_AGING_S
                 self._low_active += 1
             try:
                 if make_args is not None:   # (outside _low_cv: it may take its caller's lock)
                     args, kwargs = make_args()
-                inner = self._submit_raw(fn, args, kwargs)
+                inner = self._submit_raw(fn, args, kwargs, front=aged)
             except BaseException as e:
                 with self._low_cv:
                     self._low_active -= 1
@@ -839,7 +908,7 @@ class RespawningPool:
                     self._mid.popleft()[1].cancel()
             with self._low_cv:
                 while self._low:
-                    self._low.popleft()[0].cancel()
+                    self._low.popleft()[1].cancel()
         if self.tasks_per_child:            # (its own queue: cancelled, or handed over and finished first, as asked)
             with self._gen_cv:
                 if cancel_futures:

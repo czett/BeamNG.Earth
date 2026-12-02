@@ -343,6 +343,7 @@ ROUTE_IMG_TRIES = 5               # a route download's ground-photo tile the lim
 ROUTE_RETRY_S = 2.0               # a deferred tile/cell backs off this long before the next one in the corridor
 ROUTE_SLIDE_WINDOW_M = 4000.0     # sliding-window lookahead [routeS, routeS + 4000 m] for mode="ahead"
 ROUTE_SLIDE_STEP_M = 500.0        # advance sliding window when routeS progresses this far
+ROUTE_PREBUILD_TIER = 2   # Tier 1 held live geotiles' road processes 12-21 s at spawn: prebuilds are idle work
 # (70 m/s until 2026-10-31: at 130-157 mph each block waited 2.5 s for its photo, then its stand-in, the edge guard
 # holding the car; the user: "lower it or do whatever you need to do to get high speed driving viable". The stand-in
 # has the roads painted in and the last photos' overlap now, so the swap to the photo shows less)
@@ -2447,6 +2448,13 @@ class Server:
                         return True
         return False
 
+    def _nav_submit(self, serial, busy_now):
+        """Pool submit method for a navgraph build: Tier 1 (never paused by pause_low) when busy or rebuilding."""
+        submit_tier1 = (getattr(self.road_pool, "submit_mid", None)
+                        or getattr(self.road_pool, "submit_low", None)
+                        or self.road_pool.submit)
+        return submit_tier1 if busy_now or serial > 1 else self.road_pool.submit
+
     def build_navgraph(self, aid, x, y, serial):
         """navgraph.py: the AI road graph around (x, y) of anchor aid, written to the session folder (the
         anchor's earlier graphs deleted): (vfs path, nodes, edges) or None. Worker threads."""
@@ -2460,10 +2468,7 @@ class Server:
             rules["de_junctions"] = designsmod.enabled(self.dej_on)
             fast_busy = getattr(self, "_road_pool_fast_busy", None)
             busy_now = fast_busy() if callable(fast_busy) else Server._road_pool_fast_busy(self)
-            submit_tier1 = (getattr(self.road_pool, "submit_mid", None)
-                            or getattr(self.road_pool, "submit_low", None)
-                            or self.road_pool.submit)
-            submit = submit_tier1 if serial > 1 and busy_now else self.road_pool.submit
+            submit = Server._nav_submit(self, serial, busy_now)
             path, n_nodes, n_edges = submit(
                 blockworker.navgraph, aid, anchor.lat, anchor.lon, anchor.zooms[0], x, y, self.out_dir,
                 self.vfs_dir, serial, self.left_hand(anchor), self.mph(anchor), rules).result()
@@ -3649,6 +3654,7 @@ class Server:
         custom_entries = []             # the tile's baked 3dmr.eu / local models (roads.write_tile's "b3dmr")
         de_faces_map = {}
         de_shops_blob = None
+        de_detail = Server.de_detail_arg(self)
         if self.buildings:
             import oilwells
             _baked_entries, _baked_radii = [], []
@@ -3657,8 +3663,6 @@ class Server:
                     anchor.frame, _custom, elev, self.out_dir, self.vfs_dir, road_ends=_bridge_ends,
                     items=items, origin=(x0, y0))
                 custom_entries = _baked_entries
-
-            de_detail = Server.de_detail_arg(self)
 
             def _before_de_parts(cur_items):
                 nonlocal de_shops_blob
@@ -5949,6 +5953,45 @@ class Server:
         if fut is not None and not fut.done():
             asyncio.get_running_loop().call_later(delay_s, lambda: fut.done() or fut.set_result("restart"))
 
+    def shutdown_pools(self):
+        """Shut down every worker pool and open connection on exit without raising or waiting."""
+        seen = set()
+
+        def _stop(p):
+            if p is None or id(p) in seen:
+                return
+            fn = getattr(p, "shutdown", None)
+            if not callable(fn):
+                return
+            seen.add(id(p))
+            try:
+                fn(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+
+        for item in (getattr(self, "block_pools", None) or ()):
+            if callable(getattr(item, "shutdown", None)):
+                _stop(item)
+            elif isinstance(item, (tuple, list)):
+                for sub in item:
+                    _stop(sub)
+        for name in (
+            "road_pool", "sign_pool", "far_pool", "far_bld_pool", "photo_pool", "late_pool", "fast_pool",
+            "tile_pool", "hm_pool", "hm_req_pool", "base_pool", "urgent_base_pool", "prov_pool",
+            "ground_pool", "deck_pool", "sea_pool", "ui_pool", "search_pool", "place_pool", "api_pool",
+            "transport_pool", "restore_pool", "delta_pool", "horizon_pool", "ahead_pool", "reach_pool",
+            "reach_grow_pool", "route_pool", "pvs_pool", "quick_pool", "geo_list_pool", "_delete_pool",
+            "_remove_pool", "_img_plan_pool",
+        ):
+            _stop(getattr(self, name, None))
+        for c in list(getattr(self, "connections", ()) or ()):
+            close = getattr(c, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+
     def attribution(self):
         """The credit line the mod shows: imagery (if on) and elevation sources."""
         parts = [self.imagery.attribution()] if self.imagery is not None else []
@@ -7850,7 +7893,8 @@ L0_REFRESH_MAX_S = 600.0        # s after its provisional block a refresh is sti
 
 PADS_REFRESH_MS = 5.0       # the block in use built again with its gas station pads only below this speed (m/s) ...
 PADS_SETTLE_S = 3.0         # ... and this long after the last new pad (Connection.pads_refresh)
-NAV_WAIT_S = 30.0           # s an anchor's first AI graph waits at most for the road tiles round the car (nav_may_start)
+NAV_FIRST_MIN_TILES = 1     # at least one road geotile round the car sent (nav_may_start)
+NAV_FIRST_GRACE_S = 3.0     # s an anchor's first AI graph waits at most for one road geotile (nav_may_start)
 TELEPORT_PAUSE_M = 20000.0  # an anchor asked this far from the player is a teleport: the old place's work pauses
 TELEPORT_PAUSE_MAX_S = 120.0  # ... at most this long (the mod may never commit it)
 BOOST_MOVE_MS = 3.0         # the loading boost ends when the player moves faster than this (m/s) ...
@@ -8353,7 +8397,7 @@ class Connection:
                             time.sleep(ROUTE_RETRY_S)
                         except Exception as e:
                             log.debug("route download: %s: %s", type(e).__name__, e)
-                    # (2) plan_cell (Tier 1) + roadsurf
+                    # (2) plan_cell (Tier 2: route prebuilds are idle work) + roadsurf
                     for k in s_surf:
                         if self.route_dl_version != version:
                             return
@@ -8369,7 +8413,7 @@ class Connection:
                             return
                         if not self.s.plan_prebuilt(k.z, k.x, k.y):
                             try:
-                                self.s.prebuild_plan(k.z, k.x, k.y, tier=1)
+                                self.s.prebuild_plan(k.z, k.x, k.y, tier=ROUTE_PREBUILD_TIER)
                             except Exception as e:
                                 log.debug("route download: plan %s: %s: %s", k, type(e).__name__, e)
                             done += 1
@@ -8390,7 +8434,7 @@ class Connection:
                                 push(True)
                                 started_push = True
                             try:
-                                self.s.prebuild_geo(gx, gy, fast_lane=True, tier=1)
+                                self.s.prebuild_geo(gx, gy, fast_lane=True, tier=ROUTE_PREBUILD_TIER)
                             except Exception as e:
                                 log.debug("route download: geo %d_%d: %s: %s", gx, gy, type(e).__name__, e)
                             done += 1
@@ -11059,9 +11103,8 @@ class Connection:
         return r.current(x=self.focus[0], y=self.focus[1], speed=sp)
 
     def nav_may_start(self, aid):
-        """May the AI graph of anchor aid be built now? Its first one waits until half the road tiles round the car are
-        made (or NAV_WAIT_S): it takes a road process for its whole build, and on a teleport the road tiles under the
-        car came after it (a Windows PC's two road processes, 2026-10-25)."""
+        """May the AI graph of anchor aid be built now? Its first one waits until at least NAV_FIRST_MIN_TILES road
+        geotile round the car is made (or NAV_FIRST_GRACE_S): traffic starts at spawn without stalling."""
         if self.nav.aid == aid:
             return True                     # (a rebuild as the car moves on: the tiles round it are there)
         t0 = self.nav_wait.get(aid)
@@ -11070,7 +11113,7 @@ class Connection:
             for k in [k for k in self.nav_wait if k != aid]:
                 del self.nav_wait[k]
         done, wanted = self.roads.progress() if self.roads is not None else (0, 0)
-        return (wanted > 0 and done * 2 >= wanted) or time.monotonic() - t0 >= NAV_WAIT_S
+        return (wanted > 0 and done >= min(NAV_FIRST_MIN_TILES, wanted)) or time.monotonic() - t0 >= NAV_FIRST_GRACE_S
 
     def route_xy(self, aid):
         """The last planned GPS route's line in anchor aid's frame ((k, 2), kept per route and anchor), or None."""
@@ -13366,6 +13409,7 @@ async def main_async(args, restart=None):
             server.areas.close()
         net.close()                 # today's request counters
         disk.close()                # the cache's last uses
+        server.shutdown_pools()
 
 
 # (shared world building, commented out 2026-10-27 (off since 2026-10-23; the user: not coming back for a while))
@@ -13994,6 +14038,7 @@ def main():
         log.exception("restart: the clean stop failed part way; the server is started again all the same")
     if restart:         # the settings page's "Restart world server": the workers stopped, exit for the supervisor
         srvrestartmod.finish(log)
+    return 0
 
 
 if __name__ == "__main__":

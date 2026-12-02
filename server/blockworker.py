@@ -19,6 +19,7 @@ import math
 import logging
 import os
 import queue
+import signal
 import sys
 import threading
 import time
@@ -337,6 +338,15 @@ def _memattr_loop(every_s, extra_roots=None, exclude=()):
     threading.Thread(target=loop, daemon=True, name="mem-attr").start()
 
 
+def ignore_sigint():
+    """Ctrl-C is the server's: a worker process dies with it (17 tracebacks), so its workers ignore SIGINT and end
+    when their pool ends them."""
+    try:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    except (ValueError, OSError):
+        pass        # (not the main thread / no signal support)
+
+
 def init(cache_dir, offline, roads, grading, road_widths, surface, warm_q, log_level=logging.INFO, airports=False,
          sea=False, nice=0, roads_in_ground=None, gas_stations=False):
     """nice: this worker's niceness on top of the server's (earthd NICE_*): the terrain blocks' workers keep the
@@ -344,6 +354,7 @@ def init(cache_dir, offline, roads, grading, road_widths, surface, warm_q, log_l
     few cores (2026-10-19: at 180 mph the next block waited 6 s behind the road tiles ahead and a ball fell off the
     block's edge)."""
     global _s
+    ignore_sigint()
     # A helper may serve clients with different choices. Never use its own launcher
     # preference for a client's job, or mix painted and mesh roads within one world.
     if roads_in_ground is not None:
@@ -2051,11 +2062,12 @@ GEO_INPUTS_KEPT = 96        # geotiles' skin inputs kept in memory per process (
 EXACT_TOL_COL_M = 0.03      # m a colliding part placed rigidly may be off before it gets its exact variant ...
 EXACT_TOL_M = 0.10          # ... and a render-only part
 GEO_COLLIDING = ("bldcol", "deck", "tunnel", "railcol", "railcol2", "railcol3", "rail", "rail2", "rail3", "barrier", "buscol")    # parts the car hits ("bld*" too without a bldcol)
-SCENERY_PART_WHATS = ("bld", "bld2", "bld3", "bld4", "bldcol", "buscol", "wire", "destreets", "deshops")
+SCENERY_PART_WHATS = ("bld", "bld2", "bld3", "bld4", "bldcol", "buscol", "signs", "wire", "destreets", "deshops")
 SCENERY_COLLIDERS = frozenset(("bld", "bld2", "bld3", "bld4", "bldcol", "buscol"))
 SCENERY_JSON_KEYS = frozenset((
     "v", "key", "frame", "box", "h", "scene",
     "bld", "bld2", "bld3", "bld4", "bldcol", "buscol", "bldNone",
+    "signs", "regionalSigns",
     "wire", "props", "townsigns", "park", "b3dmr", "b3dmrMatRev",
     "turbines", "wells", "sound",
     "destreets", "deshops", "deFaces", "deSpeedCameras", "deRoadworks", "speedTraps",

@@ -1288,4 +1288,131 @@ do
     'reloadCollision coalesces upcoming ready deck entries and requests quiet spike (decks=' .. madeDecks .. ')')
   roads.reset()
 end
+
+-- Phase A regression: fast_lane roads_tile + roads_skin followed by additive roads_scenery (merge=true)
+-- spawns bld/bldcol/signs/b3dmr without duplicating or rebuilding road/walk/walkcol meshes.
+do
+  roads.reset()
+  for _, o in ipairs(S.liveOf('TSStatic')) do o:delete() end
+  local geodesy = require('beamngEarth/geodesy')
+  local geotile = require('beamngEarth/geotile')
+  local fakeAnchor = geodesy.newAnchor(47.855, 11.405)
+  local gx, gy = geotile.tileOf(47.855, 11.405)
+  local gkey = geotile.key(gx, gy)
+  local clat, clon = geotile.centre(17, gx, gy)
+  local wx, wy = fakeAnchor:geodeticToWorld(clat, clon, 0)
+  car.pos, car.v = vec3(wx, wy, 0.5), vec3(0, 0, 0)
+  getPlayerVehicle = function() return car end
+
+  local matLoads = 0
+  local oldLoadMat = loadJsonMaterialsFile
+  loadJsonMaterialsFile = function(p)
+    if p == '/levels/beamng_earth/art/shapes/beamngEarth/three_dmr.materials.json' then
+      matLoads = matLoads + 1
+    end
+    return true
+  end
+  files['/levels/beamng_earth/art/shapes/beamngEarth/three_dmr.materials.json'] = '{ "m1": {}, "m2": {} }'
+
+  -- Step 1: initial fast_lane roads_tile (no bld/bldcol/signs/b3dmr yet) + roads_skin (road/walk/walkcol)
+  files['/t/scn_fast.json'] = string.format(
+    '{ v = 1, key = "%s", frame = { %.10f, %.10f }, h = "fast1", '
+    .. 'deck = { shape = "/t/scn_deck.cdae", pos = { 0, 0, 0 } }, '
+    .. 'colliders = { deck = { { -5, -5, 4, 5, 5, 6 } } } }',
+    gkey, clat, clon)
+  local skinData = {
+    key = gkey,
+    anchorId = 1,
+    q = 0.03125,
+    pivot = { wx, wy, 0 },
+    road = { shape = '/t/scn_road.cdae', pos = { wx, wy, 0 } },
+    walk = { shape = '/t/scn_walk.cdae', pos = { wx, wy, 0 } },
+    walkcol = { shape = '/t/scn_walkcol.cdae', pos = { wx, wy, 0 } },
+    colliders = { walk = { { 100, 100, 0, 101, 101, 1 } }, walkcol = { { 100, 100, 0, 101, 101, 1 } } },
+  }
+  T.check(roads.onTile({ type = 'roads_tile', anchorId = 1, key = gkey, path = '/t/scn_fast.json', n = 0,
+    frame = { clat, clon }, h = 'fast1' }, 1, fakeAnchor) == true, 'scenery delta: fast_lane roads_tile accepted')
+  T.check(roads.onSkin({ type = 'roads_skin', anchorId = 1, key = gkey, data = skinData }, 1) == true,
+    'scenery delta: roads_skin accepted')
+
+  local function drain(aid, a)
+    local n = 0
+    repeat
+      elapsedMs = elapsedMs + 16
+      roads.update(gov, aid, { x = wx, y = wy, vx = 0, vy = 0, speed = 0 }, nil, a)
+      n = n + 1
+    until (roads.queued() == 0 and n >= 6) or n >= 200
+  end
+  gov.allow, gov.tries = nil, 0
+  drain(1, fakeAnchor)
+
+  local function byShapeMap()
+    local counts, objs = {}, {}
+    for _, o in pairs(S.objects) do
+      if o.class == 'TSStatic' and o.fields and o.fields.shapeName then
+        local sh = o.fields.shapeName
+        counts[sh] = (counts[sh] or 0) + 1
+        objs[sh] = objs[sh] or {}
+        objs[sh][#objs[sh] + 1] = o
+      end
+    end
+    return counts, objs
+  end
+
+  local cBefore, oBefore = byShapeMap()
+  T.check((cBefore['/t/scn_road.cdae'] or 0) == 1 and (cBefore['/t/scn_walk.cdae'] or 0) == 1
+    and (cBefore['/t/scn_walkcol.cdae'] or 0) == 1 and (cBefore['/t/scn_deck.cdae'] or 0) == 1,
+    'scenery delta: road/walk/walkcol/deck spawned from initial roads_tile + roads_skin')
+  T.check((cBefore['/t/scn_bld.cdae'] or 0) == 0 and (cBefore['/t/scn_bldcol.cdae'] or 0) == 0
+    and (cBefore['/t/scn_signs.cdae'] or 0) == 0 and (cBefore['/t/scn_3dmr.cdae'] or 0) == 0,
+    'scenery delta: no scenery objects yet before roads_scenery')
+  local roadIdBefore = oBefore['/t/scn_road.cdae'][1].id
+  local walkIdBefore = oBefore['/t/scn_walk.cdae'][1].id
+  local walkcolIdBefore = oBefore['/t/scn_walkcol.cdae'][1].id
+  local deckIdBefore = oBefore['/t/scn_deck.cdae'][1].id
+  local delBefore = S.calls.delete_TSStatic or 0
+
+  -- Step 2: additive roads_scenery with merge = true carrying ONLY scenery (bld, bldcol, signs, b3dmr + b3dmrMatRev)
+  files['/t/scn_delta.json'] = string.format(
+    '{ v = 1, key = "%s", frame = { %.10f, %.10f }, h = "scn1", merge = true, '
+    .. 'bld = { shape = "/t/scn_bld.cdae", pos = { 0, 0, 0 } }, '
+    .. 'bldcol = { shape = "/t/scn_bldcol.cdae", pos = { 0, 0, 0 } }, '
+    .. 'signs = { shape = "/t/scn_signs.cdae", pos = { 0, 0, 0 } }, '
+    .. 'colliders = { bldcol = { { 10, 10, 0, 20, 20, 8 } } }, '
+    .. 'b3dmr = { { shape = "/t/scn_3dmr.cdae", pos = { 15, 15, 0 }, col = false } } }',
+    gkey, clat, clon)
+  T.check(roads.onScenery({ type = 'roads_scenery', merge = true, anchorId = 1, key = gkey,
+    path = '/t/scn_delta.json', n = 0, frame = { clat, clon }, h = 'scn1', b3dmrMatRev = 19 }, 1, fakeAnchor) == true,
+    'scenery delta: roads_scenery (merge=true) accepted')
+  drain(1, fakeAnchor)
+
+  local cAfter, oAfter = byShapeMap()
+  T.check((cAfter['/t/scn_bld.cdae'] or 0) == 1
+    and oAfter['/t/scn_bld.cdae'][1].fields.collisionType == 'None',
+    'scenery delta: creates bld (render-only when bldcol present)')
+  T.check((cAfter['/t/scn_bldcol.cdae'] or 0) == 1
+    and oAfter['/t/scn_bldcol.cdae'][1].fields.collisionType == 'Collision Mesh',
+    'scenery delta: creates bldcol collision mesh')
+  T.check((cAfter['/t/scn_signs.cdae'] or 0) == 1
+    and oAfter['/t/scn_signs.cdae'][1].fields.collisionType == 'None',
+    'scenery delta: creates signs render-only mesh')
+  T.check((cAfter['/t/scn_3dmr.cdae'] or 0) == 1 and matLoads == 1,
+    'scenery delta: creates b3dmr mesh and loads materials for b3dmrMatRev')
+  T.check((cAfter['/t/scn_road.cdae'] or 0) == 1 and (cAfter['/t/scn_walk.cdae'] or 0) == 1
+    and (cAfter['/t/scn_walkcol.cdae'] or 0) == 1 and (cAfter['/t/scn_deck.cdae'] or 0) == 1,
+    'scenery delta: road/walk/walkcol/deck counts unchanged (no duplicates)')
+  T.check(oAfter['/t/scn_road.cdae'][1].id == roadIdBefore
+    and oAfter['/t/scn_walk.cdae'][1].id == walkIdBefore
+    and oAfter['/t/scn_walkcol.cdae'][1].id == walkcolIdBefore
+    and oAfter['/t/scn_deck.cdae'][1].id == deckIdBefore
+    and (S.calls.delete_TSStatic or 0) == delBefore,
+    'scenery delta: existing road/walk/walkcol/deck objects preserved without rebuild or deletion')
+  local st = roads.status()
+  T.check(st.tiles == 1 and st.roadMeshes == 1 and st.walks == 1 and st.buildings == 1,
+    'scenery delta: single live tile and mesh slots (no duplicate keys)')
+
+  loadJsonMaterialsFile = oldLoadMat
+  getPlayerVehicle = nil
+  roads.reset()
+end
 T.done('test_roads')

@@ -524,7 +524,7 @@ class ThreeTierPoolTest(unittest.TestCase):
         p._mid = collections.deque()
         p._low_pauses = set()
         p._last_high_at = 0.0
-        p._low.append((None, abs, (-1,), {}, None))   # (a Tier 2 job waiting)
+        p._low.append((time.monotonic(), None, abs, (-1,), {}, None))   # (a Tier 2 job waiting)
         p._mid.append((time.monotonic(), None, abs, (-2,), {}, None))  # (a Tier 1 job queued)
         p._low_pauses.clear()
         p._low_resume_at = 0.0
@@ -532,3 +532,77 @@ class ThreeTierPoolTest(unittest.TestCase):
         self.assertTrue(p._low_can_run(), "a free worker must take a Tier 2 job while Tier 1 waits")
         p.inflight = 2
         self.assertFalse(p._low_can_run(), "no free worker: Tier 1 goes first")
+
+    def test_tier2_job_is_not_starved_by_tier1(self):
+        import time
+        p = pools.RespawningPool("test3-starve", 1, mp_context=SPAWN)
+        self.addCleanup(lambda: p.shutdown(wait=False, cancel_futures=True))
+        self.assertEqual(p.submit(abs, -1).result(timeout=30), 1)   # (worker started)
+        for _ in range(40):
+            p.submit_mid(time.sleep, 0.5)
+        low_fut = p.submit_low(abs, -77)
+        self.assertEqual(low_fut.result(timeout=pools.RespawningPool.LOW_AGING_S + 4.0), 77)
+
+    def test_tier2_runs_promptly_when_idle(self):
+        import time
+        p = pools.RespawningPool("test3-idle", 1, mp_context=SPAWN)
+        self.addCleanup(lambda: p.shutdown(wait=False, cancel_futures=True))
+        self.assertEqual(p.submit(abs, -1).result(timeout=30), 1)
+        t0 = time.monotonic()
+        self.assertEqual(p.submit_low(abs, -33).result(timeout=5.0), 33)
+        self.assertLess(time.monotonic() - t0, 5.0)
+
+    def test_low_pause_aging_overrides_pause(self):
+        import time
+        p = pools.RespawningPool("test3-pause-age", 1, mp_context=SPAWN)
+        self.addCleanup(lambda: p.shutdown(wait=False, cancel_futures=True))
+        self.assertEqual(p.submit(abs, -1).result(timeout=30), 1)
+        p.pause_low("x")
+        self.addCleanup(lambda: p.resume_low("x"))
+        fut = p.submit_low(abs, -55)
+        time.sleep(1.0)
+        self.assertFalse(fut.done(), "Tier 2 must stay paused before LOW_PAUSE_AGING_S")
+        with unittest.mock.patch.object(p, "LOW_PAUSE_AGING_S", 0.3):
+            self.assertEqual(fut.result(timeout=5.0), 55)
+
+    def test_tier1_runs_while_tier2_is_paused_and_aged(self):
+        import concurrent.futures
+        import time
+        p = pools.RespawningPool("test3-paused-aged-mid", 1, mp_context=SPAWN)
+        self.addCleanup(lambda: p.shutdown(wait=False, cancel_futures=True))
+        self.assertEqual(p.submit(abs, -1).result(timeout=30), 1)
+        p.pause_low("burst")
+        self.addCleanup(lambda: p.resume_low("burst"))
+        with p._low_cv:
+            p._low.append((time.monotonic() - p.LOW_AGING_S - 1.0, concurrent.futures.Future(), abs, (-5,), {}, None))
+        self.assertEqual(p.submit_mid(abs, -99).result(timeout=3.0), 99)
+
+    def test_aged_tier2_backlog_does_not_flood_the_processes(self):
+        import time
+        p = pools.RespawningPool("test3-no-flood", 1, mp_context=SPAWN)
+        self.addCleanup(lambda: p.shutdown(wait=False, cancel_futures=True))
+        self.assertEqual(p.submit(abs, -1).result(timeout=30), 1)
+        p.pause_low("burst")
+        self.addCleanup(lambda: p.resume_low("burst"))
+        with unittest.mock.patch.object(p, "LOW_PAUSE_AGING_S", 0.3):
+            futs = [p.submit_low(time.sleep, 0.2) for _ in range(15)]
+            time.sleep(0.6)
+            self.assertLessEqual(p._low_active, 1)
+            self.assertLessEqual(p.inflight, 1)
+            self.assertTrue(any(not f.done() for f in futs))
+
+    def test_mid_can_run_survives_a_concurrently_emptied_low_queue(self):
+        import collections
+        import time
+
+        class _RacyLow(list):
+            def __getitem__(self, idx):
+                raise IndexError("emptied concurrently")
+
+        p = object.__new__(pools.RespawningPool)
+        p._low = _RacyLow([1])
+        p._mid = collections.deque([(time.monotonic(), None, abs, (-1,), {}, None)])
+        p.workers = 2
+        p.inflight = 2
+        p._mid_active = 2
+        self.assertFalse(p._mid_can_run())

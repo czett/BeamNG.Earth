@@ -1073,4 +1073,54 @@ do
     'barrierOnly scans newly queued guardrail tile from barrierTileList (count=' .. count() .. ')')
   trees.clear()
 end
+
+-- Phase A regression: a full guardrail corridor must not starve the vegetation tiles (trees vanished in game)
+do
+  local savedEveryN, savedFrameMs, savedPerFrame = trees.EVERY_N, trees.FRAME_MS, trees.PER_FRAME
+  trees.clear()
+  trees.reset()
+  for k in pairs(items) do items[k] = nil end
+  trees.EVERY_N = 3
+  trees.FRAME_MS = 4.0
+
+  local grRows = {}
+  for i = 1, 300 do
+    local x = 300 + (i % 20) * 10
+    local y = 300 + math.floor(i / 20) * 10
+    grRows[i] = { 0, x, y, 0, 0, 1, 0.9, 0.0 }
+  end
+  for t = 1, 40 do
+    local tx = t % 4
+    local ty = math.floor(t / 4) % 4
+    trees.onRows(9, string.format('g_%d_%d_%d', t, tx, ty), grRows, { 'guardrail' })
+  end
+
+  local vegRows = {}
+  for i = 1, 200 do
+    local x = 320 + (i % 20) * 10
+    local y = 320 + math.floor(i / 20) * 10
+    vegRows[i] = { 0, x, y, 0, 0, 1, 12, 0.0 }
+  end
+  for t = 0, 2 do
+    trees.onRows(9, string.format('%d_0', t), vegRows, { 'deciduous' })
+  end
+
+  trees.lastRows = 0
+  local maxLastRows = 0
+  for _ = 1, 60 do
+    trees.update(9, { x = 500, y = 500, speed = 0 }, nil, 4.0)
+    if (trees.lastRows or 0) > maxLastRows then maxLastRows = trees.lastRows end
+  end
+
+  local live = count()
+  T.check(trees.status().items > 0, 'guardrail corridor: items spawned (' .. tostring(trees.status().items) .. ')')
+  T.check(maxLastRows > 0, 'guardrail corridor: deciduous tiles scanned (max lastRows=' .. tostring(maxLastRows) .. ')')
+  T.check(trees.status().items == trees.countItems() and live == trees.status().items,
+    'guardrail corridor: running item count matches full countItems() (' .. tostring(live) .. ')')
+  T.check(live > 40 * 300,
+    'guardrail corridor: deciduous trees spawned alongside all 40 guardrail tiles (' .. tostring(live) .. ')')
+
+  trees.EVERY_N, trees.FRAME_MS, trees.PER_FRAME = savedEveryN, savedFrameMs, savedPerFrame
+  trees.clear()
+end
 T.done('test_trees')
