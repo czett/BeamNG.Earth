@@ -42,6 +42,7 @@ local cells = {}        -- path -> { path, x, y, refs, id (its TSStatic, once ma
 local queue = {}        -- cells to make, in order
 local anchorId = nil
 local lastBlock = nil   -- the terrain block's box {x0, y0, x1, y1} at the last update (groundReady)
+local pendingBox = nil  -- bounding box of cells made in the active queue batch
 local since = math.huge
 local clock = 0
 
@@ -78,9 +79,18 @@ function M.wanted(islands, b)
   return out
 end
 
-local function requestCollision()
+local function expandBox(box, x, y, h)
+  if not box then return { x - h, y - h, 0, x + h, y + h, 0 } end
+  if x - h < box[1] then box[1] = x - h end
+  if y - h < box[2] then box[2] = y - h end
+  if x + h > box[4] then box[4] = x + h end
+  if y + h > box[5] then box[5] = y + h end
+  return box
+end
+
+local function requestCollision(box)
   local ok, roads = pcall(require, 'beamngEarth/roads')
-  if ok and roads.requestCollision then roads.requestCollision() end
+  if ok and roads.requestCollision then roads.requestCollision(box) end
 end
 
 -- Collision rebuilds so far (roads.reloads); nil: not counted (a cell is then taken as solid once made)
@@ -105,7 +115,8 @@ end
 
 -- A patch lets go of its cells: a cell no patch holds any more is deleted (or never made, if still queued).
 local function deletePatch(p)
-  local gone = false
+  local goneBox = nil
+  local h = M.PIECE_M / 2
   for _, path in ipairs(p.cells or {}) do
     local c = cells[path]
     if c then
@@ -114,7 +125,7 @@ local function deletePatch(p)
         if c.id then
           local o = scenetree.findObjectById(c.id)
           if o then o:delete() end
-          gone = true
+          goneBox = expandBox(goneBox, c.x, c.y, h)
         end
         c.dropped = true
         cells[path] = nil
@@ -122,13 +133,13 @@ local function deletePatch(p)
     end
   end
   p.cells = nil
-  if gone then requestCollision() end
+  if goneBox then requestCollision(goneBox) end
 end
 
 -- Everything out (an anchor change: the old frame's patches are in the wrong place; the level's end).
 function M.clear()
   for _, p in pairs(patches) do deletePatch(p) end
-  patches, cells, queue = {}, {}, {}
+  patches, cells, queue, pendingBox = {}, {}, {}, nil
 end
 
 -- The queued cells made, PIECES_PER_FRAME a frame; the collision rebuilt once the queue is empty.
@@ -141,15 +152,20 @@ end
 
 local function makeQueued()
   local made = 0
+  local h = M.PIECE_M / 2
   while made < M.PIECES_PER_FRAME and #queue > 0 do
     local c = table.remove(queue, 1)
     c.queued = nil
     if not c.dropped and not c.id and not M.covered(c, lastBlock) then
       makeCell(c)
+      pendingBox = expandBox(pendingBox, c.x, c.y, h)
       made = made + 1
     end
   end
-  if made > 0 and #queue == 0 then requestCollision() end
+  if #queue == 0 and pendingBox then
+    requestCollision(pendingBox)
+    pendingBox = nil
+  end
 end
 
 -- Each frame (core.lua): aid the active anchor, foci (collisionfoci.last), active { x, y } (the active car), block the
@@ -168,20 +184,22 @@ function M.update(dt, aid, foci, active, block, send)
   if aid ~= anchorId then M.clear(); anchorId = aid end
   if not aid then return end
   -- the block moved: cells it now covers go, cells it left are made again
-  local gone = false
+  local goneBox = nil
+  local h = M.PIECE_M / 2
   for _, c in pairs(cells) do
     if M.covered(c, block) then
       if c.id then
         local o = scenetree.findObjectById(c.id)
         if o then o:delete() end
-        c.id, c.reloadsAtMake, gone = nil, nil, true
+        c.id, c.reloadsAtMake = nil, nil
+        goneBox = expandBox(goneBox, c.x, c.y, h)
       end
     elseif not c.id and not c.queued then
       c.queued = true
       queue[#queue + 1] = c
     end
   end
-  if gone then requestCollision() end
+  if goneBox then requestCollision(goneBox) end
   local cf = require('beamngEarth/collisionfoci')
   local act = active and { x = active.x, y = active.y, r = cf.PLAYER_R, active = true } or nil
   local want = M.wanted(cf.islands(foci or {}, act), block)

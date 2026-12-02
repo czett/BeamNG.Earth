@@ -89,4 +89,31 @@ do
   R.unhook()
   T.check(ui_apps_minimap_roads.drawRoads ~= hooked and R.status().hooked == false, 'unhooked')
 end
+
+-- Phase A2 Perf #6: queryWorld reuses buffers and prioritizes major segments under highway cap
+do
+  local hg = { anchor = 1, nodes = {}, edges = {} }
+  for i = 0, 900 do
+    hg.nodes['h' .. i] = { i * 5, 0, 1, 5 }
+    hg.nodes['m' .. i] = { i * 5, 20, 0, 5 }
+  end
+  for i = 0, 899 do
+    -- minor edges (class 3, drivability 0.1) even closer at y=20 -> lose to highway/major class=1 when capped
+    hg.edges[#hg.edges + 1] = { 'm' .. i, 'm' .. (i + 1), 0, 1, 1, 10, 0.1, 5, nil, nil, nil, nil, 0 }
+    hg.edges[#hg.edges + 1] = { 'h' .. i, 'h' .. (i + 1), 1, 1, 1, 30, 1.0, 5, nil, nil, nil, nil, 1 }
+  end
+  local hIdx = R.build(hg, 256)
+  T.check(hIdx.highway == true and R.HIGHWAY_MAX_SEGS >= 600 and R.HIGHWAY_MAX_SEGS <= 800,
+    'highway index flagged and HIGHWAY_MAX_SEGS in 600..800 range')
+  for _ = 1, 5 do R.update(hg) end
+  local r1 = R.queryWorld(2000, 10, 4000)
+  T.check(r1 and #r1 == R.HIGHWAY_MAX_SEGS * 5, 'queryWorld caps highway segment count at HIGHWAY_MAX_SEGS')
+  local majorCount = 0
+  for k = 1, #r1, 5 do
+    if r1[k + 4] == 1 then majorCount = majorCount + 1 end
+  end
+  T.check(majorCount == R.HIGHWAY_MAX_SEGS, 'all capped highway segments prioritize major class 1 roads')
+  local r2 = R.queryWorld(2000, 10, 4000)
+  T.check(r1 == r2, 'queryWorld reuses output table across frames')
+end
 T.done('minimaproads')

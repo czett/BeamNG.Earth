@@ -374,4 +374,44 @@ do
   roads.reset()
 end
 
+-- Phase A2 Perf #4: b3dmr flows through walkQ under governor with b3dmrMatRev caching, and roads_scenery / merge=true preserves live meshes
+do
+  local matLoads = 0
+  local oldLoadMat = loadJsonMaterialsFile
+  loadJsonMaterialsFile = function() matLoads = matLoads + 1; return true end
+  files['/levels/beamng_earth/art/shapes/beamngEarth/three_dmr.materials.json'] = '{ "m1": {} }'
+  files['/s/b3_t.json'] = string.format([[{ v = 1, key = "%s", frame = { %.10f, %.10f }, h = "b3rev",
+    road = { shape = "/s/b3_road.cdae", pos = { -118, -118, 0 } },
+    b3dmr = {
+      { shape = "/s/threedmr_a.cdae", pos = { 10, 10, 0 }, col = false, matRev = 7 },
+      { shape = "/s/threedmr_b.cdae", pos = { 20, 10, 0 }, col = false }
+    } }]], key, clat, clon)
+  car.x, car.y = A:geodeticToWorld(clat, clon, 0)
+  local govLimit = { n = 1 }
+  function govLimit:try() self.n = self.n - 1; return self.n >= 0 end
+  function govLimit:charge() end
+  function govLimit:chargeMotion() end
+  roads.onTile({ anchorId = 1, key = key, path = '/s/b3_t.json', n = 0, frame = { clat, clon }, h = 'b3rev', b3dmrMatRev = 7 }, 1, A)
+  T.check(#objsWith('threedmr_a') == 0 and #objsWith('threedmr_b') == 0 and roads.queued() >= 2,
+    'b3dmr meshes wait in walkQ for governor rather than synchronous spawn')
+  govLimit.n = 1
+  roads.update(govLimit, 1, car, nil, A)
+  T.check(matLoads == 1, 'loadJsonMaterialsFile loads once for b3dmrMatRev=7')
+  govLimit.n = 10
+  roads.update(govLimit, 1, car, nil, A)
+  T.check(#objsWith('threedmr_a') == 1 and #objsWith('threedmr_b') == 1 and matLoads == 1,
+    'same b3dmrMatRev=7 skips redundant material reload across remaining objects')
+
+  -- Additive roads_scenery / merge=true adds scenery b3dmr without dropping live road/guardrail state
+  files['/levels/beamng_earth/art/shapes/beamngEarth/three_dmr.materials.json'] = '{ "m1": {}, "m2": {} }'
+  files['/s/b3_scenery.json'] = string.format([[{ v = 1, key = "%s", frame = { %.10f, %.10f }, h = "b3scn",
+    b3dmr = { { shape = "/s/threedmr_scn.cdae", pos = { 30, 10, 0 }, col = false } } }]], key, clat, clon)
+  roads.onScenery({ anchorId = 1, key = key, path = '/s/b3_scenery.json', n = 0, frame = { clat, clon }, h = 'b3scn', b3dmrMatRev = 8 }, 1, A)
+  run(1, A)
+  T.check(#objsWith('threedmr_a') == 1 and #objsWith('threedmr_scn') == 1 and matLoads == 2,
+    'roads_scenery (merge=true) appends scenery without dropping existing meshes and reloads on new b3dmrMatRev')
+  roads.reset()
+  loadJsonMaterialsFile = oldLoadMat
+end
+
 T.done('test_roadgeo')

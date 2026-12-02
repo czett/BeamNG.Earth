@@ -324,6 +324,7 @@ function M.clear()
   if auto then M.setAutodrive(false) end
   vias = {}
   dest, route, routeError, pendingId, enu, info = nil, nil, nil, nil, nil, nil
+  progress, progressS = 1, nil
   managedHidden = false
   downloadProgress = nil
   clearArrows()
@@ -359,6 +360,11 @@ function M.route()
   if not route then return nil end
   return { version = route.version, points = route.points, dist = route.dist, dur = route.dur, elev = route.elev,
            legs = route.legs, steps = route.steps }
+end
+
+-- Arc-length progress (m) along the active OSRM route, or nil when no route is active.
+function M.progressS()
+  return route and progressS or nil
 end
 
 -- Active ENU route polyline & live progress for HUD Turn-by-Turn Navigation (turnByTurn.lua).

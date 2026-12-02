@@ -557,4 +557,37 @@ do -- Managed destinations (Transport Modes): suppress auto-arrival and strip fi
   G.CHECK_S = check
   beamngEarth_core, getPlayerVehicle, core_groundMarkers = savedCore, savedGet, savedGm
 end
+
+-- Phase A2 Perf #3: gps.progressS() exposes current arc-length along active route and clears on reset/clear
+do
+  local savedCore, savedGet, savedCheck = rawget(_G, 'beamngEarth_core'), rawget(_G, 'getPlayerVehicle'), G.CHECK_S
+  G.CHECK_S = 0
+  local sentRoute = nil
+  beamngEarth_core = {
+    requestRoute = function(id) sentRoute = id; return true end,
+    takeRoute = function()
+      if not sentRoute then return nil end
+      return {
+        id = sentRoute,
+        points = { { 0, 0 }, { 0.01, 0 }, { 0.02, 0 } },
+        steps = {},
+        dur = 100,
+        dist = 2000,
+      }
+    end,
+  }
+  getPlayerVehicle = function() return nil end
+  local anchor = { geodeticToEnu = function(_, lat, lon) return lon * 1000, lat * 100000, 0 end }
+  G.clear()
+  T.check(G.progressS() == nil, 'progressS is nil with no active route')
+  T.check(G.setDestination(0.02, 0, 'North'), 'destination set')
+  G.update(anchor, { x = 0, y = 500, lat = 0.005, lon = 0 })
+  G.update(anchor, { x = 0, y = 500, lat = 0.005, lon = 0 })
+  local s = G.progressS()
+  T.check(type(s) == 'number' and math.abs(s - 500) < 5, 'progressS tracks route arc-length (~500 m, got ' .. tostring(s) .. ')')
+  G.clear()
+  T.check(G.progressS() == nil, 'progressS clears on G.clear()')
+  G.CHECK_S = savedCheck
+  beamngEarth_core, getPlayerVehicle = savedCore, savedGet
+end
 T.done('test_gps')

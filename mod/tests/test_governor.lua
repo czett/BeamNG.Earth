@@ -519,4 +519,36 @@ do -- roadDrive (bridge decks) gets URGENT_ROAD_DEBT_MS headroom, highPriority r
   T.check(not g:tryUrgent('roadDrive'), 'roadDrive waits while heavyPending')
   T.check(g:tryUrgent('roadSurf', true), 'highPriority roadSurf bypasses heavyPending')
 end
+
+do -- Phase A2 Perf #2: requestQuietSpike suppresses trees/farfield while keeping b intact, and scaled .ter swap ramp drops in ~6-8 frames
+  local g = governor.new({ clock = clock })
+  for _ = 1, 80 do frame(g, { cost = 0.5 }) end
+  local bBefore = g.b
+  T.check(bBefore >= 1.5, 'streaming raised budget b (' .. tostring(bBefore) .. ')')
+  g:beginFrame(true)
+  local bSpikeFrame = g.b
+  g:requestQuietSpike()
+  T.check(g.blocked == true and g.b == bSpikeFrame and not g:try('trees') and not g:try('farfield'),
+    'requestQuietSpike blocks trees/farfield for collision/navgraph spike without collapsing budget b')
+  now = now + 45 -- 45 ms heavy spike frame
+  for _ = 1, governor.QUIET_AFTER do
+    g:beginFrame(true)
+    T.check(g.blocked == true and g.b == bSpikeFrame and not g:try('trees'), 'QUIET_AFTER frame stays suppressed')
+    now = now + BASE
+  end
+  g:beginFrame(true)
+  T.check(g.blocked == false and g:try('trees'), 'streaming resumes after QUIET_AFTER calm frames')
+
+  local g2 = governor.new({ clock = clock })
+  for _ = 1, 60 do frame(g2, { cost = 0.5 }) end
+  g2.b, g2.bPrev = 6.0, 6.0 -- simulate loading-mode high budget before .ter swap
+  local zeroFrame = nil
+  for i = 1, 10 do
+    g2:beginFrame(true)
+    g2:requestHeavy(false, true)
+    if g2.b == 0 then zeroFrame = i; break end
+    now = now + BASE
+  end
+  T.check(zeroFrame ~= nil and zeroFrame <= 8, 'scaled .ter swap heavy ramp reaches b=0 within 8 frames (got ' .. tostring(zeroFrame) .. ')')
+end
 T.done('test_governor')

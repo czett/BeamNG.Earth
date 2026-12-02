@@ -26,6 +26,14 @@
 --   beamngEarth_core.setRebaseDistance(m)   beamngEarth_core.setFarBudget(ms)  (streaming budget, 1-4 ms)
 
 local M = {}
+M._modCache = {}
+function M._mod(name)
+  local m = M._modCache[name]
+  if m ~= nil then return m end
+  m = require('beamngEarth/' .. name)
+  M._modCache[name] = m
+  return m
+end
 M._anchorload = require('beamngEarth/anchorload')
 -- terrain-follow moves swap in the server's .ter when it sends one (terrain.swap); false: always importMaps
 M.TER_SWAP = true
@@ -80,7 +88,7 @@ local ambience = require('beamngEarth/ambience') -- forest wind and room tone (t
 local pumpjacks = require('beamngEarth/pumpjacks') -- oil wells' pump jacks (server oilwells.py)
 local nightlights = require('beamngEarth/nightlights') -- the buildings' windows lit at night
 pumpjacks.onCollide = roads.markCollisionDirty
-require('beamngEarth/windturbines').onCollide = roads.markCollisionDirty
+M._mod('windturbines').onCollide = roads.markCollisionDirty
 local parking = require('beamngEarth/parking') -- parked cars on the road tiles' spots (stock gameplay_parking)
 local gasstations = require('beamngEarth/gasstations') -- pumps and the stock refuel prompt (server gasstations.py)
 -- (the stations' pump islands: lit at night)
@@ -571,7 +579,7 @@ local function commitTeleport(msg)
   if st.anchor and m3 and m3.isActive and m3.isActive() then
     local xf = st.anchor:transformTo(newA)
     farfield.transform(xf, newA)
-    pcall(require('beamngEarth/globe').transform, xf, msg.anchorId)
+    pcall(M._mod('globe').transform, xf, msg.anchorId)
     keepOld = true
   end
   farfield.switchAnchor(msg.anchorId, keepOld, { cx = tr.cx, cy = tr.cy }, st.sessionId, newA)
@@ -606,7 +614,7 @@ local function commitTeleport(msg)
   local oldAnchor = st.anchor
   st.anchor, st.anchorId, st.anchorKey = geodesy.newAnchor(msg.lat, msg.lon), msg.anchorId, msg.anchorKey
   trees.reanchor(st.anchor)       -- (the geotiles it has: placed into the new world; the server drops the far ones)
-  require('beamngEarth/turbinestream').reanchor(st.anchor)
+  M._mod('turbinestream').reanchor(st.anchor)
   roads.replace(st.anchor, msg.anchorId)     -- (road geotiles too: roads.lua)
   st.anchorSession, st.resync = st.sessionId, false
   mpanchor.announceOwn(msg.lat, msg.lon)
@@ -640,14 +648,14 @@ local function finishRebase()
   end
   if not ok then log('E', 'beamngEarth', 'rebase terrain import failed: ' .. tostring(err)) end
   farfield.transform(xf, rb.newAnchor)   -- (the global far tiles placed exactly into the new anchor: farfield.lua)
-  pcall(require('beamngEarth/globe').transform, xf, msg.anchorId)
+  pcall(M._mod('globe').transform, xf, msg.anchorId)
   -- roads, buildings, street furniture and trees move with it and stay until the new anchor's tiles cover them
   roads.transform(xf, geodesy)
   trees.transform(xf, geodesy, rb.newAnchor)    -- (geotiles: placed into the new anchor, nothing sent again)
   ambience.transform(xf)
   pumpjacks.transform(xf)
-  require('beamngEarth/windturbines').transform(xf)
-  require('beamngEarth/turbinestream').reanchor(rb.newAnchor)
+  M._mod('windturbines').transform(xf)
+  M._mod('turbinestream').reanchor(rb.newAnchor)
   nightlights.transform(xf)
   gasstations.transform(xf)
   -- road geotiles: their content placed exactly into the new anchor (its rows' modules after their transforms above),
@@ -903,8 +911,8 @@ end
 function M._swapStep()
   local sw = st.swap
   if not sw then return end
-  local simhold = require('beamngEarth/simhold')
-  local res = require('beamngEarth/swapgen').step(sw, {
+  local simhold = M._mod('simhold')
+  local res = M._mod('swapgen').step(sw, {
     clock = st.clock, roads = roads, minimized = windowMinimized,
     classify = function(msg)
       local p = st.terrainPending
@@ -942,14 +950,14 @@ function M._swapStep()
     log('I', 'beamngEarth', 'generation swap ' .. tostring(sw.gen) .. ': ' .. res)
   end
 end
-function M._swapLive() return require('beamngEarth/swapgen').live(st.swap) end
+function M._swapLive() return M._mod('swapgen').live(st.swap) end
 
 -- A generation swap ends with the level or the extension: the hold released, nothing of it left (roads.reset forgets
 -- its tiles and parts).
 function M._swapTeardown()
   local sw = st.swap
   st.swap = nil
-  if sw and sw.held then require('beamngEarth/simhold').pause(false) end
+  if sw and sw.held then M._mod('simhold').pause(false) end
   roads.swapCancel()
 end
 
@@ -1142,7 +1150,7 @@ end
 -- single 230-470 ms frames of tile imports at loads and teleports (Windows, game perf report 2026-11-12, #5).
 M._netq = { q = {}, head = 1, rq = {}, rhead = 1, cost = {}, budgetMs = 4.0, busyMs = 12.0, busyN = 24, drainDiv = 16,
   coverMs = 30.0, coverDecode = 4,
-  roadPrio = { roads_tile = true, roads_skin = true, roads_exact = true, roads_drop = true },
+  roadPrio = { roads_tile = true, roads_scenery = true, roads_skin = true, roads_exact = true, roads_drop = true },
   -- handled at once, ahead of the queue: the terrain's and the UI's answers (a player on dev.151, 2026-11-03: holds for
   -- terrain grew over a session, even at 19 mph, a block's terrain_ready waiting behind hundreds of tile messages)
   -- (and a block's photo and patches with it, in their order: a photo update queued behind tiles while its block was
@@ -1224,14 +1232,14 @@ local function onMessage(msg)
       waterguard = sea.GUARD_VERSION,
       streamLease = 1, leaseSession = leaseSession, leaseId = leaseId,
       sessions = roads.allHeldSessions(), slotSession = snapshotSession, slotsHeld = held, held = anchors, vegFlat = true,
-      geoTiles = require('beamngEarth/geotile').Z,
+      geoTiles = M._mod('geotile').Z,
       -- (geotiles: vegetation in the global tiles' frames: trees.lua)
       roadGeo = roads.ROAD_GEO,        -- (road tiles as geotiles too: roads.lua)
       swapGen = 1,                     -- (a generation swap's commit barrier: 'swap_begin', roads.swapCommit)
       farGeo = roads.FAR_GEO,          -- (and the far buildings, skyline and far bridges: roads.lua)
       farPack = roads.FAR_PACK,        -- (and the far buildings past the road geotiles' as a pack a square: roads.lua)
       farHz = roads.FAR_HZ,            -- (and the horizon ring's tall buildings past the skyline: roads.lua 'H')
-      turbineGeo = require('beamngEarth/turbinestream').PROTOCOL,
+      turbineGeo = M._mod('turbinestream').PROTOCOL,
       globalFar = farfield.GLOBAL_FAR,    -- (and the far field from level 3 up as global tiles: farfield.lua)
       trafficVisuals = M._trafficvisuals.PROTO,
       -- (the game's own user folder: the server checks it writes its files there, GitHub #770)
@@ -1262,16 +1270,16 @@ local function onMessage(msg)
     M._trafficvisuals.session(nil, false)
     setStatus('Disconnected from companion server: ' .. tostring(msg.error))
   elseif t == 'runtime_profiler_pong' then
-    require('beamngEarth/profiler').pong(msg)
+    M._mod('profiler').pong(msg)
   elseif t == 'runtime_profiler' then
-    require('beamngEarth/profiler').receive(msg.profile)
+    M._mod('profiler').receive(msg.profile)
   elseif t == 'hello' then
     if msg.streamLease == 1 and type(msg.leaseId) == 'string' then
       net.serverHello(msg.sessionId, msg.leaseId, msg)
     else
       net.serverHello(nil, nil, msg)
     end
-    require('beamngEarth/profiler').serverHello(msg.runtimeProfiler)
+    M._mod('profiler').serverHello(msg.runtimeProfiler)
     -- the welcome page's telemetry defaults for this computer's region and the choice the server waits for (settings.lua)
     if rawget(_G, 'beamngEarth_settings') and beamngEarth_settings.serverPrivacy then
       pcall(beamngEarth_settings.serverPrivacy, msg.privacyRegion, msg.telemetryConsent)
@@ -1454,9 +1462,9 @@ local function onMessage(msg)
       st.floorZ, st.floorUntil = tonumber(msg.floorZ), st.clock + FLOOR_WAIT_S
     end
   elseif t == 'space_clouds' then        -- the clouds seen from space (spaceclouds.lua / server spaceclouds.py)
-    pcall(require('beamngEarth/spaceclouds').onMessage, msg, st.anchorId)
+    pcall(M._mod('spaceclouds').onMessage, msg, st.anchorId)
   elseif t == 'globe' then               -- the 3D map's whole earth (globe.lua / server globe.py)
-    pcall(require('beamngEarth/globe').onMessage, msg, st.anchorId)
+    pcall(M._mod('globe').onMessage, msg, st.anchorId)
   elseif t == 'anchor_progress' then
     local p = st.pending
     if p and msg.requestId == p.requestId and not p.ready then p.stage, p.progressAt = msg.stage, st.clock end
@@ -1530,7 +1538,8 @@ local function onMessage(msg)
     st.terrainPending, st.terrainRetryAt = nil, st.clock + follow.RETRY_S
     st.terrainErrorAt = st.clock -- the edge guard holds the car meanwhile
     setStatus('Terrain request failed: ' .. tostring(msg.error))
-  elseif t == 'roads_tile' then
+  elseif t == 'roads_tile' or t == 'roads_scenery' then
+    if t == 'roads_scenery' and msg.merge == nil then msg.merge = true end
     roads.onTile(msg, st.anchorId, st.anchor)
   elseif t == 'roads_skin' then           -- a road geotile's draped surfaces for this anchor (roads.lua)
     roads.onSkin(msg, st.anchorId)
@@ -1614,9 +1623,9 @@ local function onMessage(msg)
     trees.onDrop(msg)
     ambience.onDrop(msg.anchorId, msg.key)
   elseif t == 'turbines_tile' then
-    require('beamngEarth/turbinestream').onTile(msg, st.anchor, st.sessionId)
+    M._mod('turbinestream').onTile(msg, st.anchor, st.sessionId)
   elseif t == 'turbines_drop' then
-    require('beamngEarth/turbinestream').onDrop(msg)
+    M._mod('turbinestream').onDrop(msg)
   elseif t == 'bldfar_tile' then
     -- far buildings (server buildings.far_tile, --buildings on): render-only, roads.lua
     roads.onFarTile(msg, st.anchorId)
@@ -1984,6 +1993,71 @@ local function notePlayerPos(force)
   end
 end
 
+function M._syncRoute(pl)
+  if not (net.isReady() and anchorKnown() and not st.rebasing) then return end
+  if st.routeSyncSession ~= st.sessionId then
+    st.routeSyncSession = st.sessionId
+    st.routeSyncKey = nil
+  end
+  local r = gps.route and gps.route() or nil
+  local gs = gps.status and gps.status() or nil
+  if r and type(r.points) == 'table' and #r.points >= 2 then
+    local key = 'osrm:' .. tostring(r.version or 0)
+    if st.routeSyncKey == nil then
+      net.send({ type = 'route_sync', points = r.points, routeS = gps.progressS and gps.progressS() or nil })
+    end
+    st.routeSyncKey = key
+    st.routeSyncActive = true
+    return
+  end
+  if gs and gs.lat and gs.lon and pl and pl.lat and pl.lon then
+    local key = string.format('line:%.5f:%.5f', gs.lat, gs.lon)
+    if st.routeSyncKey ~= key then
+      st.routeSyncKey = key
+      st.routeSyncActive = true
+      net.send({ type = 'route_sync', points = { { pl.lat, pl.lon }, { gs.lat, gs.lon } }, routeS = 0 })
+    end
+    return
+  end
+  local gm = rawget(_G, 'core_groundMarkers')
+  local rp = gm and gm.routePlanner
+  if rp and type(rp.path) == 'table' and #rp.path >= 2 and st.anchor and st.anchor.enuToGeodetic then
+    local pEnd = rp.path[#rp.path] and rp.path[#rp.path].pos
+    if pEnd and pEnd.x and pEnd.y then
+      local key = string.format('gm:%d:%.0f:%.0f', #rp.path, pEnd.x, pEnd.y)
+      if st.routeSyncKey ~= key then
+        local pts = {}
+        local step = math.max(1, math.floor(#rp.path / 160))
+        for i = 1, #rp.path, step do
+          local pt = rp.path[i] and rp.path[i].pos
+          if pt and pt.x and pt.y then
+            local lat, lon = st.anchor:enuToGeodetic(pt.x, pt.y, 0)
+            pts[#pts + 1] = { lat, lon }
+          end
+        end
+        local lastPt = rp.path[#rp.path] and rp.path[#rp.path].pos
+        if lastPt and lastPt.x and lastPt.y and (#rp.path - 1) % step ~= 0 then
+          local lat, lon = st.anchor:enuToGeodetic(lastPt.x, lastPt.y, 0)
+          pts[#pts + 1] = { lat, lon }
+        end
+        if #pts >= 2 then
+          st.routeSyncKey = key
+          st.routeSyncActive = true
+          net.send({ type = 'route_sync', points = pts })
+        end
+      end
+      return
+    end
+  end
+  if st.routeSyncActive then
+    st.routeSyncActive = false
+    st.routeSyncKey = 'none'
+    net.send({ type = 'route_sync', points = {} })
+  elseif st.routeSyncKey == nil then
+    st.routeSyncKey = 'none'
+  end
+end
+
 local function updateWorld(dt)
   if (st.pending and (st.pending.purpose == 'teleport' or st.pending.importAt)) or st.teleportRetry then
     if M._anchorload.expired(st.pending, st.teleportRetry, st.clock) then
@@ -2044,7 +2118,9 @@ local function updateWorld(dt)
       -- built first, deckWait)
       guardHold = (st.guard.mode == 'hold' or M._deckguard.waiting(st.deck)) or nil,
       deckWait = M._deckguard.waitKeys(st.deck),
+      routeS = gps.progressS and gps.progressS() or nil,
       cam = c and { x = c.x, y = c.y, z = c.z, fx = c.fx, fy = c.fy, fz = c.fz, fovDeg = c.fovDeg, h = c.h } or nil })
+    M._syncRoute(pl)
   end
 
   -- a resync the server could not build (anchor_error: offline, never visited) is asked again
@@ -2161,7 +2237,8 @@ local function updateWorld(dt)
     -- distance it is urgent: the car's ground comes before the frame budget (a far-tile import backlog
     -- held commits for seconds at 90 m/s, 2026-10-12)
     local urgent = b ~= nil and follow.cheb(pl.x, pl.y, b.cx, b.cy) > follow.HARD_COMMIT_DIST
-    if gov:requestHeavy(urgent) then
+    local isSwap = M.TER_SWAP and st.terrainPending and st.terrainPending.msg and type(st.terrainPending.msg.ter) == 'string'
+    if gov:requestHeavy(urgent, isSwap) then
       local tp = st.terrainPending
       st.terrainPending = nil
       commitTerrain(tp.msg)
@@ -2244,7 +2321,7 @@ local function updateGuard()
   end
   -- (the setting's soft slow-down while the next block is late: softdrag.lua; never during the guard's own pause)
   if g.healthy and not g.pausedByUs and g.mode ~= 'hold' then
-    local okd, errd = pcall(require('beamngEarth/softdrag').update, veh, box, g.warnCap, st.clock)
+    local okd, errd = pcall(M._mod('softdrag').update, veh, box, g.warnCap, st.clock)
     if not okd then log('W', 'beamngEarth', 'soft drag: ' .. tostring(errd)) end
   end
 end
@@ -2276,7 +2353,7 @@ M._deckCtx = {
     if type(h) ~= 'number' or h ~= h then return nil end
     return h
   end,
-  hold = require('beamngEarth/simhold'),
+  hold = M._mod('simhold'),
 }
 function M._deckGuardStep(dtReal, dtSim)
   local g, c = st.deck, M._deckCtx
@@ -2519,7 +2596,7 @@ local function minimapNorth()
   return st.anchor:northAt(cx, cy)
 end
 local function drawUi(dt)
-  require('beamngEarth/profiler').draw(st.inOurLevel)
+  M._mod('profiler').draw(st.inOurLevel)
   -- the window's view only while it is shown: buildView walks every far tile (farfield.stats) and makes its tables, and
   -- the window is hidden by default (settings hudVisible), where ui.draw returns at once (in-game 2026-10-26, Fells
   -- Point, ~400 far tiles: drawUi 0.085-0.089 -> 0.009-0.011 ms a frame, 2.4 KB less garbage a frame)
@@ -2541,13 +2618,13 @@ local function drawUi(dt)
     end
   end
   if st.inOurLevel and st.active and not credits.hiddenByUi() then
-    require('beamngEarth/speedCameras').drawFlash(rawget(_G, 'ui_imgui'))
+    M._mod('speedCameras').drawFlash(rawget(_G, 'ui_imgui'))
   end
   hudapps.update(st.clock or 0, hudTexts)
   if st.inOurLevel then
     hudapps.hookCityZone(minimapName)
     hudapps.hookMinimapNorth(minimapNorth)
-    require('beamngEarth/minimaproads').hook()
+    M._mod('minimaproads').hook()
     levelinfo.hookSpawnPois()
   end
   if updateInfo and st.inOurLevel and st.active and not credits.hiddenByUi()
@@ -2578,7 +2655,7 @@ local function updateBeamMP(dt)
   -- far players' cars not spawned here (mpdefer.lua; from the level's start, before the world server is up: the cars
   -- already on the server come as we join). An error: everything kept handed back, BeamMP's own behaviour again.
   if st.inOurLevel and beammp.inSession() then
-    local md = require('beamngEarth/mpdefer')
+    local md = M._mod('mpdefer')
     if not md.broken then
       local ok, err = pcall(md.update, dt)
       if not ok then
@@ -2751,7 +2828,7 @@ local function perfMachine()
   local rep = rawget(_G, 'beamngEarth_report')
   local okH, hw = pcall(function() return rep and rep.collectHardware and rep.collectHardware() end)
   if not okH or not hw then return {} end
-  local okF, md = pcall(require('beamngEarth/issuefmt').formatHardware, hw)
+  local okF, md = pcall(M._mod('issuefmt').formatHardware, hw)
   if not okF or type(md) ~= 'table' then return {} end
   local out = {}
   for _, l in ipairs(md) do                -- its Markdown list lines, without the list and bold marks
@@ -2959,7 +3036,7 @@ local function onUpdate(dtReal, dtSim)
     return
   end
   do
-    local prof = require('beamngEarth/profiler')
+    local prof = M._mod('profiler')
     prof.update(frameMs0, marks, st.inOurLevel, net.isConnected(), net.send, prof.enabled and M.heldReason() or nil)
   end
   local hrec = nil
@@ -2976,7 +3053,7 @@ local function onUpdate(dtReal, dtSim)
   if M._alloc then M._alloc.markKb = collectgarbage('count') end      -- (the frame's parts start counting here)
   local t = hitchClock()
   postfx.update(st.inOurLevel)
-  require('beamngEarth/enginepref').update(st.inOurLevel)      -- (the settings' object detail: our level only)
+  M._mod('enginepref').update(st.inOurLevel)      -- (the settings' object detail: our level only)
   local stg = rawget(_G, 'beamngEarth_settings')
   if stg and stg.redirectBigMap then stg.redirectBigMap(st.inOurLevel) end
   seasonlook.update(st.inOurLevel, st.anchor and st.anchor.lat)
@@ -2984,7 +3061,7 @@ local function onUpdate(dtReal, dtSim)
   local frameMs = frameMs0
   statusbar.frame(frameMs0)
   if st.inOurLevel and st.active then
-    local deEnh = require('beamngEarth/deEnhancer')
+    local deEnh = M._mod('deEnhancer')
     if deEnh.isEnabled() then
       local apiMod = rawget(_G, 'beamngEarth_api')
       if apiMod and type(apiMod.speedLimit) == 'function' then
@@ -3055,7 +3132,7 @@ local function onUpdate(dtReal, dtSim)
     local nq = M._netq
     local function handle(msg)
       local m0, kb0 = hitchClock(), collectgarbage('count')
-      require('beamngEarth/texdbg').log('msg', msg.type, msg.key or msg.ter or msg.base or msg.texture)
+      M._mod('texdbg').log('msg', msg.type, msg.key or msg.ter or msg.base or msg.texture)
       local ok, err = pcall(onMessage, msg)
       if not ok then log('E', 'beamngEarth', 'message ' .. tostring(msg.type) .. ' failed: ' .. tostring(err)) end
       local dkb = collectgarbage('count') - kb0
@@ -3244,9 +3321,9 @@ local function onUpdate(dtReal, dtSim)
       t = mark('foci', t)
       ok, err = pcall(terrainpatch.update, dtReal, st.anchorId, collisionfoci.last, st.player, pb, net.send)
       if not ok then fociBroken = true; log('E', 'beamngEarth', 'terrain patches: ' .. tostring(err)) end
-      ok, err = pcall(require('beamngEarth/spaceclouds').update, dtReal, st.anchor, st.anchorId, net.send)
+      ok, err = pcall(M._mod('spaceclouds').update, dtReal, st.anchor, st.anchorId, net.send)
       if not ok then log('E', 'beamngEarth', 'space clouds: ' .. tostring(err)) end
-      ok, err = pcall(require('beamngEarth/globe').update, dtReal, st.anchor, st.anchorId, net.send)
+      ok, err = pcall(M._mod('globe').update, dtReal, st.anchor, st.anchorId, net.send)
       if not ok then log('E', 'beamngEarth', 'globe: ' .. tostring(err)) end
       ok, err = pcall(farcars.update, dtReal)
       if not ok then fociBroken = true; log('E', 'beamngEarth', 'far cars: ' .. tostring(err)) end
@@ -3265,16 +3342,16 @@ local function onUpdate(dtReal, dtSim)
     end
     t = mark('navgraph', t)
     do
-      local ok, err = pcall(require('beamngEarth/rumble').update, dtReal, navgraph.currentGraph(), not st.paused)
+      local ok, err = pcall(M._mod('rumble').update, dtReal, navgraph.currentGraph(), not st.paused)
       if not ok then log('W', 'beamngEarth', 'rumble strips: ' .. tostring(err)) end
     end
     t = mark('rumble', t)
     do                              -- (traffic over the limit as the country drives: speeding.lua)
-      local ok, err = pcall(require('beamngEarth/speeding').update, dtReal, navgraph.currentGraph())
+      local ok, err = pcall(M._mod('speeding').update, dtReal, navgraph.currentGraph())
       if not ok then log('E', 'beamngEarth', 'speeding: ' .. tostring(err)) end
     end
     t = mark('speeding', t)
-    require('beamngEarth/minimaproads').update(navgraph.currentGraph())
+    M._mod('minimaproads').update(navgraph.currentGraph())
     t = mark('minimaproads', t)
     do
       local ok, err = pcall(M._trafficvisuals.update, dtReal, dtSim, st, pb, gov)
@@ -3448,13 +3525,13 @@ local function onClientEndMission()
   notePlayerPos(true)
   hudapps.unhookCityZone()
   hudapps.unhookMinimapNorth()
-  require('beamngEarth/minimaproads').unhook()
+  M._mod('minimaproads').unhook()
   levelinfo.unhookSpawnPois()
   postfx.restore()
-  require('beamngEarth/enginepref').restore()
+  M._mod('enginepref').restore()
   pcall(terrainpatch.clear)
-  pcall(require('beamngEarth/spaceclouds').clear)
-  pcall(require('beamngEarth/globe').clear)
+  pcall(M._mod('spaceclouds').clear)
+  pcall(M._mod('globe').clear)
   pcall(gasstations.reset)
   pcall(farcars.reset)
   pcall(mpsession.reset)
@@ -3478,8 +3555,8 @@ local function onClientEndMission()
   trees.reset()
   ambience.reset()
   pumpjacks.reset()
-  require('beamngEarth/windturbines').reset()
-  require('beamngEarth/turbinestream').reset()
+  M._mod('windturbines').reset()
+  M._mod('turbinestream').reset()
   nightlights.reset()
   parking.reset()
   navgraph.reset()
@@ -3516,7 +3593,7 @@ local function onExtensionUnloaded()
   M._trafficvisuals.reset()
   hudapps.unhookCityZone()
   hudapps.unhookMinimapNorth()
-  require('beamngEarth/minimaproads').unhook()
+  M._mod('minimaproads').unhook()
   levelinfo.unhookSpawnPois()
   do local tm = rawget(_G, 'beamngEarth_transportModes') if tm and tm.reset then pcall(tm.reset) end end
   do local lr = rawget(_G, 'beamngEarth_locationRadio') if lr and lr.reset then pcall(lr.reset) end end
@@ -3909,7 +3986,7 @@ function M.fastAreaPause(fastId)
   local on = type(fastId) == 'string' and fastId ~= ''
   if on == M._fastHeld then return end
   M._fastHeld = on
-  local simhold = require('beamngEarth/simhold')
+  local simhold = M._mod('simhold')
   if on then
     if simhold.paused() then
       M._fastPaused = false
@@ -3968,7 +4045,7 @@ function M.restartState(values, order)
   return { pending = sr.pending(values, st.startSettings, mem and mem.restart, order, st.startFixed),
     restartable = st.restartable == true and net.isConnected() and st.sessionId ~= nil,
     phase = r.phase, busy = sr.BUSY[r.phase] == true, text = sr.text(r, r.ours),
-    mp = require('beamngEarth/simhold').mpSession() }
+    mp = M._mod('simhold').mpSession() }
 end
 -- The banner's line for a restart (nil without one) and its level.
 function M.restartBanner()
@@ -3978,7 +4055,7 @@ function M.restartBanner()
 end
 function M._restartStep()
   local r, c = M._restart, M._restartCtx
-  local simhold = require('beamngEarth/simhold')
+  local simhold = M._mod('simhold')
   if r.ours and not simhold.paused() then r.ours, r.letGo = false, true end   -- (the player resumed: theirs now)
   local p, pl = st.pending, st.player
   c.clock, c.mp = st.clock, simhold.mpSession()
@@ -4001,7 +4078,7 @@ function M._restartStep()
 end
 function M._restartTeardown()
   local r = M._restart
-  if r.ours then require('beamngEarth/simhold').pause(false) end
+  if r.ours then M._mod('simhold').pause(false) end
   r.ours = false
   if r.phase == 'loading' or r.phase == 'done' then r.phase = nil end
 end

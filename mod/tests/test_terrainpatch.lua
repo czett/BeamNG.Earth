@@ -130,4 +130,26 @@ do
   tp.clear()
 end
 
+-- Phase A2 Perf #2: make and delete pass bounding boxes to roads.requestCollision so far cells can defer
+do
+  tp.clear()
+  local roads = require('beamngEarth/roads')
+  local oldReq, reqs = roads.requestCollision, {}
+  roads.requestCollision = function(b) reqs[#reqs + 1] = b or false end
+  local sent3 = {}
+  local function send3(m) sent3[#sent3 + 1] = m end
+  local far = cf.compute({ { id = 1, x = 0, y = 0, kind = 'player' }, { id = 2, x = 2500, y = 0, kind = 'player' } }, 1, 0, 0)
+  local blk = { -512, -512, 512, 512 }
+  tp.update(10, 11, far, { x = 0, y = 0 }, blk, send3)
+  local key = sent3[1] and sent3[1].key
+  tp.onPatch({ anchorId = 11, key = key, tris = 512, parts = { { path = '/temp/p11_far.cdae', x = 2500, y = 100 } } })
+  for _ = 1, 3 do tp.update(0.01, 11, far, { x = 0, y = 0 }, blk, send3) end
+  T.check(#reqs >= 1 and type(reqs[1]) == 'table' and reqs[1][1] < reqs[1][4] and reqs[1][2] < reqs[1][5],
+    'terrainpatch make passes non-empty bounding box to roads.requestCollision')
+  reqs = {}
+  tp.clear()
+  T.check(#reqs >= 1 and type(reqs[1]) == 'table', 'terrainpatch delete passes bounding box to roads.requestCollision')
+  roads.requestCollision = oldReq
+end
+
 T.done('test_terrainpatch')

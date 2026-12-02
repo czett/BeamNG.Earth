@@ -609,6 +609,46 @@ frames(5)
 veh.pos = vec3(rs.cx + 460, rs.cy, 1200)
 T.check(pumpUntil(function() return calls.importMaps == imp6 + 1 end, 100), 'mesh: commit without far tiles live (no gating)')
 T.check(tb.renderEnabled == false and calls.setRenderEnabled > renderCalls, 'mesh: render disabled again after the follow commit')
+
+-- Phase A2 Perf #3 & #6: pose carries routeS, route_sync handles OSRM and straight-line/groundMarkers fallbacks, M._mod caches requires
+do
+  local stP = core._state()
+  local gpsMod = require('beamngEarth/gps')
+  local oldProg, oldRoute, oldStat, oldUpd = gpsMod.progressS, gpsMod.route, gpsMod.status, gpsMod.update
+  gpsMod.update = function() end
+  gpsMod.progressS = function() return 412.5 end
+  gpsMod.route = function() return { version = 1, points = { { 50.0, 8.0 }, { 50.1, 8.1 } } } end
+  gpsMod.status = function() return { active = true, lat = 50.1, lon = 8.1, name = 'Dest' } end
+  stP.routeSyncKey, stP.routeSyncActive, stP.routeSyncSession = nil, false, stP.sessionId
+  local sync0 = #received('route_sync')
+  local pose0 = #received('pose')
+  stP.poseTimer = 1; core.onUpdate(0.05, 0.05)
+  local pLast = last('pose')
+  T.check(#received('pose') > pose0 and pLast and pLast.routeS == 412.5, 'pose carries routeS from gps.progressS()')
+  local sLast = last('route_sync')
+  T.check(#received('route_sync') == sync0 + 1 and sLast and #sLast.points == 2 and sLast.routeS == 412.5,
+    'route_sync emitted once for OSRM route')
+
+  -- straight-line fallback when gps has active destination without OSRM route
+  gpsMod.route = function() return nil end
+  gpsMod.progressS = function() return nil end
+  stP.poseTimer = 1; core.onUpdate(0.05, 0.05)
+  local sLine = last('route_sync')
+  T.check(#received('route_sync') == sync0 + 2 and sLine and sLine.routeS == 0 and #sLine.points == 2,
+    'route_sync emitted for straight-line destination fallback')
+
+  -- clearing destination emits empty route_sync
+  gpsMod.status = function() return nil end
+  stP.poseTimer = 1; core.onUpdate(0.05, 0.05)
+  local sClr = last('route_sync')
+  T.check(#received('route_sync') == sync0 + 3 and sClr and #sClr.points == 0,
+    'route_sync clears when active route ends')
+
+  T.check(core._mod('roads') == core._mod('roads') and core._mod('roads') == require('beamngEarth/roads'),
+    'core._mod caches required module references across frames')
+
+  gpsMod.progressS, gpsMod.route, gpsMod.status, gpsMod.update = oldProg, oldRoute, oldStat, oldUpd
+end
 -- protocol-4 far tiles with satellite imagery: per-tile Material, attribution line
 local satName = 'bngEarthSat_6_1_9_0'
 serverSend({ type = 'far_tile', anchorId = 6, key = '1_9_0', level = 1, shape = '/temp/beamngEarth/s2/far_6_1_9_0.cdae',

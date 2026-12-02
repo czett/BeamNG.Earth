@@ -38,6 +38,8 @@ M.APPLY_WAIT_FRAMES = 30
 -- reaches WINDOW_M = 1100 m, the block ~450 m; without it the graph ran out ahead of a car driving on before the next
 -- graph came, every 400 m: the GPS arrows ended and the autodrive stopped, the user's Cannonball run 2026-10-14)
 M.RECLIP_M = 96
+M.HWY_CORRIDOR_MARGIN_M = 220
+M.HWY_RECLIP_MAX_M = 256
 M.UI_MAP = false        -- send our graph to the UI (the big map) on every apply
 M.RULES_FILE = '/temp/beamngEarth/roadRules.json'
 M.rules = { rightHandDrive = false, turnOnRed = true }    -- US; `rightHandDrive = true` means driving on the left
@@ -135,6 +137,7 @@ local persistent = nil  -- the node table handed out once (research §2.7.2)
 local ours = false
 local foreign = false
 local urgent = false      -- a rebase moved the graph: applied again without waiting for MIN_GAP_S (M.transform)
+local lastRulesJson = nil -- cached roadRules JSON (skip redundant disk writes)
 M.HEADS_ONLY = true      -- setupSignals sees only our signal heads, not every TSStatic (applySignals)
 local stats = { applies = 0, lastMs = 0, nodes = 0, edges = 0 }
 -- (the stopwatch's wall clock for the parts of an apply; in the game os.clock reads the same, measured 2026-11-09 on
@@ -406,7 +409,10 @@ end
 
 function M.onMessage(msg, currentAnchor)
   if not M.enabled or msg.anchorId ~= currentAnchor then return false end
-  local ok, g = pcall(jsonDecode, readFile(msg.path) or '')
+  local ok, g = true, type(msg.data) == 'table' and msg.data or nil
+  if not g then
+    ok, g = pcall(jsonDecode, readFile(msg.path) or '')
+  end
   if not ok or type(g) ~= 'table' or type(g.nodes) ~= 'table' or type(g.edges) ~= 'table' then return false end
   graph = { anchor = msg.anchorId, serial = msg.serial, nodes = g.nodes, edges = g.edges,
             signals = type(g.signals) == 'table' and g.signals or {}, rules = type(g.rules) == 'table' and g.rules or nil,
@@ -530,7 +536,7 @@ local function setRules()
 end
 
 -- pre: toNodes' results built ahead (buildNodes), else made here
-local function apply(b, pre, moved)
+local function apply(b, pre, moved, gov)
   setRules()
   local tN = wall()
   local nodes, nn, ne, cl, ocl
@@ -543,7 +549,11 @@ local function apply(b, pre, moved)
   local ts = signalsSystem()
   -- before the reset: its onNavgraphReloaded would place the old instances on the new graph (research §2.8)
   if ts then pcall(ts.resetSignals) end
-  writeFile(M.RULES_FILE, jsonEncode({ roadRules = M.rules }))
+  local rulesJson = jsonEncode({ roadRules = M.rules })
+  if rulesJson ~= lastRulesJson then
+    writeFile(M.RULES_FILE, rulesJson)
+    lastRulesJson = rulesJson
+  end
   local orig = path.getPathLevelInfo
   path.getPathLevelInfo = function() return M.RULES_FILE end
   -- the reset sends the whole map to the UI (NavigationMapChanged, research §2.3): only the big map uses it,
@@ -558,6 +568,7 @@ local function apply(b, pre, moved)
   local keep = okG and gps.beforeGraph and gps.beforeGraph(mOld and mOld.nodes) or nil
   stats.gpsMs = wall() - tG
   local t0 = wall()
+  if gov and gov.requestQuietSpike then gov:requestQuietSpike() end
   ours = true
   local ok, err = pcall(map.reset, nodes)
   ours = false
@@ -3867,6 +3878,51 @@ local function overtakeScan(now)
     function(id) return M.isBusDwelling(id) or M.isCourierDwelling(id) end)
 end
 
+-- Pure: true when a highway block step can safely skip map.reset because player + active traffic remain well inside appliedBox.
+function M.highwayCorridorIntact(appliedBox, newBox, px, py, trafficPositions, margin, maxShift)
+  if not appliedBox or not newBox then return false end
+  if M.boxMoved(appliedBox, newBox) >= (maxShift or M.HWY_RECLIP_MAX_M) then return false end
+  local m = margin or M.HWY_CORRIDOR_MARGIN_M
+  if px and py and not M.inside(appliedBox, px, py, m) then return false end
+  for _, pos in ipairs(trafficPositions or {}) do
+    if pos.x and pos.y and not M.inside(appliedBox, pos.x, pos.y, m) then return false end
+  end
+  return true
+end
+
+local function corridorCheck(b)
+  if not (applied and applied.box and graph and graph.serial == applied.serial) then return false end
+  if not (graph.trafficProfile and graph.trafficProfile.band == 'highway') then return false end
+  local px, py = nil, nil
+  local me = playerId()
+  local pv = me >= 0 and getObjectByID and getObjectByID(me) or nil
+  if pv and pv.getPosition then
+    local pp = pv:getPosition()
+    if pp then px, py = pp.x, pp.y end
+  elseif core_camera and core_camera.getPosition then
+    local cp = core_camera.getPosition()
+    if cp then px, py = cp.x, cp.y end
+  end
+  local cars = {}
+  local gt = gameplay_traffic
+  if gt and gt.getState and gt.getState() == 'on' and gt.getTrafficData then
+    local data = gt.getTrafficData()
+    if type(data) == 'table' then
+      localplayers.snapshot(controlled)
+      for id, t in pairs(data) do
+        if type(t) == 'table' and t.isAi ~= false then
+          local o = getObjectByID and getObjectByID(id) or nil
+          if o and o.getActive and o:getActive() and not localplayers.controlled(id, o, controlled) then
+            local p = o:getPosition()
+            if p then cars[#cars + 1] = { x = p.x, y = p.y } end
+          end
+        end
+      end
+    end
+  end
+  return M.highwayCorridorIntact(applied.box, b, px, py, cars)
+end
+
 function M.update(aid, b, gov)
   if not M.enabled or not graph then return end
   local t0 = os.clock()
@@ -3908,8 +3964,11 @@ function M.update(aid, b, gov)
     if gov and gov.noteFrame then gov:noteFrame(sw()) end
     return
   end
-  -- a small block move alone does not re-apply (each apply is a ~40 ms frame); one of RECLIP_M does
-  if not (dirty or foreign) and applied and M.boxMoved(applied.box, b) >= M.RECLIP_M then dirty = true end
+  -- a small block move alone does not re-apply (each apply is a ~40 ms frame); one of RECLIP_M does,
+  -- unless on a highway corridor where car + active traffic remain comfortably inside applied.box.
+  if not (dirty or foreign) and applied and M.boxMoved(applied.box, b) >= M.RECLIP_M and not corridorCheck(b) then
+    dirty = true
+  end
   if not (dirty or foreign) then return end
   local t = os.clock()
   if t - lastApply < M.MIN_GAP_S and not foreign and not urgent then return end
@@ -3931,7 +3990,7 @@ function M.update(aid, b, gov)
   local moved = urgent
   urgent = false
   local sw = stopwatch.new()
-  local okA = apply(b, pre, moved)
+  local okA = apply(b, pre, moved, gov)
   if gov and gov.noteFrame then gov:noteFrame(sw()) end
   if okA then
     applied = { anchor = aid, serial = graph.serial, box = b and { b[1], b[2], b[3], b[4] } or {} }
@@ -3999,7 +4058,7 @@ function M.reset()
     end
   end
   heads = {}            -- (the level took them with it)
-  graph, applied, dirty, lastApply, persistent, ours, foreign = nil, nil, false, -math.huge, nil, false, false
+  graph, applied, dirty, lastApply, persistent, ours, foreign, lastRulesJson = nil, nil, false, -math.huge, nil, false, false, nil
   started, respawnAll, lastGuard, heldActive = false, false, -math.huge, nil
   adaptive = newAdaptive()
   launchCount, launchWait, lastLaunchScan, junctionNodes, junctionOf = {}, {}, -math.huge, nil, nil
