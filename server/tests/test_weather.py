@@ -141,6 +141,60 @@ class DeriveTest(unittest.TestCase):
         self.assertEqual((m["code"], m["rainMmH"], m["visM"], m["tempC"]), (0, 0, None, 15.0))
         self.assertNotIn("aloft", m)
         self.assertNotIn("utcOffsetS", m)
+        self.assertEqual((m["wetness0"], m["snowCover"], m["freezeRisk"]), (0, 0, 0))
+
+    def test_past_surface(self):
+        """History raises wetness0 / snowCover / freezeRisk, additive to the message."""
+        # Production column names (PAST_FIELDS): these are what _past_rows emits and _derived_surface reads.
+        def row(rain=0.0, snow=0.0, temp=10.0, dew=5.0, snow_depth=0.0):
+            return {"precipitation": rain + snow, "rain": rain, "snowfall": snow,
+                    "temperature_2m": temp, "dew_point_2m": dew, "snow_depth": snow_depth}
+
+        dry = [row(), row(), row()]
+        wet = [row(rain=4.0), row(rain=6.0), row(rain=8.0)]
+        m_dry = weather.derive(synthetic(), past=dry)
+        m_wet = weather.derive(synthetic(), past=wet)
+        self.assertAlmostEqual(m_dry["wetness0"], 0.0, places=3)
+        self.assertGreater(m_wet["wetness0"], 0.3)
+        self.assertGreater(m_wet["wetness0"], m_dry["wetness0"])
+        # existing keys stay
+        for k in ("type", "v", "code", "cover", "rainMmH", "snowCmH", "wind", "tempC", "dewC", "credit"):
+            self.assertIn(k, m_wet)
+        # snow depth -> cover
+        self.assertAlmostEqual(weather.derive(synthetic(), past=[row(), row(), row(snow_depth=7.0)])["snowCover"],
+                               0.7, places=3)
+        # snowfall also wets the road at once (the old "snow" key never existed on production rows)
+        snow_only = [row(snow=5.0), row(snow=5.0), row(snow=5.0)]
+        self.assertGreater(weather.derive(synthetic(), past=snow_only)["wetness0"], 0.2)
+        # -1 C with dew -1 C: near-saturated and below freezing -> high freeze risk
+        cold = weather.derive(synthetic(temperature_2m=-1.0, dew_point_2m=-1.0),
+                              past=[row(temp=-1.0, dew=-1.0), row(temp=-1.0, dew=-1.0),
+                                    row(temp=-1.0, dew=-1.0)])
+        self.assertGreater(cold["freezeRisk"], 0.6)
+        warm = weather.derive(synthetic(temperature_2m=15.0, dew_point_2m=0.0), past=dry)
+        self.assertLess(warm["freezeRisk"], 0.1)
+
+    def test_past_rows_production_columns(self):
+        """_past_rows -> _derived_surface agrees with the production Open-Meteo columns."""
+        om = synthetic()
+        om["hourly"] = {
+            "precipitation": [0.0, 1.0, 2.0], "rain": [0.0, 1.0, 2.0], "snowfall": [0.0, 0.0, 5.0],
+            "temperature_2m": [4.0, 2.0, -1.0], "dew_point_2m": [2.0, 1.0, -1.0], "snow_depth": [0.0, 0.0, 3.0],
+        }
+        rows = weather._past_rows(om)
+        self.assertEqual(len(rows), weather.PAST_HOURS)
+        wetness, cover, risk = weather._derived_surface(rows, -1.0, -1.0)
+        self.assertGreater(wetness, 0.1)
+        self.assertGreater(cover, 0.2)
+        self.assertGreater(risk, 0.6)
+
+    def test_aloft_reads_the_current_hour(self):
+        """With past_hours the hourly arrays end at 'now': aloft must read the last element."""
+        om = synthetic()
+        om["hourly"] = {"wind_speed_700hPa": [1.0, 2.0, 3.0, 40.0],
+                        "wind_direction_700hPa": [10.0, 20.0, 30.0, 240.0]}
+        m = weather.derive(om)
+        self.assertEqual(m["aloft"], {"ms": 40.0, "fromDeg": 240.0})
 
 
 class RequestTest(unittest.TestCase):

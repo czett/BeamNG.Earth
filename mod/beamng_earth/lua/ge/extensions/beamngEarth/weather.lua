@@ -38,6 +38,12 @@
 
 local M = {}
 
+-- The live surface physics (weatherPhysics.lua): loaded on demand, nil when absent.
+local function physics()
+  local ok, m = pcall(require, 'beamngEarth/weatherPhysics')
+  return ok and m or nil
+end
+
 M.LEVEL_ID = 'beamng_earth'
 M.LERP_S = 60              -- a new target is 95 % reached after this long
 M.APPLY_S = 0.5            -- writes at 2 Hz, only of values that changed
@@ -474,11 +480,14 @@ local function clearThunderEmitters()
 end
 
 local function resetState()
+  local WP = physics()
+  if WP and type(WP.restore) == 'function' then pcall(WP.restore) end   -- level change: put the ground models back
   clearThunderEmitters()
+  M.surfaceNow, M.gripNow, M._surface = nil, nil, nil
   S = {
     clock = 0, graceUntil = M.GRACE_S, quietUntil = 0, mission = false, bigMapUntil = 0,
     gravityOverride = nil, cur = nil, tgt = lastMsg and M.targets(lastMsg) or nil,
-    applyTimer = 0, windTimer = 0, groundTimer = M.GROUND_CHECK_S, gravTimer = 0,
+    applyTimer = 0, windTimer = 0, groundTimer = M.GROUND_CHECK_S, gravTimer = 0, physTimer = 0,
     groundZ = nil, gust = 0, veer = 0, gravity = nil, windSent = nil, -- windSent: our last ground wind
     temp = { at = -math.huge, value = nil, method = nil }, dirtyFrames = 0,
     precip = { [M.RAIN_NAME] = {}, [M.SNOW_NAME] = {} },
@@ -1018,6 +1027,62 @@ local function update(dt)
     viewFog(e, mapOn)
   end
   if S.clock < S.graceUntil or S.mission then return end
+  -- live surface physics: grip from rain, wetness, snow and temperature (weatherPhysics.lua), every 0.5 s
+  S.physTimer = (S.physTimer or 0) + dt
+  if S.physTimer >= M.APPLY_S then
+    local stepDt = S.physTimer
+    S.physTimer = 0
+    local WP = physics()
+    if WP then
+      local envp = {}
+      local msg = lastMsg
+      if msg then
+        envp.tempC = tonumber(msg.slTempC)
+        envp.dewC = tonumber(msg.dewC)
+        envp.rainMmH = tonumber(msg.rainMmH)
+        envp.snowCmH = tonumber(msg.snowCmH)
+        envp.windMs = type(msg.wind) == 'table' and tonumber(msg.wind.ms) or nil
+        envp.wetness = tonumber(msg.wetness0)      -- 3-hour road-wetness memory (server/weather.py)
+        envp.snowCover = tonumber(msg.snowCover)
+      end
+      envp.speedKph = 0
+      local veh = getPlayerVehicle and getPlayerVehicle(0)
+      local p
+      if veh then
+        local okp, pos = pcall(function() return veh:getPosition() end)
+        if okp and pos then
+          p = pos
+          if type(veh.getVelocity) == 'function' then
+            local okv, vv = pcall(veh.getVelocity, veh)
+            if okv and vv and type(vv.length) == 'function' then
+              local okl, l = pcall(vv.length, vv)
+              if okl then envp.speedKph = (tonumber(l) or 0) * 3.6 end
+            end
+          end
+        end
+      end
+      if p then
+        local ba = package.loaded['beamngEarth/bridgeAudio']
+        if ba and type(ba.isOnBridge) == 'function' then
+          local okb, onBridge = pcall(ba.isOnBridge, p.x, p.y)
+          if okb then envp.bridge = onBridge == true end
+        end
+        local amb = package.loaded['beamngEarth/ambience']
+        if amb and type(amb.inTunnel) == 'function' then
+          local okt, inside = pcall(amb.inTunnel, p.x, p.y, (p.z or 0) + 1)
+          if okt then envp.inTunnel = inside == true end
+        end
+      end
+      local ok, st = pcall(WP.update, stepDt, envp)
+      if ok and type(st) == 'table' then
+        M.surfaceNow = st.surface
+        M.gripNow = st.grip
+        M._surface = st
+        local sb = package.loaded['beamngEarth/statusbar']
+        if sb and type(sb.setSurface) == 'function' then pcall(sb.setSurface, st.surface, st.warning) end
+      end
+    end
+  end
   S.gravTimer = S.gravTimer + dt
   if S.gravTimer >= M.GRAVITY_CHECK_S then S.gravTimer = 0; applyGravity(e) end
   if mode ~= 'real' or not S.tgt or S.clock < S.quietUntil or bigMapBusy() then return end
@@ -1209,6 +1274,10 @@ end
 -- The latest weather message (code, cover, wind, tempC, ...) as a plain table, unlike status() (a dumps() string
 -- for the console): the world map's weather badge (settings.uiMapState) reads it every second, too often to parse.
 function M.current() return lastMsg end
+
+-- The live surface state (weatherPhysics.lua: surface, grip, aquaplane, blackIce, warning, wetness,
+-- puddle, snow, ice) as last updated, or nil before the first update.
+function M.currentSurface() return M._surface end
 
 function M.status()
   return dumps({ mode = mode, pending = S.pending, switched = S.switched, bwmFighting = bwmNow(),

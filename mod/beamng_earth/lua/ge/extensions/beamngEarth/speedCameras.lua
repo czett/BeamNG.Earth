@@ -297,6 +297,44 @@ function M.activeRoadworkLimit(px, py)
   return nil
 end
 
+-- Read-only: the nearest camera gate or roadworks start that lies ahead of the player
+-- within maxDist (default 600 m), aligned to the forward vector (fx, fy) within ~45 deg.
+-- Returns { dist, limit, kind = 'camera' | 'roadworks', x, y } or nil. Does not enforce.
+function M.upcomingAlert(x, y, fx, fy, maxDist)
+  x, y = tonumber(x), tonumber(y)
+  fx, fy = tonumber(fx), tonumber(fy)
+  if not x or not y or not fx or not fy then return nil end
+  local flen = math.sqrt(fx * fx + fy * fy)
+  if flen < 1e-6 then return nil end
+  fx, fy = fx / flen, fy / flen
+  local maxD = tonumber(maxDist) or 600
+
+  local best = nil
+  local function consider(px, py, limit, kind)
+    local vx, vy = px - x, py - y
+    local dist = math.sqrt(vx * vx + vy * vy)
+    if dist <= 0 or dist > maxD then return end
+    local dot = vx * fx + vy * fy
+    if dot <= 0 or dot / dist < 0.70 then return end
+    if not best or dist < best.dist then
+      best = { dist = dist, limit = limit, kind = kind, x = px, y = py }
+    end
+  end
+
+  for _, gates in pairs(tiles) do
+    for _, gate in ipairs(gates) do
+      consider(gate.x, gate.y, gate.limit, 'camera')
+    end
+  end
+  for _, zones in pairs(roadworkTiles) do
+    for _, zone in ipairs(zones) do
+      consider(zone.x0, zone.y0, zone.limit, 'roadworks')
+    end
+  end
+
+  return best
+end
+
 function M.dropKey(key)
   tiles[key] = nil
   roadworkTiles[key] = nil

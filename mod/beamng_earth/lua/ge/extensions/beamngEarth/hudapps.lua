@@ -145,6 +145,11 @@ local function navKey(n)
   if type(n) ~= 'table' then return '' end
   local routePts = type(n.miniRoute) == 'table' and #n.miniRoute or 0
   local roadSegs = type(n.miniRoads) == 'table' and #n.miniRoads or 0
+  local tsr = type(n.tsr) == 'table' and n.tsr or nil
+  local sign = tsr and type(tsr.sign) == 'table' and tsr.sign or nil
+  local ca = type(n.cameraAlert) == 'table' and n.cameraAlert or nil
+  local trip = type(n.trip) == 'table' and n.trip or nil
+  local ta = trip and type(trip.a) == 'table' and trip.a or nil
   return tostring(n.enabled) .. '\4' .. tostring(n.active) .. '\4' .. tostring(n.navDesign or '') .. '\4'
     .. tostring(n.chimeEnabled) .. '\4' .. tostring(n.units or '') .. '\4' .. tostring(n.hideWorldMarkers) .. '\4'
     .. tostring(n.northUp) .. '\4' .. tostring(n.minimapSize or '') .. '\4' .. tostring(n.maneuver or '') .. '\4' .. tostring(n.streetName or '') .. '\4'
@@ -157,7 +162,14 @@ local function navKey(n)
     .. tostring(n.speedLimitKph or '') .. '\4' .. tostring(n.speedLimitUnlimited) .. '\4'
     .. tostring(n.chimeSeq or 0) .. '\4' .. tostring(n.currentStreet or '') .. '\4'
     .. tostring(n.currentPlace or '') .. '\4' .. tostring(n.roadsSeq or 0) .. '\4'
-    .. tostring(routePts) .. '\4' .. tostring(roadSegs)
+    .. tostring(routePts) .. '\4' .. tostring(roadSegs) .. '\4'
+    .. tostring(sign and sign.kind or '') .. '\4' .. tostring(sign and sign.kph or '') .. '\4'
+    .. tostring(ca and math.floor((tonumber(ca.dist) or 0) / 25 + 0.5) * 25 or '') .. '\4'
+    .. tostring(ca and ca.limit or '') .. '\4' .. tostring(ca and ca.kind or '') .. '\4'
+    .. tostring(ta and math.floor((tonumber(ta.distKm) or 0) * 10 + 0.5) / 10 or '') .. '\4'
+    .. tostring(trip and math.floor((tonumber(trip.instant) or 0) + 0.5) or '') .. '\4'
+    .. tostring(trip and trip.rangeKm and math.floor((tonumber(trip.rangeKm) or 0) + 0.5) or '') .. '\4'
+    .. tostring(n.tsrToleranceKph or '')
 end
 
 local function key(p)

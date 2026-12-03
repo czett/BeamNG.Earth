@@ -11,6 +11,8 @@
 local M = {}
 local localplayers = require('beamngEarth/localplayers')
 local overtake = require('beamngEarth/overtake')
+local zipperMerge = require('beamngEarth/zipperMerge')
+local emergencyCorridor = require('beamngEarth/emergencyCorridor')
 local controlled = {}
 
 M.EDGE_M = 60           -- graph nodes this far inside the block's ground box only
@@ -983,6 +985,93 @@ local function closestRoad(x, y, z)
     lateral = (ex * (y - qy) - ey * (x - qx)) / l, halfWidth = (e.inRadius or 3.5) +
       ((e.outRadius or e.inRadius or 3.5) - (e.inRadius or 3.5)) * t, rumble = e.rumble == true,
     edgeKey = tostring(e.inNode or n1) .. ':' .. tostring(e.outNode or n2) }
+end
+
+-- Roadworks zones (roads.lua feeds these from `deRoadworks`): per-tile linear corridors in the same anchor frame as the
+-- tile rows, with an optional Autobahn step ladder and closing side. speedCameras.lua keeps its own copy for enforcement.
+local roadworkZones = {}
+local corridorSent = {}
+local roadworkSent = {}
+local lastTrafficLaw = -math.huge
+local TRAFFIC_LAW_S = 0.5
+
+-- rows: { [id, x0, y0, x1, y1, halfW, limitKph, steps, closing], ... }
+function M.onRoadworks(key, rows)
+  local zones = {}
+  for _, row in ipairs(rows or {}) do
+    local x0, y0 = tonumber(row[2]) or 0, tonumber(row[3]) or 0
+    local x1, y1 = tonumber(row[4]) or 0, tonumber(row[5]) or 0
+    local dx, dy = x1 - x0, y1 - y0
+    local len = math.sqrt(dx * dx + dy * dy)
+    if len > 1e-3 then
+      local steps = row[8]
+      if type(steps) ~= 'table' then steps = nil end
+      local closing = row[9]
+      if closing ~= 'left' and closing ~= 'right' then closing = zipperMerge.CLOSING_SIDE end
+      zones[#zones + 1] = {
+        id = tostring(row[1]), x0 = x0, y0 = y0, dx = dx / len, dy = dy / len, len = len,
+        halfW = tonumber(row[6]) or 4.0, limit = tonumber(row[7]) or 30,
+        steps = steps, closing = closing,
+      }
+    end
+  end
+  roadworkZones[key] = #zones > 0 and zones or nil
+end
+
+function M.dropRoadworks(key) roadworkZones[key] = nil end
+
+-- Pure: the along/perpendicular offset of (x, y) in a zone's corridor frame.
+local function zoneOffsets(zone, x, y)
+  local rx, ry = x - zone.x0, y - zone.y0
+  return rx * zone.dx + ry * zone.dy, math.abs(rx * zone.dy - ry * zone.dx)
+end
+
+-- The nearest zone whose corridor contains (x, y), else nil.
+function M.roadworkAt(x, y)
+  if not x or not y then return nil end
+  local best, bestD
+  for _, zones in pairs(roadworkZones) do
+    for _, zone in ipairs(zones) do
+      local along, perp = zoneOffsets(zone, x, y)
+      if along >= 0 and along <= zone.len and perp <= zone.halfW then
+        local d = along
+        if not best or d < bestD then best, bestD = zone, d end
+      end
+    end
+  end
+  return best
+end
+
+-- The nearest zone ahead within lookM (before its start) or inside it, with its along offset, else nil.
+local function roadworkAhead(x, y, lookM)
+  local best, bestAlong
+  for _, zones in pairs(roadworkZones) do
+    for _, zone in ipairs(zones) do
+      local along, perp = zoneOffsets(zone, x, y)
+      if perp <= zone.halfW and along >= -lookM and along <= zone.len then
+        if not best or along < bestAlong then best, bestAlong = zone, along end
+      end
+    end
+  end
+  return best, bestAlong
+end
+
+-- The step speed (km/h) that applies distanceToTaper metres before the zone; inside/at it, the final work limit.
+local function steppedLimit(zone, distanceToTaper)
+  local steps = zone.steps
+  if type(steps) ~= 'table' or #steps == 0 then return zone.limit end
+  local final = tonumber(steps[#steps]) or zone.limit
+  if distanceToTaper <= 0 then return final end
+  local target = tonumber(steps[1]) or final
+  for i = 1, #steps do
+    local s = tonumber(steps[i])
+    if s and distanceToTaper <= zipperMerge.stepDownDistance(s) then
+      target = s
+    else
+      break
+    end
+  end
+  return target
 end
 
 -- Local road speed metadata for traffic drivers. The graph is the current streamed graph; a generous distance gate
@@ -4089,6 +4178,104 @@ local function launchRespawned(now)
   end
 end
 
+-- 2 Hz traffic-law shaping for every active AI car: Rettungsgasse corridor, roadwork stepped limits and zipper merge.
+-- Every queue command is in a pcall so nothing throws out of M.update.
+local function trafficLawTick(now)
+  if not M.enabled then return end
+  if now - lastTrafficLaw < TRAFFIC_LAW_S then return end
+  local gt = gameplay_traffic
+  if not gt or not gt.getState or gt.getState() ~= 'on' then return end
+  if simTimeAuthority and simTimeAuthority.getPause and simTimeAuthority.getPause() then return end
+  lastTrafficLaw = now
+  local data = gt.getTrafficData and gt.getTrafficData() or {}
+  local leftHand = M.rules.rightHandDrive
+  for id, t in pairs(data) do
+    if type(t) == 'table' and t.isAi ~= false then
+      local ok, err = pcall(function()
+        local o = getObjectByID and getObjectByID(id) or nil
+        if not o or not o.getActive or not o:getActive() then
+          corridorSent[id], roadworkSent[id] = nil, nil
+          return
+        end
+        if M.isBusDwelling(id) or M.isCourierDwelling(id) then
+          -- a car that starts dwelling mid-corridor/taper must get its offset back, not be left stranded
+          if o.queueLuaCommand then
+            if corridorSent[id] then
+              pcall(o.queueLuaCommand, o, string.format('ai.laneChange(nil, 12.0, %.2f)', -corridorSent[id]))
+            end
+            if roadworkSent[id] then
+              pcall(o.queueLuaCommand, o, string.format('ai.laneChange(nil, 12.0, %.2f)', -roadworkSent[id]))
+            end
+          end
+          corridorSent[id], roadworkSent[id] = nil, nil
+          return
+        end
+        if not (o.getPosition and o.getVelocity) then return end
+        local p = o:getPosition()
+        local vel = o:getVelocity()
+        if not p or not vel then return end
+        local v = vel:length()
+        local speedKph = v * 3.6
+        local road = map and map.getMap and closestRoad(p.x, p.y, p.z) or nil
+        local n = 1
+        if road then
+          if type(road.lanes) == 'string' then
+            n = overtake.lanesMyWay(road.lanes, true)
+          else
+            n = tonumber(road.lanesOut) or 1
+          end
+        end
+        -- Rettungsgasse: below 15 km/h on a multi-lane highway/dual carriageway, part left/right once, restore
+        -- when traffic moves again. (Urban same-direction 2-lane streets at a red light are not a Rettungsgasse.)
+        if road and (road.highway == true or road.oneWay == true) and emergencyCorridor.active(speedKph, n) then
+          local k, w = overtake.laneOf(road.lateral, road.halfWidth, n)
+          if k and w then
+            local shift = emergencyCorridor.corridorShift(k, n, w, leftHand)
+            if shift and shift ~= 0 and not corridorSent[id] then
+              o:queueLuaCommand(string.format('ai.laneChange(nil, 12.0, %.2f)', shift))
+              corridorSent[id] = shift
+            end
+          end
+        elseif corridorSent[id] then
+          local prev = corridorSent[id]
+          o:queueLuaCommand(string.format('ai.laneChange(nil, 12.0, %.2f)', -prev))
+          corridorSent[id] = nil
+        end
+        -- Roadworks: stepped limits approaching the taper, and a zipper shift in the closing lane at the taper.
+        if road then
+          local zone = M.roadworkAt(p.x, p.y)
+          local along
+          if zone then
+            along = zoneOffsets(zone, p.x, p.y)
+          else
+            zone, along = roadworkAhead(p.x, p.y, 320)
+          end
+          if zone then
+            local distanceToTaper = -along
+            local targetKph = steppedLimit(zone, distanceToTaper)
+            if targetKph and targetKph > 0 then
+              o:queueLuaCommand(string.format('ai.setSpeed(%.2f)', targetKph / 3.6))
+            end
+            local k, w = overtake.laneOf(road.lateral, road.halfWidth, n)
+            if k and w then
+              local shift = zipperMerge.zipperGuidance(distanceToTaper, k, n, w, speedKph, zone.closing)
+              if shift and shift ~= 0 and not roadworkSent[id] then
+                o:queueLuaCommand(string.format('ai.laneChange(nil, 12.0, %.2f)', shift))
+                roadworkSent[id] = shift
+              end
+            end
+          elseif roadworkSent[id] then
+            roadworkSent[id] = nil
+          end
+        end
+      end)
+      if not ok then log('W', 'beamngEarth', 'traffic law: ' .. tostring(err)) end
+    end
+  end
+  for id in pairs(corridorSent) do if data[id] == nil then corridorSent[id] = nil end end
+  for id in pairs(roadworkSent) do if data[id] == nil then roadworkSent[id] = nil end end
+end
+
 -- Overtaking on multi-lane highways (overtake.lua): the traffic cars and the player's car while it autodrives.
 local function overtakeScan(now)
   local gt = gameplay_traffic
@@ -4103,10 +4290,28 @@ local function overtakeScan(now)
   local auto = st and st.autodrive and me >= 0 and me or nil
   if auto then ids[auto] = nil end
   localplayers.snapshot(controlled)
+  -- corridorSent/roadworkSent are navgraph's per-car latches: overtake must not fight a car we are already shaping.
+  local ctx = { corridorIds = corridorSent, roadworkIds = roadworkSent }
+  if auto then
+    local po = getObjectByID(auto)
+    if po and po.getPosition then
+      local pp = po:getPosition()
+      local pv = po.getVelocity and po:getVelocity() or nil
+      local speedKph = pv and pv:length() * 3.6 or 0
+      local road = map and map.getMap and closestRoad(pp.x, pp.y, pp.z) or nil
+      local n = 1
+      if road then
+        if type(road.lanes) == 'string' then n = overtake.lanesMyWay(road.lanes, true)
+        else n = tonumber(road.lanesOut) or 1 end
+      end
+      ctx = { corridor = emergencyCorridor.active(speedKph, n), roadwork = road and M.roadworkAt(pp.x, pp.y) or nil }
+    end
+  end
   overtake.update(now, ids, auto, nearJunction, M.rules.rightHandDrive,
     function(id) return localplayers.controlled(id, getObjectByID(id), controlled) end,
     M.getVehiclePersona,
-    function(id) return M.isBusDwelling(id) or M.isCourierDwelling(id) end)
+    function(id) return M.isBusDwelling(id) or M.isCourierDwelling(id) end,
+    ctx)
 end
 
 -- Pure: true when a highway block step can safely skip map.reset because player + active traffic remain well inside appliedBox.
@@ -4166,6 +4371,8 @@ function M.update(aid, b, gov)
     if not ok then log('W', 'beamngEarth', 'navgraph launch scan: ' .. tostring(err)) end
     ok, err = pcall(overtakeScan, t0)
     if not ok then log('W', 'beamngEarth', 'navgraph overtake scan: ' .. tostring(err)) end
+    ok, err = pcall(trafficLawTick, t0)
+    if not ok then log('W', 'beamngEarth', 'navgraph traffic law: ' .. tostring(err)) end
     if t0 - adaptive.lastCheck >= M.ADAPTIVE_CHECK_S then       -- (once a second, on or off: off puts the amount back)
       ok, err = pcall(updateAdaptive, t0)
       if not ok then log('W', 'beamngEarth', 'navgraph adaptive traffic: ' .. tostring(err)) end
@@ -4310,6 +4517,7 @@ function M.reset()
   adaptive = newAdaptive()
   launchCount, launchWait, lastLaunchScan, junctionNodes, junctionOf = {}, {}, -math.huge, nil, nil
   overtake.reset()
+  roadworkZones, corridorSent, roadworkSent, lastTrafficLaw = {}, {}, {}, -math.huge
   pendingSignals = nil
   snap = nil
   stoppedSince, M.regionPending = nil, false

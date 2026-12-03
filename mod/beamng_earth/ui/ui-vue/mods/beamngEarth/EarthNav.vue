@@ -40,6 +40,19 @@
           </div>
         </div>
 
+        <div v-if="sign || trip" class="nv-live nv-infotain">
+          <div class="nv-live-meta nv-num">
+            <span v-if="tsrLabel">TSR: <strong>{{ tsrLabel }}</strong></span>
+            <span v-if="overspeed" class="nv-overspeed">OVERSPEED</span>
+            <span v-if="cameraText">Camera: {{ cameraText }}</span>
+          </div>
+          <div v-if="trip" class="nv-live-meta nv-num">
+            <span>Trip A: {{ tripDist }} km</span>
+            <span>Avg: {{ tripAvg }}</span>
+            <span v-if="rangeText">{{ rangeText }}</span>
+          </div>
+        </div>
+
         <div class="nv-settings">
           <BngRow class="nv-row">
             <template #label>Show Turn-by-Turn HUD</template>
@@ -94,6 +107,14 @@
               :with-input="true"
             />
           </BngRow>
+
+          <BngRow class="nv-row">
+            <template #label>Reset Trip A / B</template>
+            <div class="nv-actions">
+              <BngButton :accent="ACCENTS.outlined" @click="resetTrip('a')">Trip A</BngButton>
+              <BngButton :accent="ACCENTS.outlined" @click="resetTrip('b')">Trip B</BngButton>
+            </div>
+          </BngRow>
         </div>
       </div>
     </BngCard>
@@ -112,7 +133,7 @@ import {
 } from "@/common/components/base"
 import {
   navState, navError, start, stop,
-  setEnabled, setDesign, cycleDesign, setChimeEnabled, setUnits, setHideWorldMarkers, setNorthUp, setMinimapSize,
+  setEnabled, setDesign, cycleDesign, setChimeEnabled, setUnits, setHideWorldMarkers, setNorthUp, setMinimapSize, resetTrip,
 } from "./earthNavStore.js"
 
 onMounted(start)
@@ -169,6 +190,33 @@ const formattedEta = computed(() => {
   const mins = Math.round(s / 60)
   if (mins < 60) return `${mins} min`
   return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m`
+})
+
+const tsrState = computed(() => st.value.tsr || null)
+const sign = computed(() => (tsrState.value && tsrState.value.sign) || null)
+const tsrLabel = computed(() => {
+  const s = sign.value
+  if (!s) return ""
+  if (s.unlimited) return "Autobahn ∞"
+  return s.label != null ? String(s.label) : ""
+})
+const overspeed = computed(() => !!(tsrState.value && tsrState.value.overspeed && tsrState.value.overspeed.alert))
+const cameraText = computed(() => {
+  const ca = st.value.cameraAlert
+  if (!ca || ca.dist == null) return ""
+  const d = Math.round((Number(ca.dist) || 0) / 25) * 25
+  return `${ca.kind === "roadworks" ? "Baustelle" : "Blitzer"} ${d} m`
+})
+const trip = computed(() => st.value.trip || null)
+const tripUnit = computed(() => (trip.value && trip.value.kind === "ev") ? "kWh/100km" : "L/100km")
+const tripDist = computed(() => trip.value && trip.value.a ? (Number(trip.value.a.distKm) || 0).toFixed(1) : "0.0")
+const tripAvg = computed(() => {
+  const a = trip.value ? Number(trip.value.avg) || 0 : 0
+  return a > 0 ? `${a.toFixed(1)} ${tripUnit.value}` : "--"
+})
+const rangeText = computed(() => {
+  const r = trip.value ? trip.value.rangeKm : null
+  return r != null ? `Range: ${Math.round(Number(r) || 0)} km` : ""
 })
 </script>
 
@@ -280,6 +328,17 @@ const formattedEta = computed(() => {
   gap: 0.8em;
   font-size: 0.85em;
   color: var(--bng-cool-gray-200, #d0d4dc);
+}
+
+.nv-overspeed {
+  color: var(--bng-add-red-400, #f88);
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.nv-actions {
+  display: flex;
+  gap: 0.4em;
 }
 
 .nv-settings {

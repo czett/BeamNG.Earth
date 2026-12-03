@@ -51,33 +51,39 @@ local signalOffAt = {}  -- car id -> { at = number, fn = 'toggle_left_signal' | 
 local lastScan = -math.huge
 local stats = { passes = 0, mergesRight = 0 }
 
--- Pure: true when forced ai.laneChange impulses must be suppressed (highways/Autobahns, >= 90 km/h, >= 100 km/h limit,
--- or non-multi-lane carriageways such as 2-lane rural roads with 1 lane per direction).
+-- Pure: true only where a lane change to pass is physically impossible/dangerous: fewer than two lanes our way
+-- (2-lane rural roads, single-lane one-way streets). Highways/unlimited roads and high speeds are NOT suppressed —
+-- the Rechtsfahrgebot and passing must work there too (cars camped in the left lane of an Autobahn under the old rule).
 function M.shouldSuppressLaneChange(v, limit, roadProfile)
-  if type(roadProfile) == 'table' then
-    if roadProfile.highway == true or roadProfile.unlimited == true then
-      return true
-    end
-    if roadProfile.lanesOut ~= nil or roadProfile.lanes ~= nil then
-      local lanesOut = tonumber(roadProfile.lanesOut)
-      local totalLanes = tonumber(roadProfile.lanes)
-      if type(roadProfile.lanes) == 'string' then
-        totalLanes = #roadProfile.lanes
-        if lanesOut == nil then
-          lanesOut = M.lanesMyWay(roadProfile.lanes, true)
-        end
-      end
-      if not ((lanesOut or 0) >= 2 or (totalLanes or 0) >= 4) then
-        return true
-      end
-    end
+  if type(roadProfile) ~= 'table' then return false end
+  local lanesOut = tonumber(roadProfile.lanesOut)
+  local myWay = tonumber(roadProfile.n) or tonumber(roadProfile.lanesMyWay)
+  if type(roadProfile.lanes) == 'string' then
+    local fromString = M.lanesMyWay(roadProfile.lanes, true)
+    if myWay == nil then myWay = fromString end
+    if lanesOut == nil then lanesOut = fromString end
+  elseif type(roadProfile.lanes) == 'number' then
+    -- (a numeric `lanes` is the total lane count; our way is lanesOut, else the whole width)
+    if lanesOut == nil then lanesOut = tonumber(roadProfile.lanes) end
+    if myWay == nil then myWay = lanesOut end
   end
-  if (tonumber(v) or 0) >= M.MAX_LANE_CHANGE_SPEED_MS then
-    return true
-  end
-  if (tonumber(limit) or 0) >= M.MAX_LANE_CHANGE_LIMIT_MS then
-    return true
-  end
+  if lanesOut == nil and myWay == nil then return false end
+  if (lanesOut or myWay or 0) < 2 and (myWay or 0) < 2 then return true end
+  if roadProfile.oneWay == true and (myWay or 0) < 2 then return true end
+  return false
+end
+
+-- Pure: heavy vehicles (trucks/buses) hold back instead of starting a slow pass when overtaking is banned or they
+-- cannot hold their speed up a grade: no-overtake context, a lead slower than 95% of their speed on a >= 2% climb,
+-- or any >= 4% grade.
+function M.truckRestraint(persona, vKph, leadVKph, gradePct, noOvertake)
+  if persona ~= 'truck' and persona ~= 'bus' then return false end
+  if noOvertake then return true end
+  local v = tonumber(vKph) or 0
+  local lead = tonumber(leadVKph)
+  local grade = tonumber(gradePct) or 0
+  if grade >= 4.0 then return true end
+  if grade >= 2.0 and lead ~= nil and lead < v * 0.95 then return true end
   return false
 end
 
@@ -213,8 +219,14 @@ end
 -- the player's car id while it autodrives, else nil. nearJunction(x, y, r) -> bool. leftHand: traffic on the left.
 -- personaFn(id) -> persona table (optional: enforces Rechtsfahrgebot & speeder pass thresholds).
 -- dwellingFn(id) -> boolean (optional: excludes dwelling vans/buses from passing/lane-hold commands).
-function M.update(now, carIds, playerAuto, nearJunction, leftHand, controlledFn, personaFn, dwellingFn)
+function M.update(now, carIds, playerAuto, nearJunction, leftHand, controlledFn, personaFn, dwellingFn, ctx)
   if not M.enabled then return end
+  ctx = type(ctx) == 'table' and ctx or {}
+  local function shaped(id)
+    return ctx.corridor == true or ctx.roadwork ~= nil
+      or (type(ctx.corridorIds) == 'table' and ctx.corridorIds[id] ~= nil)
+      or (type(ctx.roadworkIds) == 'table' and ctx.roadworkIds[id] ~= nil)
+  end
   if simTimeAuthority and simTimeAuthority.getPause and simTimeAuthority.getPause() then return end
   for id, sig in pairs(signalOffAt) do
     if now >= sig.at then
@@ -244,7 +256,8 @@ function M.update(now, carIds, playerAuto, nearJunction, leftHand, controlledFn,
     end
   end
   for id in pairs(carIds) do add(id, not (controlledFn and controlledFn(id))) end
-  if playerAuto then add(playerAuto, M.PLAYER) end
+  -- (the player's car is a blocker whether or not it autodrives; while autodriving it may also pass)
+  if playerAuto then add(playerAuto, true) end
   for _, c in ipairs(all) do
     local ok, err = pcall(function()
       if c.dwelling then
@@ -254,15 +267,18 @@ function M.update(now, carIds, playerAuto, nearJunction, leftHand, controlledFn,
       if not c.passer then return end
       local road = onRoad(m, c.o, c.p, c.f)
       if not road then held[c.id], passing[c.id], campSince[c.id] = nil, nil, nil return end
-      if M.shouldSuppressLaneChange(c.v, road.limit, road) then
+      local suppressed = M.shouldSuppressLaneChange(c.v, road.limit, road)
+      local external = shaped(c.id)
+      if external then suppressed = false end   -- (corridor/roadwork shaping is navgraph's; legal merge-right still runs)
+      if suppressed then
         held[c.id], passing[c.id], campSince[c.id] = nil, nil, nil
         if not laneHoldSent[c.id] then
           laneHoldSent[c.id] = true
           c.o:queueLuaCommand('ai.driveInLane("on")')
         end
-        return
+      else
+        laneHoldSent[c.id] = nil
       end
-      laneHoldSent[c.id] = nil
       local pinfo = personaFn and personaFn(c.id) or nil
       local pkind = pinfo and pinfo.persona or nil
       local isSpeeder = pkind == 'speeder'
@@ -290,12 +306,26 @@ function M.update(now, carIds, playerAuto, nearJunction, leftHand, controlledFn,
         end
         return
       end
-      -- Rechtsfahrgebot: trucks/buses strictly favor rightmost lane; commuters/speeders merge back right when clear
+      -- Rechtsfahrgebot: trucks/buses strictly favor rightmost lane; commuters/speeders merge back right when clear.
+      -- A faster vehicle closing from behind in our lane also draws us right, with a short wait for every persona.
+      local behindClosing = false
+      for _, o in ipairs(others) do
+        if o.ahead < 0 and o.ahead > -M.SPEEDER_LOOK_M and math.abs(o.side) < M.LANE_TOL_M
+            and o.v > (c.v or 0) + 3 then
+          behindClosing = true
+          break
+        end
+      end
+      local rightmost = leftHand and road.k == 0 or (not leftHand and road.k == road.n - 1)
       local rightShift = M.rechtsfahrgebotShift(road.k, road.n, road.w, leftHand, pkind, false)
-      local canMergeRight = rightShift ~= nil and (not lead or gap > lookM)
+      if not rightShift and behindClosing and not rightmost then
+        rightShift = leftHand and -road.w or road.w
+      end
+      local canMergeRight = rightShift ~= nil and ((not lead or gap > lookM) or behindClosing)
       if canMergeRight and c.v >= M.MIN_MS then
         campSince[c.id] = campSince[c.id] or now
-        local waitS = (pkind == 'truck' or pkind == 'bus') and 0.5 or M.MERGE_RIGHT_S
+        local waitS = behindClosing and 0.4
+          or ((pkind == 'truck' or pkind == 'bus') and 0.5 or M.MERGE_RIGHT_S)
         if now - campSince[c.id] >= waitS and M.laneChangeReady(lastLaneChange[c.id], now)
             and now - (lastPass[c.id] or -math.huge) >= M.LANE_CHANGE_COOLDOWN_S then
           if not (nearJunction and nearJunction(c.p.x + road.dir.x * 60, c.p.y + road.dir.y * 60, M.JUNCTION_M))
@@ -309,6 +339,8 @@ function M.update(now, carIds, playerAuto, nearJunction, leftHand, controlledFn,
       else
         campSince[c.id] = nil
       end
+      -- a lane change to pass is unsafe/illegal here, or the corridor/roadwork shaping owns the lanes: stop here
+      if suppressed or external then return end
       if pinfo and pinfo.overtakeAllowed == false then
         held[c.id] = nil
         return
@@ -330,6 +362,13 @@ function M.update(now, carIds, playerAuto, nearJunction, leftHand, controlledFn,
       local heldWait = isSpeeder and M.SPEEDER_HELD_S or M.HELD_S
       if now - held[c.id] < heldWait or not M.laneChangeReady(lastLaneChange[c.id], now)
           or now - (lastPass[c.id] or -math.huge) < M.COOLDOWN_S then return end
+      -- heavy vehicles do not start a slow pass uphill (cannot hold the grade) or where overtaking is banned
+      local vz = c.o.getVelocity and c.o:getVelocity().z or 0
+      local gradePct = c.v > 5 and (vz / c.v * 100) or 0
+      if M.truckRestraint(pkind, c.v * 3.6, lead and lead.v * 3.6, gradePct, false) then
+        held[c.id] = nil
+        return
+      end
       local shift = M.passShift(road.k, road.n, road.w, leftHand)
       if not shift or c.v < M.MIN_MS then return end
       if nearJunction and nearJunction(c.p.x + road.dir.x * 60, c.p.y + road.dir.y * 60, M.JUNCTION_M) then return end

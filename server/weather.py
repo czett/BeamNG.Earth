@@ -39,7 +39,10 @@ CURRENT = ("temperature_2m", "dew_point_2m", "relative_humidity_2m", "is_day", "
            "showers", "snowfall", "weather_code", "cloud_cover", "cloud_cover_low", "cloud_cover_mid",
            "cloud_cover_high", "surface_pressure", "wind_speed_10m", "wind_direction_10m", "wind_gusts_10m",
            "visibility")
-HOURLY = ("wind_speed_700hPa", "wind_direction_700hPa")      # winds aloft: where the clouds drift
+HOURLY = ("wind_speed_700hPa", "wind_direction_700hPa",      # winds aloft: where the clouds drift
+          "precipitation", "rain", "snowfall", "temperature_2m", "dew_point_2m", "snow_depth")
+PAST_HOURS = 3              # history for wetness / snow cover / freeze risk
+PAST_FIELDS = ("precipitation", "rain", "snowfall", "temperature_2m", "dew_point_2m", "snow_depth")
 CREDIT = "Weather data by Open-Meteo.com"
 VERSION = 1                 # weather.v: the message layout
 
@@ -66,7 +69,8 @@ CODE_FLOORS = ((range(51, 58), 0.3, 0.0), (range(61, 68), 1.0, 0.0), (range(80, 
 
 def url(lat, lon):
     q = {"latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "current": ",".join(CURRENT),
-         "hourly": ",".join(HOURLY), "forecast_hours": 1, "wind_speed_unit": "ms", "timeformat": "unixtime",
+         "hourly": ",".join(HOURLY), "forecast_hours": 1, "past_hours": PAST_HOURS,
+         "wind_speed_unit": "ms", "timeformat": "unixtime",
          "timezone": "auto", "cell_selection": "land"}
     return API + "?" + urllib.parse.urlencode(q, safe=",")
 
@@ -99,9 +103,64 @@ def cloud_base(t, td, low, mid, elev):
     return elev + agl, agl
 
 
-def derive(om, lat=None, lon=None):
+def _humidity(temp_c, dew_c):
+    """Relative humidity 0..1 from temperature and dew point (Magnus)."""
+    if temp_c is None or dew_c is None:
+        return 0.0
+    es = math.exp(17.625 * dew_c / (243.04 + dew_c))
+    e = math.exp(17.625 * temp_c / (243.04 + temp_c))
+    return min(1.0, max(0.0, es / e))
+
+
+def _past_rows(om):
+    """The last PAST_HOURS hourly rows (oldest->newest) as dicts of PAST_FIELDS, or None."""
+    hourly = om.get("hourly") or {}
+    cols = {}
+    n = None
+    for k in PAST_FIELDS:
+        v = hourly.get(k)
+        cols[k] = v
+        if isinstance(v, list):
+            n = len(v) if n is None else min(n, len(v))
+    if not n:
+        return None
+    start = max(0, n - PAST_HOURS)
+    rows = []
+    for i in range(start, n):
+        row = {}
+        for k in PAST_FIELDS:
+            col = cols.get(k)
+            row[k] = _f(col[i]) if isinstance(col, list) and i < len(col) else 0.0
+        rows.append(row)
+    return rows if len(rows) == PAST_HOURS else None
+
+
+PAST_DECAY = (0.5, 0.75, 1.0)
+
+
+def _derived_surface(past, temp_c, dew_c):
+    """wetness0, snowCover, freezeRisk from the recent history and the current air."""
+    wetness0, snow_cover, freeze_risk = 0.0, 0.0, 0.0
+    if past and len(past) == PAST_HOURS:
+        acc = 0.0
+        for decay, row in zip(PAST_DECAY, past):
+            acc += decay * (row.get("rain", 0.0) + 0.7 * row.get("snowfall", 0.0))
+        wetness0 = min(1.0, max(0.0, acc / 30.0))
+        last = past[-1]
+        depth = last.get("snow_depth")
+        if not depth:
+            depth = last.get("snowfall", 0.0)
+        snow_cover = min(1.0, max(0.0, depth / 10.0))
+        min_temp = min(row.get("temperature_2m", temp_c) for row in past)
+        freeze_risk = (min(1.0, max(0.0, (2.5 - min_temp) / 5.0))
+                       * min(1.0, max(0.0, _humidity(temp_c, dew_c))))
+    return wetness0, snow_cover, freeze_risk
+
+
+def derive(om, lat=None, lon=None, past=None):
     """The 'weather' message for one Open-Meteo response (pure). lat/lon: the point it reports
-    (default: the response's grid point)."""
+    (default: the response's grid point). past: the last PAST_HOURS hourly rows, or None to read
+    them from the payload's own hourly block."""
     cur = om.get("current") or {}
     iv = _f(cur.get("interval"), 900.0) or 900.0
     per_h = 3600.0 / iv
@@ -136,10 +195,18 @@ def derive(om, lat=None, lon=None):
            "tempC": t, "dewC": td, "elevM": elev, "slTempC": round(t + LAPSE * elev, 2),
            "pressureHpa": _f(cur.get("surface_pressure"), 1013.25),
            "credit": CREDIT}
+    if past is None:
+        past = _past_rows(om)
+    wetness0, snow_cover, freeze_risk = _derived_surface(past, t, td)
+    msg["wetness0"] = round(wetness0, 3)
+    msg["snowCover"] = round(snow_cover, 3)
+    msg["freezeRisk"] = round(freeze_risk, 3)
     hourly = om.get("hourly") or {}
     sp, dr = hourly.get("wind_speed_700hPa"), hourly.get("wind_direction_700hPa")
-    if sp and dr and isinstance(sp[0], (int, float)) and isinstance(dr[0], (int, float)):
-        msg["aloft"] = {"ms": float(sp[0]), "fromDeg": float(dr[0])}
+    # With past_hours=3 + forecast_hours=1 the hourly arrays end at the current hour: the last
+    # element is "now" (index 0 was the oldest past hour and made the drift 3 h stale).
+    if sp and dr and isinstance(sp[-1], (int, float)) and isinstance(dr[-1], (int, float)):
+        msg["aloft"] = {"ms": float(sp[-1]), "fromDeg": float(dr[-1])}
     if isinstance(om.get("utc_offset_seconds"), int):
         msg["utcOffsetS"] = om["utc_offset_seconds"]
     if isinstance(om.get("timezone"), str):

@@ -4,6 +4,14 @@
 -- Pure apart from optional BeamNG globals (runs standalone under plain luajit for unit tests).
 local M = {}
 
+-- Infotainment modules (Phase B2). Cached at load so pure tests can stub package.loaded.
+local function loadMod(name)
+  local ok, m = pcall(require, 'beamngEarth/' .. name)
+  return ok and type(m) == 'table' and m or nil
+end
+local TSR = loadMod('tsr')
+local TRIP = loadMod('tripComputer')
+
 M.VERSION = 1
 M.PREFS_FILE = '/settings/beamngEarth_nav.json'
 
@@ -98,6 +106,14 @@ local state = {
   speedLimitUnit = 'kmh',
   speedLimitUnlimited = false,
   coordsLabel = '',
+
+  -- In-cockpit infotainment (Phase B2): TSR sign, trip computer, upcoming camera alert
+  tsr = nil,
+  trip = nil,
+  cameraAlert = nil,
+  tsrToleranceKph = (TSR and TSR.TOLERANCE_KPH) or 10,
+  tripFuelT = 0,
+  tripEnergy = nil,
 
   -- Chime state
   chimeSeq = 0,
@@ -803,6 +819,28 @@ function M.setMinimapSize(size)
   return state.minimapSize
 end
 
+-- In-cockpit infotainment setters (Phase B2). resetTrip zeroes Trip A ('a'), B ('b') or both.
+function M.resetTrip(which)
+  if TRIP and type(TRIP.reset) == 'function' then
+    local ok, t = pcall(TRIP.reset, which)
+    if ok then state.trip = t end
+  end
+  return state.trip
+end
+
+function M.setTsrTolerance(kph)
+  local n = tonumber(kph)
+  if n then state.tsrToleranceKph = math.max(0, n) end
+  return state.tsrToleranceKph
+end
+
+function M.setTripKind(kind)
+  if TRIP and type(TRIP.setKind) == 'function' then
+    pcall(TRIP.setKind, kind)
+  end
+  return kind
+end
+
 ------------------------------------------------------------------------------------------
 -- Minimap Canvas Data Builders (world-space ENU coordinates for 60-FPS smooth rendering)
 
@@ -1094,7 +1132,33 @@ local function clearLiveRoute()
   state.firedChimes = {}
 end
 
-local function readTelemetry(player)
+local LIQUID_ENERGY = { gasoline = true, diesel = true, kerosine = true }
+
+-- Pure: read { kind, volumeL, capacityL, energyKwh, capacityKwh } from an energyStorage
+-- answer (a list of { energyType, currentEnergy, maxEnergy } tanks).
+local function parseEnergy(tanks)
+  local fuelVol, fuelCap, evVol, evCap = 0, 0, 0, 0
+  local anyFuel, anyEv = false, false
+  for _, t in ipairs(type(tanks) == 'table' and tanks or {}) do
+    if LIQUID_ENERGY[t.energyType] then
+      anyFuel = true
+      fuelVol = fuelVol + (tonumber(t.currentEnergy) or 0)
+      fuelCap = fuelCap + (tonumber(t.maxEnergy) or 0)
+    elseif t.energyType == 'electricEnergy' then
+      anyEv = true
+      evVol = evVol + (tonumber(t.currentEnergy) or 0)
+      evCap = evCap + (tonumber(t.maxEnergy) or 0)
+    end
+  end
+  if anyFuel then
+    return { kind = 'fuel', volumeL = fuelVol, capacityL = fuelCap > 0 and fuelCap or nil }
+  elseif anyEv then
+    return { kind = 'ev', energyKwh = evVol, capacityKwh = evCap > 0 and evCap or nil }
+  end
+  return nil
+end
+
+local function readTelemetry(player, dtReal)
   local px = player and tonumber(player.x) or 0
   local py = player and tonumber(player.y) or 0
   local vx = player and tonumber(player.vx) or 0
@@ -1164,6 +1228,62 @@ local function readTelemetry(player)
     state.speedLimitUnlimited = limUnlimited
   end
 
+  -- In-cockpit infotainment: TSR sign, overspeed alert, upcoming camera, trip computer.
+  local dt = tonumber(dtReal) or 0
+  local sc = package.loaded['beamngEarth/speedCameras']
+  local roadworksKph = nil
+  if type(sc) == 'table' and type(sc.activeRoadworkLimit) == 'function' then
+    local okRw, rw = pcall(sc.activeRoadworkLimit, px, py)
+    if okRw then roadworksKph = rw end
+  end
+
+  if TSR and type(TSR.update) == 'function' then
+    local inTown = type(TSR.townFromClass) == 'function' and TSR.townFromClass(state.currentHighway or state.roadClass) or false
+    local okTsr, tsrState = pcall(TSR.update, dt, {
+      posted = state.speedLimitKph,
+      unlimited = state.speedLimitUnlimited == true,
+      inTown = inTown,
+      roadworksKph = roadworksKph,
+    }, {
+      speedKph = state.speedKph,
+      toleranceKph = state.tsrToleranceKph or TSR.TOLERANCE_KPH,
+      wet = state.roadWet == true,
+    })
+    if okTsr then state.tsr = tsrState end
+  end
+
+  if type(sc) == 'table' and type(sc.upcomingAlert) == 'function' then
+    local fx = math.sin(state.headingRad)
+    local fy = math.cos(state.headingRad)
+    local okAlert, alert = pcall(sc.upcomingAlert, px, py, fx, fy, 600)
+    if okAlert then state.cameraAlert = alert end
+  end
+
+  if TRIP and type(TRIP.update) == 'function' then
+    state.tripFuelT = (state.tripFuelT or 0) + dt
+    if state.tripFuelT >= 2.0 then
+      state.tripFuelT = 0
+      local veh = rawget(_G, 'getPlayerVehicle') and getPlayerVehicle(0) or nil
+      local bridge = rawget(_G, 'core_vehicleBridge')
+      if veh and type(bridge) == 'table' and type(bridge.requestValue) == 'function' then
+        pcall(bridge.requestValue, veh, function(ret)
+          state.tripEnergy = parseEnergy(ret and ret[1] or {})
+        end, 'energyStorage')
+      end
+    end
+    local sample = { speedKph = state.speedKph }
+    local energy = state.tripEnergy
+    if type(energy) == 'table' then
+      sample.kind = energy.kind
+      sample.fuelVolumeL = energy.volumeL
+      sample.energyKwh = energy.energyKwh
+      sample.capacityL = energy.capacityL
+      sample.capacityKwh = energy.capacityKwh
+    end
+    local okTrip, tripState = pcall(TRIP.update, dt, sample)
+    if okTrip then state.trip = tripState end
+  end
+
   return px, py, speedMs
 end
 
@@ -1174,7 +1294,7 @@ function M.update(dtReal, anchor, player, clock)
   if now - state.lastUpdateClock < 0.2 then return end
   state.lastUpdateClock = now
 
-  local px, py, speedMs = readTelemetry(player)
+  local px, py, speedMs = readTelemetry(player, dtReal)
 
   -- 1. Primary source: gps.lua active route (covers Transport Modes, map GPS, and manual waypoints)
   local okG, gps = pcall(require, 'beamngEarth/gps')
@@ -1369,6 +1489,10 @@ function M.hudPayload()
     speedLimitUnit = state.speedLimitUnit,
     speedLimitUnlimited = state.speedLimitUnlimited,
     coordsLabel = state.coordsLabel,
+    tsr = state.tsr,
+    trip = state.trip,
+    cameraAlert = state.cameraAlert,
+    tsrToleranceKph = state.tsrToleranceKph,
     chimeSeq = state.chimeSeq,
     chimeKind = state.chimeKind,
     roadsSeq = state.roadsSeq,
@@ -1413,6 +1537,13 @@ function M._resetForTest()
   state.speedKph = 0
   state.speedLimitKph = nil
   state.speedLimitUnlimited = false
+  state.tsr = nil
+  state.trip = nil
+  state.cameraAlert = nil
+  state.tsrToleranceKph = (TSR and TSR.TOLERANCE_KPH) or 10
+  state.tripFuelT = 0
+  state.tripEnergy = nil
+  if TRIP and type(TRIP.reset) == 'function' then pcall(TRIP.reset, 'all') end
   state.lanes = nil
   state.currentStreet = ''
   state.currentPlace = ''

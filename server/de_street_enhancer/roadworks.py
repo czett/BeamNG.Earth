@@ -8,7 +8,8 @@ Emits:
   - `prop_rows`: `de_barrier` (along one lane edge for 35-55 m, leaving >= 3.4 m clear drivable
     carriageway width), `de_sign_123` (StVO 123 warning), and `de_sign_274_30` / `de_sign_274_50`.
   - `roadwork_rows`: compact `[id, x0, y0, x1, y1, halfW, workLimitKph]` corridors for
-    `speedCameras.lua` temporary work-zone speed enforcement.
+    `speedCameras.lua` temporary work-zone speed enforcement. Autobahn-grade zones add
+    `steps` (`[120, 100, 80]`) and `closing` (`"left"`) as fields 8-9 for the zipper merge.
 """
 
 from __future__ import annotations
@@ -39,6 +40,11 @@ MATCH_ROAD_MAX_M = 28.0
 
 ELIGIBLE_CLASSES = frozenset({"primary", "secondary", "tertiary"})
 DRIVABLE_CLASSES = frozenset({"trunk", "primary", "secondary", "tertiary", "unclassified", "residential"})
+
+# Next-gen Autobahn roadworks: stepped approach 120 -> 100 -> 80 and a left-lane zipper merge.
+AUTOBAHN_STEPS_KPH = (120, 100, 80)
+ELIGIBLE_FAST_CLASSES = {"motorway", "motorway_link", "trunk", "trunk_link", "primary"}
+ZIPPER_DEFAULT = "left"
 
 BARRIER_PROP_GROUP = "de_barrier"
 SIGN_123_GROUP = "de_sign_123"
@@ -167,7 +173,7 @@ def _match_nearest_drivable(pt: np.ndarray, near_roads: list):
     for item in near_roads or ():
         fid, sp, raw_pts = str(item[0]), item[1], item[2]
         cls = getattr(sp, "cls", "")
-        if cls not in DRIVABLE_CLASSES or getattr(sp, "link", False):
+        if (cls not in DRIVABLE_CLASSES and cls not in ELIGIBLE_FAST_CLASSES) or getattr(sp, "link", False):
             continue
         if getattr(sp, "bridge", False) or getattr(sp, "tunnel", False):
             continue
@@ -193,6 +199,23 @@ def _match_nearest_drivable(pt: np.ndarray, near_roads: list):
         if best is None or d_c < best[0]:
             best = (d_c, fid, sp, pts, s_hit, total)
     return best
+
+
+def _is_fast_road(sp) -> bool:
+    """True for an Autobahn-grade road wide/same-direction enough for the stepped 120/100/80 roadwork approach."""
+    cls = str(getattr(sp, "cls", "") or "").lower()
+    if cls not in ELIGIBLE_FAST_CLASSES:
+        return False
+    if cls in ("motorway", "motorway_link", "trunk", "trunk_link"):
+        return True
+    width = float(getattr(sp, "width", 0.0) or 0.0)
+    if bool(getattr(sp, "oneway", False)) or width >= 9.0:
+        return True
+    try:
+        lanes = int(getattr(sp, "lanes", 0) or 0)
+    except (TypeError, ValueError):
+        lanes = 0
+    return lanes >= 2
 
 
 def _build_zone_geometry(
@@ -249,14 +272,30 @@ def _build_zone_geometry(
     if len(barriers) < 4:
         return None
 
-    # Temporary speed limit: 30 km/h urban/narrow, 50 km/h rural primary/secondary.
+    # Temporary speed limit: Autobahn steps 120/100/80 with a left-lane zipper merge; else 30 urban/narrow, 50 rural.
     is_urban = bool(getattr(sp, "urban", False))
-    work_limit = 30.0 if (is_urban or width < 6.8) else 50.0
-    sign_274 = SIGN_274_30_GROUP if work_limit <= 30.0 else SIGN_274_50_GROUP
+    is_fast = _is_fast_road(sp)
+    if is_fast:
+        work_limit = 80.0
+        steps = list(AUTOBAHN_STEPS_KPH)
+        closing = ZIPPER_DEFAULT
+        sign_274 = SIGN_274_50_GROUP
+        lead_ins = (
+            (max(2.0, s0 - 58.0), SIGN_123_GROUP),
+            (max(2.0, s0 - 32.0), SIGN_123_GROUP),
+            (max(2.0, s0 - 16.0), SIGN_123_GROUP),
+            (max(2.0, s0 - 7.0), SIGN_274_50_GROUP),
+        )
+    else:
+        work_limit = 30.0 if (is_urban or width < 6.8) else 50.0
+        steps = None
+        closing = None
+        sign_274 = SIGN_274_30_GROUP if work_limit <= 30.0 else SIGN_274_50_GROUP
+        lead_ins = ((max(2.0, s0 - 16.0), SIGN_123_GROUP), (max(2.0, s0 - 7.0), sign_274))
 
-    # Upstream lead-in signs (18 m & 8 m before s0) strictly off the carriageway on the right verge.
+    # Upstream lead-in signs strictly off the carriageway on the right verge (the 274_50 after the warning steps).
     signs: list[tuple[str, np.ndarray, float]] = []
-    for s_lead, grp in ((max(2.0, s0 - 16.0), SIGN_123_GROUP), (max(2.0, s0 - 7.0), sign_274)):
+    for s_lead, grp in lead_ins:
         pos, tang = _sample_along(pts, seg, seg_l, cum, s_lead)
         right = np.array([tang[1], -tang[0]], dtype=np.float64)
         for extra in (0.75, 1.25, 1.85):
@@ -270,7 +309,10 @@ def _build_zone_geometry(
                 signs.append((grp, s_xy, round((_yaw_deg(float(tang[0]), float(tang[1])) - 90.0) % 360.0, 2)))
                 break
 
-    corridor = (zone_id, p0, p1, half_w + 0.5, work_limit)
+    if is_fast:
+        corridor = (zone_id, p0, p1, half_w + 0.5, work_limit, steps, closing)
+    else:
+        corridor = (zone_id, p0, p1, half_w + 0.5, work_limit)
     return barriers, signs, corridor
 
 
@@ -321,7 +363,9 @@ def plan_de_roadworks(
         cands = []
         for item in near_roads:
             fid, sp, raw_pts = str(item[0]), item[1], item[2]
-            if getattr(sp, "cls", "") not in ELIGIBLE_CLASSES or getattr(sp, "link", False):
+            if getattr(sp, "cls", "") not in ELIGIBLE_CLASSES and getattr(sp, "cls", "") not in ELIGIBLE_FAST_CLASSES:
+                continue
+            if getattr(sp, "link", False):
                 continue
             if getattr(sp, "bridge", False) or getattr(sp, "tunnel", False):
                 continue
@@ -352,7 +396,9 @@ def plan_de_roadworks(
 
     # Verify strict Germany border membership before emitting props/corridors.
     barriers, signs, corridor = planned_zones[0]
-    zid, p0, p1, half_w, work_limit = corridor
+    zid, p0, p1, half_w, work_limit = corridor[0], corridor[1], corridor[2], corridor[3], corridor[4]
+    steps = corridor[5] if len(corridor) > 5 else None
+    closing = corridor[6] if len(corridor) > 6 else None
     mid_xy = 0.5 * (p0 + p1)
     if not bool(germany.de_at(frame, np.array([float(mid_xy[0])]), np.array([float(mid_xy[1])]))[0]):
         return [], []
@@ -397,7 +443,7 @@ def plan_de_roadworks(
     if not prop_rows:
         return [], []
 
-    roadwork_rows = [[
+    roadwork_row = [
         zid,
         round(float(p0[0]), 3),
         round(float(p0[1]), 3),
@@ -405,5 +451,9 @@ def plan_de_roadworks(
         round(float(p1[1]), 3),
         round(float(half_w), 2),
         round(float(work_limit), 1),
-    ]]
+    ]
+    if steps is not None:
+        roadwork_row.append([float(s) for s in steps])
+        roadwork_row.append(closing or ZIPPER_DEFAULT)
+    roadwork_rows = [roadwork_row]
     return prop_rows, roadwork_rows

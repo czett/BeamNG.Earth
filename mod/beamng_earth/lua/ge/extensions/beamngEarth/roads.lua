@@ -549,6 +549,10 @@ local function dropTile(key)
   if t.speedTraps then speedtraps.dropKey(key) end
   if t.deSpeedCameras then M._speedCameras.dropKey(key) end
   if t.deRoadworks then M._speedCameras.dropKey(key) end
+  if t.deRoadworks then
+    local ng = package.loaded['beamngEarth/navgraph']
+    if ng and ng.dropRoadworks then ng.dropRoadworks(key) end
+  end
   if t.fuel then require('beamngEarth/gasstations').dropKey(key) end
   if t.sound then require('beamngEarth/ambience').dropSpaces(key) end
   if t.deChurches then require('beamngEarth/ambience').dropChurches(key) end
@@ -1282,7 +1286,10 @@ local function geoRows(key, t, data, replacing, merging)
     t.deSpeedCameras = true
   end
   if type(data.deRoadworks) == 'table' and data.deRoadworks[1] and not (merging and t.deRoadworks) then
-    M._speedCameras.onRoadworks(key, M.mapRoadworks(pl, data.deRoadworks))
+    local rw = M.mapRoadworks(pl, data.deRoadworks)
+    M._speedCameras.onRoadworks(key, rw)
+    local ng = package.loaded['beamngEarth/navgraph']
+    if ng and ng.onRoadworks then ng.onRoadworks(key, rw) end
     t.deRoadworks = true
   end
   if type(data.fuel) == 'table' and data.fuel[1] and not (merging and t.fuel) then
@@ -1968,6 +1975,8 @@ function M.onTile(msg, currentAnchor, a)
   end
   if type(data.deRoadworks) == 'table' and data.deRoadworks[1] then
     M._speedCameras.onRoadworks(key, data.deRoadworks)
+    local ng = package.loaded['beamngEarth/navgraph']
+    if ng and ng.onRoadworks then ng.onRoadworks(key, data.deRoadworks) end
     tiles[key].deRoadworks = true
   end
   sinceChange = stopwatch.new()
