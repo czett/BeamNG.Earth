@@ -11,6 +11,7 @@ Handles:
 
 from dataclasses import dataclass
 import hashlib
+import logging
 import math
 import os
 import numpy as np
@@ -29,6 +30,7 @@ from . import classifier
 from . import texture_atlas
 
 
+log = logging.getLogger("earthd.de_enhancer")
 METAL_MATERIAL = "bne_sign_metal"
 
 # Junction/street-sign geometry constants
@@ -684,18 +686,26 @@ def encode_streets_and_furniture_mesh(
     uv_map: dict[str, tuple[float, float, float, float]],
     origin: tuple[float, float, float],
     fuel_mat: str | None = None,
+    park_plan=None,
+    lm_plan=None,
+    ground=None,
 ) -> bytes | None:
-    """Encode batched `destreets.cdae` containing street signs + German transit stops & sidewalk micro-props."""
+    """Encode batched `destreets.cdae` containing street signs + German transit stops, parking, landmarks & micro-props."""
     from . import furniture_de
+    from . import landmarks_de
+    from . import parking_de
 
     has_furn = furn_plan is not None and furn_plan.has_any
-    if (not posts and not has_furn) or not atlas_mat or not uv_map:
+    has_park = park_plan is not None and park_plan.has_any
+    has_lm = lm_plan is not None and lm_plan.has_any
+    if (not posts and not has_furn and not has_park and not has_lm) or not atlas_mat or not uv_map:
         return None
     mats = [METAL_MATERIAL, atlas_mat] + ([fuel_mat] if fuel_mat else [])
     fuel_mat_idx = 2 if fuel_mat else None
     mb = _MeshBuilder(mats, origin=origin)
     axis_z = np.array([0.0, 0.0, 1.0], dtype=np.float64)
 
+    missing_street = 0
     for post in posts or ():
         if not post.blades:
             continue
@@ -707,6 +717,7 @@ def encode_streets_and_furniture_mesh(
             key = f"street|{style_variant}|{name}"
             uv = uv_map.get(key)
             if uv is None:
+                missing_street += 1
                 continue
             axis_x = np.array([float(b_dir[0]), float(b_dir[1]), 0.0], dtype=np.float64)
             axis_y = np.array([float(b_dir[1]), -float(b_dir[0]), 0.0], dtype=np.float64)
@@ -730,8 +741,15 @@ def encode_streets_and_furniture_mesh(
                 face_mat=1,
             )
 
+    if missing_street > 0:
+        log.warning("de_street_enhancer placement: skipped %d street blade(s) missing atlas UVs", missing_street)
+
     if has_furn:
         furniture_de.append_furniture_geometry(mb, furn_plan, uv_map, fuel_mat_idx=fuel_mat_idx)
+    if has_park:
+        parking_de.bake(mb, park_plan, uv_map=uv_map)
+    if has_lm:
+        landmarks_de.bake(mb, lm_plan, ground, uv_map=uv_map)
 
     if mb.empty():
         return None
@@ -741,6 +759,10 @@ def encode_streets_and_furniture_mesh(
     if has_furn and (furn_plan.fuel_pylons or furn_plan.bus_stops):
         macro_mb = _MeshBuilder(mats, origin=origin)
         furniture_de.append_furniture_geometry(macro_mb, furn_plan, uv_map, macro_only=True, fuel_mat_idx=fuel_mat_idx)
+        if has_park:
+            parking_de.bake(macro_mb, park_plan, uv_map=uv_map)
+        if has_lm:
+            landmarks_de.bake(macro_mb, lm_plan, ground, uv_map=uv_map)
         if not macro_mb.empty() and len(macro_mb.tris) < len(mb.tris):
             r_macro = macro_mb.bounding_radius()
             lod_px = max(180.0, min(5000.0, 3500.0 * r_macro / 160.0))
@@ -784,17 +806,26 @@ def encode_shop_and_housenumbers_mesh(
     hn_targets: list[classifier.HouseNumberTarget] | None,
     atlas_mat: str,
     uv_map: dict[str, tuple[float, float, float, float]],
+    hn_mat: str | None = None,
 ) -> bytes | None:
     """Encode batched `.cdae` bytes of commercial fascias and 3D German house number plaques relative to tile origin."""
     if (not targets and not hn_targets) or not atlas_mat or not uv_map:
         return None
-    mb = _MeshBuilder([METAL_MATERIAL, atlas_mat], origin=(0.0, 0.0, 0.0))
+    mats = [METAL_MATERIAL, atlas_mat]
+    if hn_mat and hn_mat != atlas_mat:
+        mats.append(hn_mat)
+        hn_face_mat = 2
+    else:
+        hn_face_mat = 1
+    mb = _MeshBuilder(mats, origin=(0.0, 0.0, 0.0))
     axis_z = np.array([0.0, 0.0, 1.0], dtype=np.float64)
 
+    missing_shop = 0
     for t in targets or ():
         key = f"shop|{t.spec_brand.key}|{t.label}"
         uv = uv_map.get(key)
         if uv is None:
+            missing_shop += 1
             continue
         axis_x = np.array([float(t.d_along[0]), float(t.d_along[1]), 0.0], dtype=np.float64)
         axis_y = np.array([float(t.out_normal[0]), float(t.out_normal[1]), 0.0], dtype=np.float64)
@@ -814,9 +845,11 @@ def encode_shop_and_housenumbers_mesh(
             face_mat=1,
         )
 
+    missing_hn = 0
     for hn in hn_targets or ():
         uv = uv_map.get(f"hn|{hn.number}")
         if uv is None:
+            missing_hn += 1
             continue
         axis_x = np.array([float(hn.d_along[0]), float(hn.d_along[1]), 0.0], dtype=np.float64)
         axis_y = np.array([float(hn.out_normal[0]), float(hn.out_normal[1]), 0.0], dtype=np.float64)
@@ -832,7 +865,13 @@ def encode_shop_and_housenumbers_mesh(
             front_uv=uv,
             back_uv=None,
             body_mat=0,
-            face_mat=1,
+            face_mat=hn_face_mat,
+        )
+
+    if missing_shop > 0 or missing_hn > 0:
+        log.warning(
+            "de_street_enhancer placement: skipped %d shop fascia(s) and %d house number(s) missing atlas UVs",
+            missing_shop, missing_hn,
         )
 
     if mb.empty():
@@ -843,7 +882,7 @@ def encode_shop_and_housenumbers_mesh(
     lods = None
     min_visible_px = None
     if targets and hn_targets:
-        macro_mb = _MeshBuilder([METAL_MATERIAL, atlas_mat], origin=(0.0, 0.0, 0.0))
+        macro_mb = _MeshBuilder(mats, origin=(0.0, 0.0, 0.0))
         for t in targets:
             uv = uv_map.get(f"shop|{t.spec_brand.key}|{t.label}")
             if uv is None:

@@ -15,8 +15,8 @@
           1.0,
           1.0
         ],
-        "metallicFactor": 1.0,
-        "roughnessFactor": 1.0,
+        "metallicFactor": 0.55,
+        "roughnessFactor": 0.5,
         "normalMapStrength": 0.8,
         "useAnisotropic": true
       },

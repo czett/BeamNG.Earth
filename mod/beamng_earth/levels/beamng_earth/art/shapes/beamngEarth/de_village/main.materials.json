@@ -1,0 +1,102 @@
+{
+  "bne_de_hop_pole": {
+    "name": "bne_de_hop_pole",
+    "mapTo": "bne_de_hop_pole",
+    "class": "Material",
+    "persistentId": "e2cedeb1-9782-50b7-a480-f589585bd3da",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.38,
+          0.28,
+          0.18,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.86
+      },
+      {},
+      {},
+      {}
+    ],
+    "groundType": "WOOD",
+    "materialTag0": "beamng",
+    "materialTag1": "beamngEarth",
+    "version": 1.5
+  },
+  "bne_de_hop_string": {
+    "name": "bne_de_hop_string",
+    "mapTo": "bne_de_hop_string",
+    "class": "Material",
+    "persistentId": "baa825cc-1a19-5136-bdf5-ac5e3710d737",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.22,
+          0.34,
+          0.16,
+          1.0
+        ],
+        "metallicFactor": 0.2,
+        "roughnessFactor": 0.65
+      },
+      {},
+      {},
+      {}
+    ],
+    "groundType": "WOOD",
+    "materialTag0": "beamng",
+    "materialTag1": "beamngEarth",
+    "version": 1.5
+  },
+  "bne_de_stream_bank": {
+    "name": "bne_de_stream_bank",
+    "mapTo": "bne_de_stream_bank",
+    "class": "Material",
+    "persistentId": "ad129be8-c53a-579e-8a30-7cc89b3b1bed",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.36,
+          0.38,
+          0.31,
+          1.0
+        ],
+        "metallicFactor": 0.0,
+        "roughnessFactor": 0.88
+      },
+      {},
+      {},
+      {}
+    ],
+    "groundType": "ROCK",
+    "materialTag0": "beamng",
+    "materialTag1": "beamngEarth",
+    "version": 1.5
+  },
+  "bne_de_stream_bridge": {
+    "name": "bne_de_stream_bridge",
+    "mapTo": "bne_de_stream_bridge",
+    "class": "Material",
+    "persistentId": "348fdb11-26c3-5efe-b5a0-5e95d2465d07",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.54,
+          0.56,
+          0.58,
+          1.0
+        ],
+        "metallicFactor": 0.65,
+        "roughnessFactor": 0.42
+      },
+      {},
+      {},
+      {}
+    ],
+    "groundType": "METAL",
+    "materialTag0": "beamng",
+    "materialTag1": "beamngEarth",
+    "version": 1.5
+  }
+}

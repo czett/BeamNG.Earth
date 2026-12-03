@@ -133,10 +133,10 @@ class TestDeStyleContract(unittest.TestCase):
 
             sf, sb, sup = de_enhancer.prepare_shops(None, self.munich, 0, 0, [(spec, 0.0, 0.2)], "/tmp", "/v")
             self.assertEqual((sf, sb, sup), (None, None, set()))
-            st_f, st_b, y_rows = de_enhancer.finish_streets_and_yards(
+            st_f, st_b, y_rows, c_bells = de_enhancer.finish_streets_and_yards(
                 None, self.munich, 0, 0, box, [], {}, [], None, [(spec, 0.0, 0.2)], [], [], [], None, "/tmp", "/v"
             )
-            self.assertEqual((st_f, st_b, y_rows), (None, None, []))
+            self.assertEqual((st_f, st_b, y_rows, c_bells), (None, None, [], []))
 
         # Verify buildings.materials.json matches upstream/main with zero unconditional static diffs
         diff = subprocess.run(

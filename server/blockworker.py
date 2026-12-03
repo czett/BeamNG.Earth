@@ -1955,13 +1955,14 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     de_streets_blob = None
     de_speed_cameras = []
     de_roadworks = []
+    de_churches = []
     if not fast_lane and out_dir is not None and vfs_dir is not None:
         _de_ground = lambda x, y: (
             np.zeros(0, np.float64)
             if len(x) == 0
             else roadmeshmod.drawn_ground(frame, drawn, np.c_[x, y], q)
         )
-        st_face, de_streets_blob, de_yard_rows = de_enhancer.finish_streets_and_yards(
+        st_face, de_streets_blob, de_yard_rows, de_churches = de_enhancer.finish_streets_and_yards(
             _s.md,
             frame,
             tx,
@@ -1999,9 +2000,15 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         )
         if de_rest_props:
             props = (props or []) + de_rest_props
+        de_landscape_props = de_enhancer.build_landscape(
+            _s.md, frame, tx, ty, box, _de_ground, existing_props=props, de_detail=de_detail
+        )
+        if de_landscape_props:
+            props = (props or []) + de_landscape_props
     P.de_streets, P.de_shops, P.de_faces = de_streets_blob, de_shops_blob, (de_faces_map or None)
     P.de_speed_cameras = de_speed_cameras
     P.de_roadworks = de_roadworks
+    P.de_churches = de_churches
     P.signs = signs
     P.chunks, P.ctx, P.walks, P.box, P.origin = chunks, ctx, walks, box, (x0, y0, 0.0)
     P.custom, P.custom_entries = _custom, _entries
@@ -2049,7 +2056,8 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                                de_shops=getattr(P, "de_shops", None),
                                de_faces=getattr(P, "de_faces", None),
                                de_speed_cameras=getattr(P, "de_speed_cameras", ()),
-                               de_roadworks=getattr(P, "de_roadworks", ())) + (P.fuel_pads, P.fuel_tried)
+                               de_roadworks=getattr(P, "de_roadworks", ()),
+                               de_churches=getattr(P, "de_churches", ())) + (P.fuel_pads, P.fuel_tried)
     mark("write")
     return out
 
@@ -2070,7 +2078,7 @@ SCENERY_JSON_KEYS = frozenset((
     "signs", "regionalSigns",
     "wire", "props", "townsigns", "park", "b3dmr", "b3dmrMatRev",
     "turbines", "wells", "sound",
-    "destreets", "deshops", "deFaces", "deSpeedCameras", "deRoadworks", "speedTraps",
+    "destreets", "deshops", "deFaces", "deSpeedCameras", "deRoadworks", "deChurches", "speedTraps",
 ))
 
 
@@ -2195,6 +2203,7 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
                                    de_faces=getattr(P, "de_faces", None),
                                    de_speed_cameras=getattr(P, "de_speed_cameras", ()),
                                    de_roadworks=getattr(P, "de_roadworks", ()),
+                                   de_churches=getattr(P, "de_churches", ()),
                                    b3dmr_mat_rev=mat_rev)
         with open(os.path.join(tmpdir, f"roads_0_{tile}_None.json"), encoding="utf-8") as f:
             data = json.loads(f.read())

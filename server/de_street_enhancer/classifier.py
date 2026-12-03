@@ -36,6 +36,17 @@ RETAIL_CATEGORIES = frozenset({
     "restaurant",
     "fast_food",
     "kebab_shop",
+    "burger",
+    "biergarten",
+    "beer_garden",
+    "pub",
+    "inn",
+    "guest_house",
+    "hotel",
+    "ice_cream",
+    "gas_station",
+    "fueling_station",
+    "fuel",
     "department_store",
     "retail",
     "shop",
@@ -49,9 +60,11 @@ RETAIL_CATEGORIES = frozenset({
 
 COMMERCIAL_SHOP_ASSIGN_SHARE = 0.78
 MAX_POI_MATCH_M = 5.5
+MAX_ROAD_FALLBACK_M = 25.0
 COURTYARD_RAY_CLEAR_M = 2.6
-MIN_SHOP_WALL_M = 3.2
-MIN_SHOP_HEIGHT_M = 3.1
+MIN_SHOP_WALL_M = 2.6
+MIN_SHOP_HEIGHT_M = 2.7
+MIN_SHOP_BAND_M = 0.28
 
 DE_HOUSE_CLASSES = frozenset({
     "house",
@@ -298,7 +311,14 @@ def _extract_cell_pois(f) -> list[RetailCandidate]:
     return out
 
 
-def load_tile_pois(md, frame, tile_cells, x0: float, y0: float) -> list[tuple[RetailCandidate, np.ndarray]]:
+def load_tile_pois(
+    md,
+    frame,
+    tile_cells,
+    x0: float = 0.0,
+    y0: float = 0.0,
+    box: tuple[float, float, float, float] | None = None,
+) -> list[tuple[RetailCandidate, np.ndarray]]:
     """Fetch and project DE retail POIs near the tile into tile-local ENU metres."""
     if md is None:
         return []
@@ -329,15 +349,69 @@ def load_tile_pois(md, frame, tile_cells, x0: float, y0: float) -> list[tuple[Re
         return []
 
     e, n, _ = frame.geodetic_to_enu(lats, lons, np.zeros(len(cands), dtype=np.float64))
+    has_box = box is not None and len(box) >= 4
+    if has_box:
+        bx0, by0, bx1, by1 = float(box[0]), float(box[1]), float(box[2]), float(box[3])
     for i, poi in enumerate(cands):
         if in_de[i]:
-            xy = np.array([float(e[i]) - x0, float(n[i]) - y0], dtype=np.float64)
-            if -25.0 <= xy[0] <= 281.0 and -25.0 <= xy[1] <= 281.0:
+            wx, wy = float(e[i]), float(n[i])
+            xy = np.array([wx - float(x0), wy - float(y0)], dtype=np.float64)
+            if has_box:
+                if (bx0 - 25.0) <= wx <= (bx1 + 25.0) and (by0 - 25.0) <= wy <= (by1 + 25.0):
+                    out.append((poi, xy))
+            elif -25.0 <= xy[0] <= 281.0 and -25.0 <= xy[1] <= 281.0:
                 out.append((poi, xy))
     return out
 
 
-def _pick_street_edge(spec, ring: np.ndarray, other_rings: list[np.ndarray]) -> int | None:
+def _ring_area2(ring: np.ndarray) -> float:
+    x = ring[:, 0]
+    y = ring[:, 1]
+    return float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+
+
+def _normalize_road_polylines(roads) -> list[np.ndarray]:
+    """Extract finite `(N, 2)` float64 polylines from raw arrays or `near_roads` tuples."""
+    if not roads:
+        return []
+    out: list[np.ndarray] = []
+    for entry in roads:
+        pts = entry
+        if isinstance(entry, (tuple, list)) and len(entry) >= 3 and not isinstance(entry[0], (int, float, np.number)):
+            sp = entry[1]
+            cls = (getattr(sp, "cls", "") or "").lower()
+            if cls in ("footway", "cycleway", "path", "steps", "bridleway"):
+                continue
+            pts = entry[2]
+        arr = np.asarray(pts, dtype=np.float64)
+        if arr.ndim == 2 and arr.shape[0] >= 2 and arr.shape[1] >= 2 and np.isfinite(arr[:, :2]).all():
+            out.append(np.ascontiguousarray(arr[:, :2], dtype=np.float64))
+    return out
+
+
+def _closest_point_on_polylines(pt: np.ndarray, lines: list[np.ndarray]) -> tuple[float, np.ndarray | None]:
+    """Return `(min_dist, closest_xy)` from 2D `pt` to any polyline in `lines`."""
+    best_d = float("inf")
+    best_q = None
+    px, py = float(pt[0]), float(pt[1])
+    for ln in lines:
+        if len(ln) < 2:
+            continue
+        a = ln[:-1, :2]
+        ab = ln[1:, :2] - a
+        l2 = np.maximum((ab * ab).sum(1), 1e-12)
+        t = np.clip(((px - a[:, 0]) * ab[:, 0] + (py - a[:, 1]) * ab[:, 1]) / l2, 0.0, 1.0)
+        q = a + t[:, None] * ab
+        dists = np.hypot(px - q[:, 0], py - q[:, 1])
+        k = int(np.argmin(dists))
+        d = float(dists[k])
+        if d < best_d:
+            best_d = d
+            best_q = np.array([float(q[k, 0]), float(q[k, 1])], dtype=np.float64)
+    return best_d, best_q
+
+
+def _pick_street_edge(spec, ring: np.ndarray, other_rings: list[np.ndarray], roads=None) -> int | None:
     """Select the visible street-facing wall edge index for shop fascia placement."""
     candidates: list[int] = []
     if getattr(spec, "sign", None) is not None:
@@ -349,6 +423,7 @@ def _pick_street_edge(spec, ring: np.ndarray, other_rings: list[np.ndarray]) -> 
             candidates.append(int(e))
 
     n = len(ring)
+    sign_out = 1.0 if _ring_area2(ring) >= 0.0 else -1.0
     for edge in candidates:
         if edge < 0 or edge >= n:
             continue
@@ -358,12 +433,84 @@ def _pick_street_edge(spec, ring: np.ndarray, other_rings: list[np.ndarray]) -> 
         if L < MIN_SHOP_WALL_M:
             continue
         d = vec / L
-        out = np.array([d[1], -d[0]], dtype=np.float64)
+        out = np.array([d[1], -d[0]], dtype=np.float64) * sign_out
         mid = 0.5 * (a + b)
         if _ray_hits_building(mid + out * 0.25, out, COURTYARD_RAY_CLEAR_M, other_rings):
             continue
         return edge
-    return None
+
+    road_lines = _normalize_road_polylines(roads)
+    if not road_lines:
+        return None
+
+    best_edge = None
+    best_score = -float("inf")
+    for edge in range(n):
+        a, b = ring[edge], ring[(edge + 1) % n]
+        vec = b - a
+        L = float(np.hypot(vec[0], vec[1]))
+        if L < MIN_SHOP_WALL_M:
+            continue
+        d = vec / L
+        out = np.array([d[1], -d[0]], dtype=np.float64) * sign_out
+        mid = 0.5 * (a + b)
+        if _ray_hits_building(mid + out * 0.25, out, COURTYARD_RAY_CLEAR_M, other_rings):
+            continue
+        dist_r, q_r = _closest_point_on_polylines(mid, road_lines)
+        if q_r is None or dist_r > MAX_ROAD_FALLBACK_M:
+            continue
+        to_road = q_r - mid
+        rl = float(np.hypot(to_road[0], to_road[1]))
+        dot = float(np.dot(out, to_road / max(rl, 1e-6))) if rl > 1e-6 else 1.0
+        if dot <= 0.10:
+            continue
+        score = dot - 0.02 * dist_r
+        if score > best_score:
+            best_score = score
+            best_edge = edge
+    return best_edge
+
+
+def _match_poi_for_building(
+    ring: np.ndarray,
+    rx0: float,
+    ry0: float,
+    rx1: float,
+    ry1: float,
+    tile_pois: list[tuple[RetailCandidate, np.ndarray]],
+    used_pois: set[int],
+    street_a: np.ndarray | None = None,
+    street_d: np.ndarray | None = None,
+    street_L: float = 0.0,
+) -> int | None:
+    """Find best unused retail POI inside `ring` or within `MAX_POI_MATCH_M` of its walls."""
+    if not tile_pois:
+        return None
+    closed_ring = np.vstack((ring[:, :2], ring[:1, :2]))
+    best_poi_idx = None
+    best_score = MAX_POI_MATCH_M + 1.0
+    px_lo, px_hi = rx0 - MAX_POI_MATCH_M, rx1 + MAX_POI_MATCH_M
+    py_lo, py_hi = ry0 - MAX_POI_MATCH_M, ry1 + MAX_POI_MATCH_M
+    for p_idx, (poi, p_xy) in enumerate(tile_pois):
+        if p_idx in used_pois:
+            continue
+        px_v, py_v = float(p_xy[0]), float(p_xy[1])
+        if px_v < px_lo or px_v > px_hi or py_v < py_lo or py_v > py_hi:
+            continue
+        inside = _point_in_ring(p_xy, ring)
+        dist_any = min_dist_to_polylines(p_xy, [closed_ring])
+        if street_a is not None and street_d is not None and street_L > 1e-6:
+            t_seg = float(np.clip(np.dot(p_xy - street_a, street_d) / street_L, 0.0, 1.0))
+            dist_street = float(np.hypot(*(p_xy - (street_a + street_d * (t_seg * street_L)))))
+        else:
+            dist_street = dist_any
+        if inside or dist_any <= MAX_POI_MATCH_M:
+            d_rank = 0.0 if inside else (dist_street if dist_street <= MAX_POI_MATCH_M else dist_any + 0.5)
+            score = d_rank - 0.25 * poi.confidence
+            if score < best_score:
+                best_score = score
+                best_poi_idx = p_idx
+    return best_poi_idx
 
 
 def classify_commercial_buildings(
@@ -373,6 +520,8 @@ def classify_commercial_buildings(
     x0: float,
     y0: float,
     tile_size: float = 256.0,
+    box: tuple[float, float, float, float] | None = None,
+    roads=None,
 ) -> tuple[list[ShopTarget], set[int]]:
     """Classify eligible German commercial facades into `ShopTarget` placements.
 
@@ -380,10 +529,12 @@ def classify_commercial_buildings(
     buildings whose generic flat `buildings._signs()` boxes should be suppressed.
     """
     import buildings
+    import roads as roadsmod
 
     if not items:
         return [], set()
 
+    road_lines = _normalize_road_polylines(roads)
     targets: list[ShopTarget] = []
     suppress_ids: set[int] = set()
     used_pois: set[int] = set()
@@ -398,16 +549,7 @@ def classify_commercial_buildings(
     for idx, (spec, gmin, gmax) in enumerate(items):
         if (spec.min_h or 0.0) > 0.5 or getattr(spec, "portal", False) or getattr(spec, "deck", False) or getattr(spec, "ship", False):
             continue
-        cls = (getattr(spec, "cls", None) or "").lower()
-        if cls in DE_SKIP_CLASSES:
-            continue
-        is_shop = bool(getattr(spec, "shop", False)) or cls in buildings.SHOP_CLASSES
-        if not is_shop:
-            continue
         if float(getattr(spec, "height", 0.0) or 0.0) < MIN_SHOP_HEIGHT_M:
-            continue
-        # Require a pitched building to explicitly be flagged as street-facing shopfront.
-        if getattr(spec, "roof", "flat") != "flat" and not getattr(spec, "shop", False):
             continue
 
         ring = np.asarray(spec.ring, dtype=np.float64)
@@ -415,24 +557,42 @@ def classify_commercial_buildings(
             continue
         rx0, ry0 = float(ring[:, 0].min()), float(ring[:, 1].min())
         rx1, ry1 = float(ring[:, 0].max()), float(ring[:, 1].max())
+
+        cls = (getattr(spec, "cls", None) or "").lower()
+        is_shop = bool(getattr(spec, "shop", False)) or cls in buildings.SHOP_CLASSES
+        procedural_ok = (
+            cls not in DE_SKIP_CLASSES
+            and is_shop
+            and not (getattr(spec, "roof", "flat") != "flat" and not getattr(spec, "shop", False))
+        )
+
+        # Real retail `places` POI is the authority: accept pitched / non-shop / untyped buildings when matched.
+        has_poi_cand = _match_poi_for_building(ring, rx0, ry0, rx1, ry1, tile_pois, used_pois) is not None
+        if not has_poi_cand and not procedural_ok:
+            continue
+
         pad_c = COURTYARD_RAY_CLEAR_M + 0.5
         others = [
             r for r, (bx0, by0, bx1, by1) in rings
             if bx1 >= rx0 - pad_c and bx0 <= rx1 + pad_c and by1 >= ry0 - pad_c and by0 <= ry1 + pad_c
             and r is not ring and not np.array_equal(r, ring[:, :2])
         ]
-        edge = _pick_street_edge(spec, ring, others)
+        edge = _pick_street_edge(spec, ring, others, roads=road_lines)
         if edge is None:
             continue
 
+        sign_out = 1.0 if _ring_area2(ring) >= 0.0 else -1.0
         a, b = ring[edge], ring[(edge + 1) % len(ring)]
         L = float(np.hypot(b[0] - a[0], b[1] - a[1]))
         d = (b - a) / L
-        out = np.array([d[1], -d[0]], dtype=np.float64)
+        out = np.array([d[1], -d[0]], dtype=np.float64) * sign_out
         mid = 0.5 * (a + b)
 
-        # Enforce strict half-open tile ownership on fascia midpoint to avoid duplicates across borders.
-        if not (0.0 <= float(mid[0]) < tile_size and 0.0 <= float(mid[1]) < tile_size):
+        # Enforce strict tile ownership on fascia midpoint to avoid duplicates across borders.
+        if box is not None:
+            if not roadsmod.box_owns(box, float(mid[0]) + float(x0), float(mid[1]) + float(y0)):
+                continue
+        elif not (0.0 <= float(mid[0]) < tile_size and 0.0 <= float(mid[1]) < tile_size):
             continue
 
         lat_m, lon_m, _ = frame.enu_to_geodetic(float(mid[0]) + x0, float(mid[1]) + y0, 0.0)
@@ -441,21 +601,20 @@ def classify_commercial_buildings(
             continue
 
         # Vertical placement directly above ground-floor shopfront windows without exceeding parapet/eaves.
-        z_base = float(gmax if getattr(spec, "windows", True) is False else gmin)
         z_eave = buildings.base_z(spec, gmin, gmax) + float(spec.min_h or 0.0) + float(spec.height)
+        floors = int(getattr(spec, "floors", 1) or 1)
         if getattr(spec, "windows", True) is False:
             z_band_top = min(float(gmax) + buildings.GROUND_FLOOR_SHOP_M + 1.15, z_eave)
-        elif (spec.floors or 1) > 1:
-            z_band_top = z_eave - (spec.floors - 1) * float(spec.floor_h or buildings.FLOOR_M)
+        elif floors > 1:
+            z_band_top = z_eave - (floors - 1) * float(spec.floor_h or buildings.FLOOR_M)
         else:
             z_band_top = z_eave
 
         fascia_h = 0.64 if L < 10.0 else 0.78
-        # Lower Z by ~0.12 m and stay cleanly below overhanging flat cornices (0.45 m down) or pitched eaves.
         has_cornice = (
             getattr(spec, "roof", "flat") == "flat"
             and not getattr(spec, "plain", False)
-            and (spec.floors or 1) <= 6
+            and floors <= 6
         )
         cornice_clear = (buildings.CORNICE_DOWN_M + 0.06) if has_cornice else 0.0
         if getattr(spec, "roof", "flat") != "flat":
@@ -463,43 +622,34 @@ def classify_commercial_buildings(
             eave_clear = max(0.26, oh_max * math.tan(math.radians(buildings.roof_pitch(spec))) + 0.08)
         else:
             eave_clear = 0.26
-        z_top = min(z_band_top - 0.22, z_eave - max(cornice_clear, eave_clear))
+        z_max_top = z_eave - max(cornice_clear, eave_clear)
+        z_top = min(z_band_top - 0.22, z_max_top)
         z_bot = max(float(gmax) + 2.28, z_top - fascia_h)
-        if z_top - z_bot < 0.42:
+        if z_top - z_bot < MIN_SHOP_BAND_M and floors <= 2:
+            # Clamp fascia band to the available 1-2 storey wall band instead of dropping pitched village shops.
+            z_top = min(z_band_top + 0.18, z_max_top) if floors == 2 else z_max_top
+            z_bot = max(float(gmin) + 1.85, float(gmax) + 1.85, z_top - fascia_h)
+            if z_top - z_bot < MIN_SHOP_BAND_M and (z_top - (float(gmin) + 1.50)) >= MIN_SHOP_BAND_M:
+                z_bot = z_top - MIN_SHOP_BAND_M
+        if z_top - z_bot < MIN_SHOP_BAND_M:
             continue
 
-        fascia_w = min(L - 0.65, max(2.6, L * 0.72, 4.8))
-        fascia_w = min(fascia_w, L - 0.40)
-        if fascia_w < 2.2:
+        fascia_w = min(L - 0.30, max(2.0, L * 0.72, min(4.8, L * 0.80)))
+        if fascia_w < 1.8:
             continue
 
-        # 1. Try spatial match with Overture `places` POI inside building or adjacent to street facade.
-        best_poi_idx = None
-        best_score = MAX_POI_MATCH_M + 1.0
-        px_lo, px_hi = rx0 - MAX_POI_MATCH_M, rx1 + MAX_POI_MATCH_M
-        py_lo, py_hi = ry0 - MAX_POI_MATCH_M, ry1 + MAX_POI_MATCH_M
-        for p_idx, (poi, p_xy) in enumerate(tile_pois):
-            if p_idx in used_pois:
-                continue
-            px_v, py_v = float(p_xy[0]), float(p_xy[1])
-            if px_v < px_lo or px_v > px_hi or py_v < py_lo or py_v > py_hi:
-                continue
-            inside = _point_in_ring(p_xy, ring)
-            # Perpendicular/segment distance to street wall.
-            t_seg = float(np.clip(np.dot(p_xy - a, d) / max(L, 1e-6), 0.0, 1.0))
-            dist_wall = float(np.hypot(*(p_xy - (a + d * (t_seg * L)))))
-            if inside or dist_wall <= MAX_POI_MATCH_M:
-                score = (0.0 if inside else dist_wall) - 0.25 * poi.confidence
-                if score < best_score:
-                    best_score = score
-                    best_poi_idx = p_idx
-
+        best_poi_idx = _match_poi_for_building(
+            ring, rx0, ry0, rx1, ry1, tile_pois, used_pois,
+            street_a=a, street_d=d, street_L=L,
+        )
         if best_poi_idx is not None:
             used_pois.add(best_poi_idx)
             poi, _ = tile_pois[best_poi_idx]
             spec_brand = brand_registry.BY_KEY[poi.brand_key]
             label = poi.display_name
         else:
+            if not procedural_ok:
+                continue
             bname = getattr(spec, "name", None)
             if bname:
                 bmatch, blabel = brand_registry.match_poi(None, bname, bname, cls, lat=lat_f)

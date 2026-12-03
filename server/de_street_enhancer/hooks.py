@@ -6,6 +6,9 @@ import numpy as np
 
 from . import classifier
 from . import furniture_de
+from . import landmarks_de
+from . import landscape_de
+from . import parking_de
 from . import placement
 from . import rest_areas
 from . import roadworks
@@ -42,78 +45,142 @@ def prepare_commercial_fascias(
         return None, None, set()
 
     level, fast_pass = de_enhancer.normalize_detail(de_detail)
-    x0, y0, _, _ = roadsmod.tile_bbox(tx, ty)
+    box = roadsmod.tile_bbox(tx, ty)
+    x0, y0, x1, y1 = box[:4]
     cells = roadsmod.cells_of_tile(frame, tx, ty, 35.0)
-    tile_pois = classifier.load_tile_pois(md, frame, cells, x0, y0)
-    targets, suppress_ids = classifier.classify_commercial_buildings(items, tile_pois, frame, x0, y0)
+    tile_pois = classifier.load_tile_pois(md, frame, cells, x0, y0, box=box)
+    near_road_lines = []
+    if md is not None:
+        road_layers = []
+        for k in cells:
+            try:
+                rl = md.cell(k, layers=("roads",), kind="demand").layers.get("roads")
+                if rl is not None:
+                    road_layers.append(rl)
+            except Exception:
+                continue
+        if road_layers:
+            import buildings as buildingsmod
+            near_road_lines = buildingsmod.road_lines(
+                frame,
+                road_layers,
+                float(x0),
+                float(y0),
+                margin=35.0,
+                size=max(float(x1 - x0), float(y1 - y0)),
+                classes=buildingsmod.THROUGH_CLASSES | {"pedestrian", "service"},
+                skip_sub=("parking_aisle",),
+            )
+    targets, suppress_ids = classifier.classify_commercial_buildings(
+        items,
+        tile_pois,
+        frame,
+        float(x0),
+        float(y0),
+        tile_size=max(float(x1 - x0), float(y1 - y0)),
+        box=box,
+        roads=near_road_lines,
+    )
     hn_targets = [] if (level == "low" or fast_pass) else classifier.collect_housenumbers(items, suppress_ids=suppress_ids)
     if not targets and not hn_targets:
         return None, None, set()
 
-    entries: list[tuple[str, object]] = [
-        (f"shop|{t.spec_brand.key}|{t.label}", ("shop", t.spec_brand, t.label))
+    shop_entries: list[tuple[str, object]] = [
+        (f"shop|{t.spec_brand.key}|{t.label}", (t.spec_brand, t.label))
         for t in targets
     ]
-    # Compactly pack up to 4 unique house numbers per 512x64 atlas slot (128x64 each).
+    # Compactly pack up to 4 unique house numbers per 512x64 atlas slot (128x64 each) in a separate atlas
+    # so dense residential house-number grids never starve commercial shop fascias.
     unique_nums = sorted({h.number for h in hn_targets})
     hn_groups: list[tuple[str, list[str]]] = []
+    hn_entries: list[tuple[str, object]] = []
     for i in range(0, len(unique_nums), 4):
         chunk = unique_nums[i : i + 4]
         g_key = f"hngrid|{i // 4}|" + ",".join(chunk)
         hn_groups.append((g_key, chunk))
-        entries.append((g_key, ("hngrid", chunk, None)))
+        hn_entries.append((g_key, chunk))
 
-    def _render_shop_or_hn(item):
-        kind, a, b = item
-        if kind == "hngrid":
-            return texture_atlas.render_housenumber_grid(a)
-        return texture_atlas.render_shop_fascia(a, b)
+    sh_mat = None
+    sh_vfs = None
+    uv_map: dict[str, tuple[float, float, float, float]] = {}
+    if shop_entries:
+        sh_mat, _sh_dds, sh_vfs, sh_uv, _sh_img = texture_atlas.pack_atlas(
+            shop_entries,
+            lambda item: texture_atlas.render_shop_fascia(item[0], item[1]),
+            out_dir,
+            vfs_dir,
+            prefix="sh",
+            skip_render_if_cached=True,
+            max_slots=128,
+        )
+        if sh_mat and sh_vfs and sh_uv:
+            uv_map.update(sh_uv)
+        else:
+            sh_mat = None
+            sh_vfs = None
 
-    mat_name, _dds, vfs_tex, uv_map, _img = texture_atlas.pack_atlas(
-        entries,
-        _render_shop_or_hn,
-        out_dir,
-        vfs_dir,
-        prefix="sh",
-        skip_render_if_cached=True,
-    )
-    if not mat_name or not vfs_tex:
+    hn_mat = None
+    hn_vfs = None
+    if hn_entries:
+        hn_mat, _hn_dds, hn_vfs, hn_uv, _hn_img = texture_atlas.pack_atlas(
+            hn_entries,
+            texture_atlas.render_housenumber_grid,
+            out_dir,
+            vfs_dir,
+            prefix="hn",
+            skip_render_if_cached=True,
+            max_slots=128,
+        )
+        if hn_mat and hn_vfs and hn_uv:
+            for g_key, chunk in hn_groups:
+                slot_uv = hn_uv.get(g_key)
+                if slot_uv is None:
+                    continue
+                for col, num in enumerate(chunk):
+                    uv_map[f"hn|{num}"] = texture_atlas.uv_subrect(
+                        slot_uv,
+                        col * 0.25 + 0.008,
+                        0.06,
+                        (col + 1) * 0.25 - 0.008,
+                        0.94,
+                    )
+        else:
+            hn_mat = None
+            hn_vfs = None
+
+    atlas_primary = sh_mat or hn_mat
+    if not atlas_primary or not uv_map:
         return None, None, set()
 
-    # Slice individual house number UVs from their packed 4x1 grid slots.
-    for g_key, chunk in hn_groups:
-        slot_uv = uv_map.get(g_key)
-        if slot_uv is None:
-            continue
-        for col, num in enumerate(chunk):
-            uv_map[f"hn|{num}"] = texture_atlas.uv_subrect(
-                slot_uv,
-                col * 0.25 + 0.008,
-                0.06,
-                (col + 1) * 0.25 - 0.008,
-                0.94,
-            )
+    missing_shops = sum(1 for t in targets if f"shop|{t.spec_brand.key}|{t.label}" not in uv_map)
+    missing_hns = sum(1 for h in hn_targets if f"hn|{h.number}" not in uv_map)
+    if missing_shops or missing_hns:
+        log.warning(
+            "de_enhancer hooks: tile %s_%s skipped %d shop(s) and %d house number(s) without atlas UV",
+            tx, ty, missing_shops, missing_hns,
+        )
 
     # Clear legacy generic sign bands so enhanced brand panels never z-fight.
     for spec, _, _ in items:
         if id(spec) in suppress_ids:
             spec.sign = None
 
-    shop_blob = placement.encode_shop_and_housenumbers_mesh(targets, hn_targets, mat_name, uv_map)
+    shop_blob = placement.encode_shop_and_housenumbers_mesh(
+        targets, hn_targets, atlas_primary, uv_map, hn_mat=hn_mat
+    )
     if shop_blob is None:
         return None, None, set()
 
-    if targets:
-        face = {
-            mat_name: {
-                "texture": vfs_tex,
-                "emissive": True,
-                "nits": 35,
-                "glowColor": "1 0.94 0.84",
-            }
+    face: dict[str, dict] = {}
+    if sh_mat and sh_vfs:
+        face[sh_mat] = {
+            "texture": sh_vfs,
+            "emissive": True,
+            "nits": 35,
+            "glowColor": "1 0.94 0.84",
         }
-    else:
-        face = {mat_name: {"texture": vfs_tex, "emissive": False}}
+    if hn_mat and hn_vfs:
+        face[hn_mat] = {"texture": hn_vfs, "emissive": False}
     return face, shop_blob, suppress_ids
 
 
@@ -135,8 +202,8 @@ def build_streets_and_yards(
     out_dir: str | None,
     vfs_dir: str | None,
     de_detail=None,
-) -> tuple[dict | None, bytes | None, list[list]]:
-    """Build Feature A (street name signs `.cdae` bytes + atlas) and Feature C (residential yard props)."""
+) -> tuple[dict | None, bytes | None, list[list], list[list[float]]]:
+    """Build Feature A (street name signs `.cdae` bytes + atlas), landmarks/bells, and Feature C (residential yard props)."""
     import de_enhancer
     import furniture
 
@@ -145,6 +212,7 @@ def build_streets_and_yards(
     x0, y0, _, _ = box
     street_face = None
     street_blob = None
+    church_bells: list[list[float]] = []
     rings_arr = [rr for r in (rings or ()) if (rr := placement._finite_2d(r, min_pts=3)) is not None]
     arms_map = furniture._arms(near_roads) if near_roads else {}
 
@@ -195,16 +263,45 @@ def build_streets_and_yards(
                 )
             ]
 
-        if posts or furn_plan.has_any:
+        lm_plan = None
+        if items and near_roads:
+            lm_plan = landmarks_de.plan_landmarks(
+                md, frame, box, items, near_roads, ground, level=level, fast_pass=fast_pass
+            )
+            if lm_plan.prop_rows and isinstance(props, list):
+                props.extend(list(r) for r in lm_plan.prop_rows)
+            if lm_plan.church_bells:
+                church_bells.extend(list(b) for b in lm_plan.church_bells)
+
+        park_plan = parking_de.plan(
+            md,
+            frame,
+            box,
+            near_roads,
+            items=items,
+            drives=list(drives or ()) + list(garage_drives or ()),
+            rings=rings_arr,
+            ground=ground,
+            level=level,
+            fast_pass=fast_pass,
+        )
+        if park_plan.prop_rows and isinstance(props, list):
+            props.extend(list(r) for r in park_plan.prop_rows)
+
+        has_lm = lm_plan is not None and lm_plan.has_any
+        if posts or furn_plan.has_any or park_plan.has_any or has_lm:
             entries: list[tuple[str, object]] = [
                 (f"street|{variant}|{name}", ("street", name, variant))
                 for p in posts
                 for name, _d, _z, variant in p.blades
             ]
-            if furn_plan.has_any:
+            if furn_plan.has_any or has_lm:
                 entries.append((furniture_de.FURNITURE_SWATCH_KEY, ("swatch", None, None)))
+            if furn_plan.has_any:
                 for stop in furn_plan.bus_stops:
                     entries.append((f"busstop|{stop.name}", ("busstop", stop.name, None)))
+            if park_plan.has_any:
+                entries.append((parking_de.PARKING_SWATCH_KEY, ("park_swatch", None, None)))
 
             fuel_entries: list[tuple[str, object]] = [
                 (
@@ -218,6 +315,8 @@ def build_streets_and_yards(
                 kind, a, b = item
                 if kind == "swatch":
                     return texture_atlas.render_furniture_swatch()
+                if kind == "park_swatch":
+                    return texture_atlas.render_parking_swatch()
                 if kind == "busstop":
                     return texture_atlas.render_bus_stop_panel(a)
                 if kind == "fuel":
@@ -250,7 +349,15 @@ def build_streets_and_yards(
                     fp_vfs_tex = None
             if mat_name and vfs_tex:
                 street_blob = placement.encode_streets_and_furniture_mesh(
-                    posts, furn_plan, mat_name, uv_map, (x0, y0, 0.0), fuel_mat=fp_mat_name
+                    posts,
+                    furn_plan,
+                    mat_name,
+                    uv_map,
+                    (x0, y0, 0.0),
+                    fuel_mat=fp_mat_name,
+                    park_plan=park_plan,
+                    lm_plan=lm_plan,
+                    ground=ground,
                 )
                 if street_blob is not None:
                     street_face = {mat_name: {"texture": vfs_tex, "emissive": False}}
@@ -280,7 +387,33 @@ def build_streets_and_yards(
             fast_pass=fast_pass,
         )
 
-    return street_face, street_blob, yard_rows
+    return street_face, street_blob, yard_rows, church_bells
+
+
+def build_landscape(
+    md,
+    frame,
+    tx,
+    ty,
+    box: tuple[float, float, float, float],
+    ground,
+    existing_props: list[list] | None = None,
+    de_detail=None,
+) -> list[list]:
+    """Build German cultural & village landscape props (hop gardens, stream banks/bridges, DE:201 crossings)."""
+    import de_enhancer
+
+    if md is None:
+        return []
+    level, fast_pass = de_enhancer.normalize_detail(de_detail)
+    if fast_pass:
+        return []
+    rows: list[list] = []
+    if level != "low":
+        rows.extend(landscape_de.plan_hop_gardens(md, frame, box, ground))
+        rows.extend(landscape_de.plan_stream_banks(md, frame, box, ground))
+    rows.extend(landscape_de.plan_de_stvo201(md, frame, box, ground, existing_props=existing_props))
+    return rows
 
 
 def build_speed_cameras(

@@ -15,12 +15,15 @@ M.BODY = '/levels/beamng_earth/art/shapes/beamngEarth/sign_town_body'
 -- the model's height (server townsigns.SIGN_H): an item's scale is the row's height over it
 M.HEIGHT_M = 2.1
 M.MAX_M = 400                  -- the tile distance (m) beyond which a sign is not shown
--- The face's Material (the plain 1.0 format, as the speed-limit signs' faces; a mild gloss)
+-- The face's Material (PBR 1.5: matte-satin traffic plate, zero daytime glow, mild retroreflectivity for headlights)
 M.FIELDS = {
-  { 'diffuseColor', '1 1 1 1' },
-  { 'specular', '0.5 0.5 0.5 1' },
-  { 'specularPower', '20' },
-  { 'pixelSpecular', '1' },
+  { 'version', '1.5' },
+  { 'baseColorFactor', '1 1 1 1' },
+  { 'metallicFactor', '0.35' },
+  { 'roughnessFactor', '0.48' },
+  { 'emissiveFactor', '0 0 0' },
+  { 'retroreflectivity', '0.2' },
+  { 'useAnisotropic', '1' },
 }
 M.FALLBACK_COLOR = '0.97 0.97 0.97 1'   -- texture file missing: a blank white plate
 
@@ -51,32 +54,37 @@ end
 local function makeMaterial(name, texture)
   local key = texture or false   -- (none: a white plate, made once too)
   if mats[name] == key then return end
-  local seen = mats[name] ~= nil
   mats[name] = key
   local ok = type(texture) == 'string' and FS:fileExists(texture)
   if not ok then log('W', 'beamngEarth', 'town sign texture missing: ' .. tostring(texture)) end
   local m = scenetree.findObject(name)
   if m then
+    for _, f in ipairs(M.FIELDS) do m:setField(f[1], 0, f[2]) end
     if ok then
+      m:setField('baseColorMap', 0, texture)
       m:setField('colorMap', 0, texture)
-      m:setField('diffuseColor', 0, M.FIELDS[1][2])
-      if seen then
-        pcall(function() m:flush() end)
-        pcall(function() m:reload() end)
-      end
+    else
+      m:setField('baseColorFactor', 0, M.FALLBACK_COLOR)
+      m:setField('diffuseColor', 0, M.FALLBACK_COLOR)
     end
+    pcall(function() m:flush() end)
+    pcall(function() m:reload() end)
     return
   end
   m = createObject('Material')
   m:setField('mapTo', 0, name)
   for _, f in ipairs(M.FIELDS) do m:setField(f[1], 0, f[2]) end
   if ok then
+    m:setField('baseColorMap', 0, texture)
     m:setField('colorMap', 0, texture)
   else
+    m:setField('baseColorFactor', 0, M.FALLBACK_COLOR)
     m:setField('diffuseColor', 0, M.FALLBACK_COLOR)
   end
   m.canSave = false
   m:registerObject(name)
+  pcall(function() m:flush() end)
+  pcall(function() m:reload() end)
   M.count = M.count + 1
 end
 

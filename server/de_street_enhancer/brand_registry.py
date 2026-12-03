@@ -214,6 +214,97 @@ BRANDS: tuple[BrandSpec, ...] = (
         weight=0.8,
     ),
     BrandSpec(
+        key="mcdonalds",
+        title="McDonald's",
+        bg_rgb=(180, 28, 22),
+        fg_rgb=(255, 204, 0),
+        accent_rgb=(255, 204, 0),
+        border_rgb=(255, 204, 0),
+        emblem="mcd_m",
+        wikidata="Q38076",
+        aliases=("mcdonald's", "mcdonalds", "mcdonald"),
+        categories=("fast_food", "burger"),
+        weight=0.7,
+    ),
+    BrandSpec(
+        key="burger_king",
+        title="BURGER KING",
+        bg_rgb=(82, 34, 18),
+        fg_rgb=(255, 198, 42),
+        accent_rgb=(220, 42, 24),
+        border_rgb=(255, 162, 24),
+        emblem="bk_bun",
+        wikidata="Q177054",
+        aliases=("burger king", "burgerking"),
+        categories=("fast_food", "burger"),
+        weight=0.5,
+    ),
+    BrandSpec(
+        key="aral",
+        title="ARAL",
+        bg_rgb=(0, 72, 154),
+        fg_rgb=(255, 255, 255),
+        accent_rgb=(255, 255, 255),
+        border_rgb=(255, 255, 255),
+        emblem="aral_diamond",
+        wikidata="Q565734",
+        aliases=("aral", "aral tankstelle"),
+        categories=("gas_station", "fueling_station", "fuel"),
+        weight=0.7,
+    ),
+    BrandSpec(
+        key="shell",
+        title="Shell",
+        bg_rgb=(251, 206, 7),
+        fg_rgb=(218, 22, 28),
+        accent_rgb=(218, 22, 28),
+        border_rgb=(218, 22, 28),
+        emblem="shell_pecten",
+        wikidata="Q154950",
+        aliases=("shell", "shell station"),
+        categories=("gas_station", "fueling_station", "fuel"),
+        weight=0.7,
+    ),
+    BrandSpec(
+        key="esso",
+        title="Esso",
+        bg_rgb=(12, 54, 128),
+        fg_rgb=(255, 255, 255),
+        accent_rgb=(224, 24, 34),
+        border_rgb=(224, 24, 34),
+        emblem="esso_oval",
+        wikidata="Q867662",
+        aliases=("esso",),
+        categories=("gas_station", "fueling_station", "fuel"),
+        weight=0.5,
+    ),
+    BrandSpec(
+        key="totalenergies",
+        title="TotalEnergies",
+        bg_rgb=(224, 32, 36),
+        fg_rgb=(255, 255, 255),
+        accent_rgb=(0, 114, 188),
+        border_rgb=(255, 255, 255),
+        emblem="total_te",
+        wikidata="Q154037",
+        aliases=("totalenergies", "total energies", "total tankstelle"),
+        categories=("gas_station", "fueling_station", "fuel"),
+        weight=0.5,
+    ),
+    BrandSpec(
+        key="jet",
+        title="JET",
+        bg_rgb=(252, 208, 10),
+        fg_rgb=(16, 48, 124),
+        accent_rgb=(16, 48, 124),
+        border_rgb=(16, 48, 124),
+        emblem="jet_wing",
+        wikidata="Q1688547",
+        aliases=("jet", "jet tankstelle"),
+        categories=("gas_station", "fueling_station", "fuel"),
+        weight=0.5,
+    ),
+    BrandSpec(
         key="baeckerei",
         title="Bäckerei",
         bg_rgb=(74, 42, 22),
@@ -251,6 +342,58 @@ BRANDS: tuple[BrandSpec, ...] = (
         aliases=("kamps", "ditsch"),
         categories=("bakery",),
         weight=0.6,
+    ),
+    BrandSpec(
+        key="metzgerei",
+        title="Metzgerei",
+        bg_rgb=(116, 22, 30),
+        fg_rgb=(252, 244, 228),
+        accent_rgb=(218, 172, 58),
+        border_rgb=(218, 172, 58),
+        emblem="metzgerei_crest",
+        wikidata=None,
+        aliases=("metzgerei", "fleischerei", "metzger", "schlachterei"),
+        categories=("butcher",),
+        weight=1.1,
+    ),
+    BrandSpec(
+        key="dorfkrug",
+        title="Dorfkrug",
+        bg_rgb=(54, 34, 20),
+        fg_rgb=(252, 244, 220),
+        accent_rgb=(214, 168, 56),
+        border_rgb=(214, 168, 56),
+        emblem="hanging_crest",
+        wikidata=None,
+        aliases=("dorfkrug", "krughaus", "dorfschenke", "schenke"),
+        categories=("pub", "tavern"),
+        weight=0.8,
+    ),
+    BrandSpec(
+        key="biergarten",
+        title="Biergarten",
+        bg_rgb=(22, 76, 46),
+        fg_rgb=(252, 252, 246),
+        accent_rgb=(0, 128, 200),
+        border_rgb=(232, 238, 244),
+        emblem="beer_stein",
+        wikidata=None,
+        aliases=("biergarten", "brauhaus", "brauereigasthof", "wirtschaft"),
+        categories=("biergarten", "beer_garden"),
+        weight=0.8,
+    ),
+    BrandSpec(
+        key="gasthof",
+        title="Gasthof",
+        bg_rgb=(26, 62, 40),
+        fg_rgb=(252, 244, 222),
+        accent_rgb=(214, 168, 56),
+        border_rgb=(214, 168, 56),
+        emblem="hanging_crest",
+        wikidata=None,
+        aliases=("gasthof", "gasthaus", "wirtshaus", "landgasthof", "zur post", "zum hirschen", "zum löwen"),
+        categories=("restaurant", "inn", "guest_house", "hotel"),
+        weight=1.1,
     ),
     BrandSpec(
         key="doener",
@@ -295,12 +438,31 @@ BRANDS: tuple[BrandSpec, ...] = (
 
 BY_KEY: dict[str, BrandSpec] = {b.key: b for b in BRANDS}
 BY_WIKIDATA: dict[str, BrandSpec] = {b.wikidata: b for b in BRANDS if b.wikidata}
+_NO_CAT_DEFAULT_KEYS = frozenset({
+    "mcdonalds", "burger_king", "aral", "shell", "esso", "totalenergies", "jet",
+})
 _CAT_TO_BRAND: dict[str, BrandSpec] = {}
 for _b in BRANDS:
+    if _b.key in _NO_CAT_DEFAULT_KEYS:
+        continue
     for _c in _b.categories:
         _CAT_TO_BRAND.setdefault(_c, _b)
 
 _TOKEN_RE = re.compile(r"[^\w]+", re.UNICODE)
+_BOUNDARY_ALIAS_CACHE: dict[str, re.Pattern] = {}
+_KEEP_RAW_NAME_KEYS = frozenset({
+    "apotheke", "baeckerei", "metzgerei", "gasthof", "dorfkrug", "biergarten", "local_shop",
+})
+
+
+def _alias_matches(alias: str, joined: str) -> bool:
+    if len(alias) <= 4:
+        pat = _BOUNDARY_ALIAS_CACHE.get(alias)
+        if pat is None:
+            pat = re.compile(rf"(?<!\w){re.escape(alias)}(?!\w)", re.UNICODE)
+            _BOUNDARY_ALIAS_CACHE[alias] = pat
+        return bool(pat.search(joined))
+    return alias in joined
 
 
 def _regional_aldi_flag(is_north: bool) -> BrandSpec:
@@ -345,8 +507,8 @@ def _match_poi_cached(
 
         for spec in BRANDS:
             for alias in spec.aliases:
-                if alias in joined:
-                    label = normalize_label(raw_name) if (raw_name and spec.key in ("apotheke", "baeckerei")) else spec.title
+                if _alias_matches(alias, joined):
+                    label = normalize_label(raw_name) if (raw_name and spec.key in _KEEP_RAW_NAME_KEYS) else spec.title
                     return spec, label
 
     if cat:
@@ -378,7 +540,10 @@ def match_poi(
 
 LOCAL_INDEPENDENT_SHOPS: tuple[tuple[str, str], ...] = (
     ("baeckerei", "Bäckerei"),
-    ("local_shop", "Metzgerei"),
+    ("metzgerei", "Metzgerei"),
+    ("gasthof", "Gasthof"),
+    ("dorfkrug", "Dorfkrug"),
+    ("biergarten", "Biergarten"),
     ("local_shop", "Friseur"),
     ("local_shop", "Blumen"),
     ("local_shop", "Buchhandlung"),
@@ -392,13 +557,16 @@ LOCAL_INDEPENDENT_SHOPS: tuple[tuple[str, str], ...] = (
 )
 
 
+_NO_RANDOM_FALLBACK_KEYS = frozenset({"local_shop", "aral", "shell", "esso", "totalenergies", "jet"})
+
+
 def fallback_brand(seed: float, lat: float | None, cls: str = "", local_seed: float | None = None) -> tuple[BrandSpec, str]:
     """Deterministically select an authentic regional German brand or local storefront for an unnamed facade."""
     low_cls = (cls or "").lower()
     if low_cls == "supermarket":
         pool = [BY_KEY["rewe"], BY_KEY["edeka"], _regional_aldi(lat), BY_KEY["lidl"], BY_KEY["penny"], BY_KEY["netto"]]
     elif low_cls in ("restaurant", "cafe", "fast_food"):
-        pool = [BY_KEY["baeckerei"], BY_KEY["backwerk"], BY_KEY["kamps"], BY_KEY["doener"]]
+        pool = [BY_KEY["baeckerei"], BY_KEY["backwerk"], BY_KEY["kamps"], BY_KEY["doener"], BY_KEY["gasthof"]]
     else:
         ls = float(seed if local_seed is None else local_seed)
         if ls < 0.42:
@@ -408,7 +576,7 @@ def fallback_brand(seed: float, lat: float | None, cls: str = "", local_seed: fl
         pool = [
             b
             for b in BRANDS
-            if b.key != "local_shop"
+            if b.key not in _NO_RANDOM_FALLBACK_KEYS
             and (b.north_south == "all" or (b.north_south == ("north" if lat is not None and lat >= ALDI_BORDER_LAT else "south")))
         ]
 

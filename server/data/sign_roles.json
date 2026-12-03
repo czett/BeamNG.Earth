@@ -5,7 +5,7 @@
   "rows": 16,
   "systems": {"vienna_w": "white", "vienna_y": "yellow"},
   "atlas": "vienna",
-  "variant_cells": {"yellow": {"warn.curve_right": 68, "warn.curve_left": 69, "warn.double_right": 70, "warn.double_left": 71, "warn.crossroads": 72, "warn.side_right": 73, "warn.side_left": 74, "warn.roundabout": 75, "warn.signals": 76, "warn.level_gate": 77, "warn.level_nogate": 78, "warn.steep_down": 79, "warn.steep_up": 80, "warn.narrow_both": 81, "warn.narrow_right": 82, "warn.narrow_left": 83, "warn.bump": 84, "warn.slippery": 85, "warn.pedestrians": 86, "warn.children": 87, "warn.cyclists": 88, "warn.animals": 89, "warn.roadworks": 90, "warn.danger": 91}},
+  "variant_cells": {"yellow": {"warn.curve_right": 70, "warn.curve_left": 71, "warn.double_right": 72, "warn.double_left": 73, "warn.crossroads": 74, "warn.side_right": 75, "warn.side_left": 76, "warn.roundabout": 77, "warn.signals": 78, "warn.level_gate": 79, "warn.level_nogate": 80, "warn.steep_down": 81, "warn.steep_up": 82, "warn.narrow_both": 83, "warn.narrow_right": 84, "warn.narrow_left": 85, "warn.bump": 86, "warn.slippery": 87, "warn.pedestrians": 88, "warn.children": 89, "warn.cyclists": 90, "warn.animals": 91, "warn.roadworks": 92, "warn.danger": 93}},
   "roles": [
     {"id": "prio.main_road", "group": "priority", "shape": "diamond"},
     {"id": "prio.main_road_end", "group": "priority", "shape": "diamond"},
@@ -74,6 +74,8 @@
     {"id": "warn.chevron_right", "group": "board", "shape": "rect"},
     {"id": "warn.chevron_left", "group": "board", "shape": "rect"},
     {"id": "info.bus_stop_cz", "group": "local", "shape": "circle"},
-    {"id": "info.bus_stop_de", "group": "local", "shape": "circle"}
+    {"id": "info.bus_stop_de", "group": "local", "shape": "circle"},
+    {"id": "prio.priority_next", "group": "priority", "shape": "tri_up"},
+    {"id": "reg.no_motor_vehicles", "group": "prohibition", "shape": "circle"}
   ]
 }
