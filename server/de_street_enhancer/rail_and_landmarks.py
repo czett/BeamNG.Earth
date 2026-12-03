@@ -367,13 +367,28 @@ def _extract_road_polylines(near_roads: list | None) -> list[tuple[np.ndarray, f
         if isinstance(r, dict):
             pts = r.get("xy") if "xy" in r else r.get("pts")
             hw = float(r.get("half_width", r.get("hw", 3.5)))
+        elif isinstance(r, (tuple, list)) and len(r) >= 3 and not isinstance(r[0], (list, tuple, np.ndarray)):
+            sp = r[1]
+            pts = r[2]
+            if hasattr(sp, "half_w"):
+                hw = float(sp.half_w)
+            elif hasattr(sp, "width"):
+                hw = float(sp.width) * 0.5
+            else:
+                hw = 3.5
         elif isinstance(r, (tuple, list)) and len(r) >= 2:
             pts = r[0]
             hw = float(r[1]) if isinstance(r[1], (int, float)) else 3.5
+        elif hasattr(r, "pts"):
+            pts = r.pts
+            hw = float(getattr(r, "width", 7.0)) * 0.5
         else:
             pts = r
             hw = 3.5
-        arr = np.asarray(pts, dtype=np.float64)
+        try:
+            arr = np.asarray(pts, dtype=np.float64)
+        except (TypeError, ValueError):
+            continue
         if arr.ndim == 2 and len(arr) >= 2 and arr.shape[1] >= 2 and np.isfinite(arr[:, :2]).all():
             out.append((np.ascontiguousarray(arr[:, :2], dtype=np.float64), hw))
     return out

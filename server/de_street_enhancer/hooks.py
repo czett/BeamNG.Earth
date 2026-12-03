@@ -10,9 +10,11 @@ from . import landmarks_de
 from . import landscape_de
 from . import parking_de
 from . import placement
+from . import rail_and_landmarks
 from . import rest_areas
 from . import roadworks
 from . import speed_cameras
+from . import sto_signs
 from . import texture_atlas
 
 
@@ -288,20 +290,29 @@ def build_streets_and_yards(
         if park_plan.prop_rows and isinstance(props, list):
             props.extend(list(r) for r in park_plan.prop_rows)
 
+        rl_plan = rail_and_landmarks.plan_rail_and_landmarks(
+            md, frame, box, near_roads, ground, level=level, fast_pass=fast_pass, existing_props=props
+        )
+        if rl_plan.prop_rows and isinstance(props, list):
+            props.extend(list(r) for r in rl_plan.prop_rows)
+
         has_lm = lm_plan is not None and lm_plan.has_any
-        if posts or furn_plan.has_any or park_plan.has_any or has_lm:
+        has_rl = rl_plan is not None and rl_plan.has_any
+        if posts or furn_plan.has_any or park_plan.has_any or has_lm or has_rl:
             entries: list[tuple[str, object]] = [
                 (f"street|{variant}|{name}", ("street", name, variant))
                 for p in posts
                 for name, _d, _z, variant in p.blades
             ]
-            if furn_plan.has_any or has_lm:
+            if furn_plan.has_any or has_lm or has_rl:
                 entries.append((furniture_de.FURNITURE_SWATCH_KEY, ("swatch", None, None)))
             if furn_plan.has_any:
                 for stop in furn_plan.bus_stops:
                     entries.append((f"busstop|{stop.name}", ("busstop", stop.name, None)))
             if park_plan.has_any:
                 entries.append((parking_de.PARKING_SWATCH_KEY, ("park_swatch", None, None)))
+            if has_rl:
+                entries.extend(rail_and_landmarks.get_sign_entries(rl_plan))
 
             fuel_entries: list[tuple[str, object]] = [
                 (
@@ -321,6 +332,8 @@ def build_streets_and_yards(
                     return texture_atlas.render_bus_stop_panel(a)
                 if kind == "fuel":
                     return texture_atlas.render_fuel_pylon(a.brand_key, a.brand_label, a.e10, a.e5, a.diesel)
+                if kind in ("railstation", "de265"):
+                    return rail_and_landmarks.render_sign_slot(item)
                 return texture_atlas.render_street_plate(a, variant=b)
 
             mat_name, _dds, vfs_tex, uv_map, _img = texture_atlas.pack_atlas(
@@ -358,6 +371,7 @@ def build_streets_and_yards(
                     park_plan=park_plan,
                     lm_plan=lm_plan,
                     ground=ground,
+                    rl_plan=rl_plan,
                 )
                 if street_blob is not None:
                     street_face = {mat_name: {"texture": vfs_tex, "emissive": False}}
@@ -510,3 +524,32 @@ def build_rest_areas(
         level=level,
         fast_pass=fast_pass,
     )
+
+
+def build_road_identity(
+    md,
+    frame,
+    tx,
+    ty,
+    box: tuple[float, float, float, float],
+    near_roads: list,
+    ground,
+    de_detail=None,
+) -> dict[str, list[dict]]:
+    """Build German Autobahn exit signs, stream/river bridge nameplates, and road markings."""
+    import de_enhancer
+
+    if not near_roads:
+        return {"exit_signs": [], "bridge_nameplates": [], "markings": []}
+    level, fast_pass = de_enhancer.normalize_detail(de_detail)
+    return {
+        "exit_signs": sto_signs.plan_autobahn_exit_signs(
+            md, frame, box, near_roads, ground=ground, level=level, fast_pass=fast_pass
+        ),
+        "bridge_nameplates": sto_signs.plan_bridge_nameplates(
+            md, frame, box, near_roads, ground=ground, level=level, fast_pass=fast_pass
+        ),
+        "markings": sto_signs.plan_road_markings(
+            md, frame, box, near_roads, ground=ground, level=level, fast_pass=fast_pass
+        ),
+    }
