@@ -90,23 +90,23 @@ end
 -- only turn on when close to the camera", the pool had 40 within 180 m all round). A moved light costs nothing new: the
 -- pool is made once (a few a frame) and only switched off by day. (After MihneaTeodorStoica's PR #340, which kept 24
 -- point lights within 90 m.) Farther lamps show their glow (furniture.py G_GLOW, out to where the road tiles end).
-M.LIGHTS_MAX = 128
+M.HARD_LIGHTS_CAP = 24
+M.STREET_LAMP_MAX_M = 220
+M.LIGHTS_MAX = 24
 -- the quality setting's lamp light counts (settings.lua 'nightLights')
-M.QUALITY_LIGHTS = { few = 48, normal = 128, many = 256 }
+M.QUALITY_LIGHTS = { few = 12, normal = 24, many = 24 }
 function M.setLightCount(level)
-  M.LIGHTS_MAX = M.QUALITY_LIGHTS[level] or M.QUALITY_LIGHTS.normal
+  M.LIGHTS_MAX = math.min(M.QUALITY_LIGHTS[level] or M.QUALITY_LIGHTS.normal, M.HARD_LIGHTS_CAP)
 end
 M.LIGHTS_S = 0.25
-M.NEAR_M = 900
-M.AROUND_M = 60
+M.NEAR_M = 220
+M.AROUND_M = 220
 M.VIEW_COS = 0.42           -- (65 degrees off the heading: a wide picture's side, and a little more)
 M.MAKE_PER_STEP = 4
--- (sodium orange, as West Coast USA's night streets.) A real street lamp's light is not a disc under it (the user,
--- 2026-10-27: "see how wide the light from real street lights are"): the IES distributions road lamps use reach 1.75-2.75
--- mounting heights across the street (types II / III: ~16-25 m from a 9 m head), little behind the pole, and throw
--- their peak 2.25-3.75 heights along the road (medium): aimed tilt degrees toward the road (the lens row's yaw: the
--- lamp's arm), a soft edge (inner .. outer); before, a hard-edged 50 m disc centred under the head.
-M.LIGHT = { range = 36, inner = 50, outer = 130, brightness = 8.0, color = '1 0.66 0.33 1', drop = 0.12, tilt = 12 }
+M.DUSK_SUN_ELEV_DEG = 6.0
+M.NIGHT_FULL_ELEV_DEG = -6.0
+-- Warm-white (~3000K) downward street lamp emitter; aimed tilt degrees toward the road.
+M.LIGHT = { range = 36, inner = 50, outer = 130, brightness = 8.0, color = '1 0.88 0.72 1', drop = 0.12, tilt = 12 }
 
 M.HIGH_MAST = { range = 70, inner = 70, outer = 150, brightness = 12.0, color = '1 0.82 0.60 1', drop = 0.12, tilt = 0 }
 M.LANTERN = { range = 20, inner = 65, outer = 150, brightness = 4.0, color = '1 0.68 0.12 1', drop = 0.12, tilt = 0 }
@@ -131,11 +131,37 @@ function M.removeDynamic(name)
 end
 local lastLights = -1e9
 M.night = nil            -- the state applied (nil: none yet)
+M.duskOrNight = nil      -- true when sun elevation indicates dusk or night (street lamps active)
 M.errors = 0
 local lenses = {}        -- road tile key -> { {x, y, z}, ... }
 -- other lights' places: name -> function returning { {x, y, z}, ... } (gasstations.lua: the pump islands under their canopy)
 M.providers = {}
 local pool = {}          -- { id, at (lens table or nil) }
+
+-- Sun elevation in degrees above the horizon from core_environment.getTimeOfDay() (nil when unavailable).
+function M.sunElevationDeg()
+  local env = rawget(_G, 'core_environment')
+  if type(env) ~= 'table' or type(env.getTimeOfDay) ~= 'function' then return nil end
+  local ok, tod = pcall(env.getTimeOfDay)
+  if not ok or type(tod) ~= 'table' then return nil end
+  if type(tod.elevation) == 'number' then return tod.elevation end
+  local t = tonumber(tod.time)
+  if not t then return nil end
+  local c = math.cos(2 * math.pi * (t % 1))
+  if c > 1 then c = 1 elseif c < -1 then c = -1 end
+  return math.deg(math.asin(c))
+end
+
+-- Pure: emissive intensity scale in [0, 1] from sun elevation (deg) and optional isNight flag.
+function M.emissiveScale(sunElevDeg, isNight)
+  if sunElevDeg == nil then return isNight and 1.0 or 0.0 end
+  if isNight == false and sunElevDeg < -12.0 then return 0.0 end
+  if isNight == true and sunElevDeg > M.DUSK_SUN_ELEV_DEG then return 1.0 end
+  if sunElevDeg >= M.DUSK_SUN_ELEV_DEG then return 0.0 end
+  if sunElevDeg <= M.NIGHT_FULL_ELEV_DEG then return 1.0 end
+  local t = (M.DUSK_SUN_ELEV_DEG - sunElevDeg) / (M.DUSK_SUN_ELEV_DEG - M.NIGHT_FULL_ELEV_DEG)
+  return math.max(0.0, math.min(1.0, t))
+end
 
 -- Whether it is night by the stock environment (nil when there is no time of day, as in the main menu).
 function M.isNight()
@@ -146,11 +172,30 @@ function M.isNight()
   return st.isNight == true
 end
 
+-- Whether street lamps / dusk atmosphere should be active based on sun elevation or isNight.
+function M.isDuskOrNight()
+  local night = M.isNight()
+  if night == true then return true end
+  local elev = M.sunElevationDeg()
+  if elev ~= nil then
+    if night == false then
+      return elev <= M.DUSK_SUN_ELEV_DEG and elev >= -12.0
+    end
+    return elev <= M.DUSK_SUN_ELEV_DEG
+  end
+  return night
+end
+
 -- Day / night and the night's step onto the materials, each set (and reloaded) only when its glow or map changes. (By
 -- day a map stays: the glow is off, and the evening's comes back at dusk with the glow.)
-local function apply(night, step)
-  local function updateMat(name, glow)
-    local want = night and (glow[1] .. '|' .. glow[2]) or 'off'
+local function apply(night, step, scale)
+  local effScale = night and (scale or 1.0) or 0.0
+  local function updateMat(name, glow, useScale)
+    local nits = glow[2]
+    if night and useScale and effScale > 0 and effScale < 1 then
+      nits = math.max(1, math.floor(nits * effScale + 0.5))
+    end
+    local want = night and (glow[1] .. '|' .. nits) or 'off'
     local maps = M.MAPS[name]
     local map = night and maps and maps[step] or nil
     if map == (shownMap[name] or (maps and maps[1])) then map = nil end
@@ -160,7 +205,7 @@ local function apply(night, step)
         local ok = pcall(function()
           if map then m:setField('emissiveMap', 0, map) end
           m:setField('emissiveFactor', 0, night and glow[1] or '0 0 0')
-          m:setField('emissiveIntensityNits', 0, tostring(night and glow[2] or -1))
+          m:setField('emissiveIntensityNits', 0, tostring(night and nits or -1))
           m:flush()
           m:reload()
         end)
@@ -180,8 +225,8 @@ local function apply(night, step)
   if deEnhMod and type(deEnhMod.syncDuskGlow) == 'function' then
     deEnhMod.syncDuskGlow(night)
   end
-  for name, glow in pairs(M.MATERIALS) do updateMat(name, glow) end
-  for name, glow in pairs(M.DYNAMIC) do updateMat(name, glow) end
+  for name, glow in pairs(M.MATERIALS) do updateMat(name, glow, false) end
+  for name, glow in pairs(M.DYNAMIC) do updateMat(name, glow, true) end
   if night ~= M.night then
     -- the lamps' far glow (trees.lua's lampglow group, off by day)
     local okt, trees = pcall(require, 'beamngEarth/trees')
@@ -324,7 +369,10 @@ local function stepLights(night)
     local h = math.sqrt(f.x * f.x + f.y * f.y)
     if h > 0.3 then fx, fy = f.x / h, f.y / h end     -- (looking nearly straight down: all round)
   end
-  local want = M.nearest(cx, cy, M.NEAR_M, M.LIGHTS_MAX, fx, fy, M.AROUND_M)
+  local cap = math.min(math.max(0, math.floor(M.LIGHTS_MAX)), M.HARD_LIGHTS_CAP)
+  local reach = math.min(M.NEAR_M, M.STREET_LAMP_MAX_M)
+  local around = math.min(M.AROUND_M or reach, reach)
+  local want = M.nearest(cx, cy, reach, cap, fx, fy, around)
   local made = 0
   while #pool < #want and made < M.MAKE_PER_STEP do
     local id = newLight()
@@ -356,18 +404,25 @@ function M.update()
   if now - lastCheck >= M.CHECK_S then
     lastCheck = now
     local night = M.isNight()
-    if night ~= nil then apply(night, night and M.step(M.hour()) or nil) end
+    local duskOrNight = M.isDuskOrNight()
+    M.duskOrNight = duskOrNight
+    local scale = M.emissiveScale(M.sunElevationDeg(), night)
+    if night ~= nil then
+      apply(night, night and M.step(M.hour()) or nil, scale)
+    elseif duskOrNight ~= nil then
+      apply(false, nil, scale)
+    end
   end
-  if now - lastLights >= M.LIGHTS_S and (M.night or #pool > 0) then
+  if now - lastLights >= M.LIGHTS_S and (M.duskOrNight or M.night or #pool > 0) then
     lastLights = now
-    local ok = pcall(stepLights, M.night == true)
+    local ok = pcall(stepLights, M.duskOrNight == true or M.night == true)
     if not ok then M.errors = M.errors + 1 end
   end
 end
 
 -- A new level or session: the materials are new (applied again at the next check), the lights gone.
 function M.reset()
-  M.night, M.nightStep, lastCheck, lastLights, shown, shownMap, M.DYNAMIC = nil, nil, -1e9, -1e9, {}, {}, {}
+  M.night, M.duskOrNight, M.nightStep, lastCheck, lastLights, shown, shownMap, M.DYNAMIC = nil, nil, nil, -1e9, -1e9, {}, {}, {}
   for _, e in ipairs(pool) do
     local o = scenetree.findObjectById(e.id)
     if o then o:delete() end
