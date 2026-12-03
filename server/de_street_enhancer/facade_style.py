@@ -118,6 +118,20 @@ DE_ROOF_FLAT_TINTS = (
     (0.66, 0.64, 0.60),  # warm aggregate
 )
 
+DE_FARM_PALETTE = (
+    (0.86, 0.83, 0.76),  # farmhouse limewash
+    (0.82, 0.76, 0.63),  # warm ochre plaster
+    (0.79, 0.72, 0.60),  # weathered sandstone
+    (0.84, 0.80, 0.73),  # rural cream plaster
+)
+
+DE_SCHOOL_PALETTE = (
+    (0.84, 0.82, 0.78),  # institutional mineral plaster
+    (0.77, 0.76, 0.73),  # warm architectural concrete
+    (0.81, 0.75, 0.66),  # muted sandstone
+    (0.70, 0.71, 0.70),  # neutral stone grey
+)
+
 DE_CORNICE_RGB = (0.81, 0.80, 0.77)
 
 # Eave / gable overhang constants (m)
@@ -293,6 +307,47 @@ def adapt_building(spec, attrs: dict, lat: float | None, lon: float | None):
         spec.facade = bld.custom_look(cur_mat, graded)
         if spec.wall is not None:
             spec.wall = spec.facade
+    elif cls in ("garage", "garages") and not getattr(spec, "deck", False):
+        # Small residential garages: clean precast concrete / rendered plaster (never barn red).
+        if _h01(seed, "de_gar_mat") < 0.55:
+            rgb = _pick(((0.76, 0.76, 0.75), (0.68, 0.68, 0.67), (0.82, 0.81, 0.78)), seed, "de_gar_c")
+            spec.facade = bld.custom_look(bld.CONCRETE, rgb)
+        else:
+            rgb = _pick(((0.85, 0.84, 0.80), (0.79, 0.77, 0.72)), seed, "de_gar_s")
+            spec.facade = bld.custom_look(bld.STUCCO, rgb)
+        spec.wall = spec.facade
+        spec.plain = True
+        spec.windows = False
+    elif cls == "carport":
+        if _h01(seed, "de_cp_mat") < 0.50:
+            spec.facade = bld.custom_look(bld.METALWALL, _pick(((0.46, 0.48, 0.51), (0.66, 0.68, 0.70)), seed, "de_cp_m"))
+        else:
+            spec.facade = bld.custom_look(bld.SIDING, _pick(((0.46, 0.34, 0.25), (0.38, 0.29, 0.22)), seed, "de_cp_w"))
+        spec.wall = spec.facade
+        spec.plain = True
+        spec.windows = False
+    elif cls in ("school", "sports_hall") or getattr(spec, "de_clerestory", False):
+        spec.de_clerestory = True
+        spec.wall = None
+        spec.plain = False
+        spec.windows = True
+        spec.band = bld.BAND_TALL if cls == "school" else bld.BAND_PANEL
+        if zone == "north_nw" and _h01(seed, "de_sch_brick") < 0.45:
+            spec.band = bld.BAND_BRICK
+            spec.facade = bld.custom_look(bld.FACADE, _pick(DE_BRICK_TINTS, seed, "de_sch_b"))
+        else:
+            spec.facade = bld.custom_look(bld.FACADE, _pick(DE_SCHOOL_PALETTE, seed, "de_sch_p"))
+    elif cls == "farm":
+        # Farmhouse courtyard compound: warm limewash/ochre plaster or traditional brick.
+        spec.wall = None
+        spec.plain = False
+        spec.windows = True
+        if zone == "north_nw" and _h01(seed, "de_farm_brick") < 0.50:
+            spec.band = bld.BAND_BRICK
+            spec.facade = bld.custom_look(bld.FACADE, _pick(DE_BRICK_TINTS, seed, "de_farm_b"))
+        else:
+            spec.band = bld.BAND_SASH
+            spec.facade = bld.custom_look(bld.FACADE, _pick(DE_FARM_PALETTE, seed, "de_farm_p"))
     elif cls in bld.BARN_CLASSES or (cls in bld.SHED_CLASSES and area < 150.0):
         # Muted barns & sheds (avoid glaring primary colors)
         if cls in bld.BARN_CLASSES:
@@ -1044,6 +1099,7 @@ def bake_building_depth(
     mesh.set_raw_arrays(P, UV, T, M, C)
     if not lite:
         _add_entrance_canopy_and_balconies(mesh, spec, gmin, gmax, z_eave, mat_idx, level=level, fast_pass=fast_pass)
+        _add_clerestory_windows(mesh, spec, gmin, gmax, z_eave, level=level, fast_pass=fast_pass)
         _add_fachwerk_and_alpine_timber(mesh, spec, gmin, gmax, z_eave)
         _add_de_roof_details(mesh, spec, z_eave, mat_idx, level=level, fast_pass=fast_pass)
 
@@ -1155,11 +1211,12 @@ def _add_entrance_canopy_and_balconies(
                         c_arm = np.array([c_xy[0] + ax[0] * sx + ay[0] * 0.44, c_xy[1] + ax[1] * sx + ay[1] * 0.44, z_can - 0.04], dtype=np.float64)
                         _add_box_prism(mesh, c_arm, ax, ay, axis_z, 0.03, 0.43, 0.025, steel_tok)
 
-    # 2. Residential Balconies (`Balkone`) on upper floors (2 <= floors <= 5)
+    # 2. Residential Balconies (`Balkone`) on upper floors (2 <= floors <= 5, or <= 8 for apartments)
     if level == "low" or fast_pass:
         return
     area = abs(bld._area2(ring)) / 2.0
-    if not (2 <= floors <= 5) or area < 55.0 or mesh.n > 38000:
+    max_bal_floors = 8 if cls == "apartments" else 5
+    if not (2 <= floors <= max_bal_floors) or area < 55.0 or mesh.n > 38000:
         return
 
     street_edges = set(int(e) for e in (getattr(spec, "street", None) or ()))
@@ -1167,7 +1224,7 @@ def _add_entrance_canopy_and_balconies(
         street_edges.add(int(spec.front))
     if door is not None:
         street_edges.add(int(door[0]))
-    if not street_edges and area < 75.0:
+    if not street_edges and area < 75.0 and cls != "apartments":
         return
 
     floor_h = float(getattr(spec, "floor_h", 2.8) or 2.8)
@@ -1176,7 +1233,7 @@ def _add_entrance_canopy_and_balconies(
     for ei in range(n_edges):
         if eaves is not None and eaves[ei] < 0.25:
             continue
-        if street_edges and ei not in street_edges:
+        if street_edges and ei not in street_edges and cls != "apartments":
             continue
         a, b = ring[ei], ring[(ei + 1) % n_edges]
         L = float(math.hypot(*(b - a)))
@@ -1188,7 +1245,10 @@ def _add_entrance_canopy_and_balconies(
         return
 
     cand_edges.sort(reverse=True)
-    max_stacks = 1 if level == "medium" else (2 if street_edges else 1)
+    if cls == "apartments":
+        max_stacks = 2 if level == "medium" else 3
+    else:
+        max_stacks = 1 if level == "medium" else (2 if street_edges else 1)
     chosen = [ei for _sc, ei in cand_edges[:max_stacks]]
     bal_w = 2.8
     bal_d = 1.05
@@ -1240,6 +1300,60 @@ def _add_entrance_canopy_and_balconies(
                     rail_z,
                 ], dtype=np.float64)
                 _add_box_prism(mesh, c_post, ax, ay, axis_z, 0.025, 0.025, 0.50, rail_tok, uv=b_uv)
+
+
+def _add_clerestory_windows(
+    mesh,
+    spec,
+    gmin: float,
+    gmax: float,
+    z_eave: float,
+    level: str = "medium",
+    fast_pass: bool = False,
+) -> None:
+    """Append high clerestory glazing ribbons on schools and sports halls."""
+    import buildings as bld
+
+    if fast_pass or mesh.n > 46000:
+        return
+    cls = (getattr(spec, "cls", None) or "").lower()
+    if cls not in ("school", "sports_hall") and not getattr(spec, "de_clerestory", False):
+        return
+    base_z = bld.base_z(spec, gmin, gmax) + float(getattr(spec, "min_h", 0.0) or 0.0)
+    if z_eave - base_z < 3.6:
+        return
+    ring = bld.drawn_ring(spec)
+    n_edges = len(ring)
+    if n_edges < 3:
+        return
+    mats = bld.MATERIALS
+    try:
+        glass_tok = (mats.index(bld.GLASSHOUSE), (168, 202, 224, 255))
+        mullion_tok = (mats.index(bld.METALWALL), (52, 56, 62, 255))
+    except ValueError:
+        return
+
+    sign_out = 1.0 if bld._area2(ring) > 0 else -1.0
+    axis_z = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    z_mid = z_eave - 0.72
+    half_h = 0.40
+    for ei in range(n_edges):
+        a, b = ring[ei], ring[(ei + 1) % n_edges]
+        L = float(math.hypot(*(b - a)))
+        if L < 6.0:
+            continue
+        d_u = (b - a) / L
+        out = np.array([d_u[1], -d_u[0]], dtype=np.float64) * sign_out
+        ax = np.array([d_u[0], d_u[1], 0.0], dtype=np.float64)
+        ay = np.array([out[0], out[1], 0.0], dtype=np.float64)
+        span = min(L - 1.6, max(4.0, L * 0.72))
+        c_xy = 0.5 * (a + b)
+        c_glass = np.array([c_xy[0] + ay[0] * 0.035, c_xy[1] + ay[1] * 0.035, z_mid], dtype=np.float64)
+        _add_box_prism(mesh, c_glass, ax, ay, axis_z, span * 0.5, 0.035, half_h, glass_tok, skip_bottom=True)
+        # Top and bottom aluminum mullions
+        for sz in (-half_h - 0.025, half_h + 0.025):
+            c_m = np.array([c_xy[0] + ay[0] * 0.04, c_xy[1] + ay[1] * 0.04, z_mid + sz], dtype=np.float64)
+            _add_box_prism(mesh, c_m, ax, ay, axis_z, span * 0.5 + 0.04, 0.04, 0.03, mullion_tok, skip_bottom=True)
 
 
 def _add_fachwerk_and_alpine_timber(mesh, spec, gmin: float, gmax: float, z_eave: float) -> None:

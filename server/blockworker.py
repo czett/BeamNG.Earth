@@ -1210,6 +1210,27 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     *_surf_tags(de_frame, *de_box),
                     _nyc_key(de_frame, de_box) if buildings else None,
                     bool(de_junctions), *de, *de_imm)     # (the German junction / immersion parts last)
+    import de_street_enhancer
+    cache_dir = getattr(_s, "cache_dir", None) if _s is not None else None
+    dt_hash = de_street_enhancer.compute_tile_content_hash(
+        tx,
+        ty,
+        package_version=de_street_enhancer.PACKAGE_VERSION,
+        detail_level=de_lvl,
+        content_parts=k,
+    )
+    name = f"roads_{aid}_{tx}_{ty}.json"
+    dt_subs = [("@V@/", f"{vfs_dir}/"), (f"_@A@_{tx}_{ty}", f"_{aid}_{tx}_{ty}")]
+    if cache_dir and out_dir:
+        hit = de_street_enhancer.get_cached_tile(
+            cache_dir, tx, ty, dt_hash, out_dir=out_dir, subs=dt_subs
+        )
+        if hit is not None:
+            return (
+                f"{vfs_dir}/{name}",
+                int(hit.get("n", 0)),
+                [(sid, [(np.asarray(la), np.asarray(lo)) for la, lo in rs]) for sid, rs in hit.get("pads", [])],
+            )
     de_sig = {"de_detail": de_lvl} if de_enhancer.enabled() else {}
     wh = _where_enu(lat, lon, *de_box,
                     sidewalks=bool(sidewalks), lift=float(lift), buildings=bool(buildings),
@@ -1217,15 +1238,36 @@ def _roads_tile_cached(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks,
                     md=_md_versions(),
                     pole_profile=pole_profile,
                     **de_sig)
-    return _revisit_tile("roads", k, aid, tx, ty, out_dir, vfs_dir, f"roads_{aid}_{tx}_{ty}.json",
-                         lambda: _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings,
-                                             left_hand, mph, q, gas_stations, buried, lamp_region, country, pole_profile,
-                                             de_junctions=de_junctions, towns_on=towns_on, wear=wear, de_detail=de_detail),
-                         lambda res: {"n": int(res[1]), "pads": [[sid, [[np.asarray(la).tolist(), np.asarray(lo).tolist()]
-                                                                       for la, lo in rs]] for sid, rs in res[2]]},
-                         lambda path, extra: (path, int(extra.get("n", 0)),
-                                              [(sid, [(np.asarray(la), np.asarray(lo)) for la, lo in rs])
-                                               for sid, rs in extra.get("pads", [])]), wh, allow_store=allow_store)
+    res = _revisit_tile("roads", k, aid, tx, ty, out_dir, vfs_dir, name,
+                        lambda: _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings,
+                                            left_hand, mph, q, gas_stations, buried, lamp_region, country, pole_profile,
+                                            de_junctions=de_junctions, towns_on=towns_on, wear=wear, de_detail=de_detail),
+                        lambda r: {"n": int(r[1]), "pads": [[sid, [[np.asarray(la).tolist(), np.asarray(lo).tolist()]
+                                                                   for la, lo in rs]] for sid, rs in r[2]]},
+                        lambda path, extra: (path, int(extra.get("n", 0)),
+                                             [(sid, [(np.asarray(la), np.asarray(lo)) for la, lo in rs])
+                                              for sid, rs in extra.get("pads", [])]), wh, allow_store=allow_store)
+    if allow_store and res is not None and cache_dir and out_dir:
+        try:
+            mine = [(f"{vfs_dir}/", "@V@/"), (f"_{aid}_{tx}_{ty}", f"_@A@_{tx}_{ty}")]
+            with open(os.path.join(out_dir, name), encoding="utf-8") as fh:
+                text = fh.read()
+            blobs = {revisit.swap(name, mine): revisit.swap(text, mine).encode("utf-8")}
+            for fn in revisit.shapes_in(text, vfs_dir):
+                if fn == name:
+                    continue
+                fp = os.path.join(out_dir, fn)
+                if os.path.isfile(fp):
+                    with open(fp, "rb") as fh:
+                        blobs[revisit.swap(fn, mine)] = fh.read()
+            meta = {
+                "n": int(res[1]),
+                "pads": [[sid, [[np.asarray(la).tolist(), np.asarray(lo).tolist()] for la, lo in rs]] for sid, rs in res[2]],
+            }
+            de_street_enhancer.put_cached_tile(cache_dir, tx, ty, dt_hash, meta, files=blobs)
+        except Exception as ex:
+            log.debug("de_street_enhancer tile cache put failed %s_%s: %s", tx, ty, ex)
+    return res
 
 
 def _md_versions(buildings=False):

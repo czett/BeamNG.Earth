@@ -36,6 +36,7 @@ M.TREE_GROUPS = { deciduous = true, conifer = true, shrub = true, pine_west = tr
 M.ANCHORS_KEPT = 3     -- the signs of this many latest anchors are kept (an older anchor's tiles are gone)
 
 local faces = {}       -- group -> true: the face groups registered
+local bodies = {}      -- group -> string|false: optional explicit body override
 local spots = {}       -- anchor -> { 'cx,cy' (CLEAR_M cells) -> { 'x,y' -> { x, y } } }: the signs' places
 local anchors = {}     -- the anchors in spots, oldest first
 local mats = {}        -- material name -> the texture it was made (or adopted) with
@@ -96,9 +97,13 @@ function M.register(trees, defs)
   for g, d in pairs(defs) do
     if type(g) == 'string' and type(d) == 'table' and type(d.shape) == 'string' and type(d.material) == 'string' then
       if not faces[g] then
-        trees.CATALOG[g] = { { M.shapeOf(d.shape), M.HEIGHT_M } }
+        local h = tonumber(d.height) or M.HEIGHT_M
+        trees.CATALOG[g] = { { M.shapeOf(d.shape), h } }
         trees.GROUP_MAX_M[g] = M.MAX_M
         faces[g] = true
+        if d.body == false or type(d.body) == 'string' then
+          bodies[g] = d.body
+        end
       end
       makeMaterial(d.material, d.texture)
       n = n + 1
@@ -112,7 +117,10 @@ end
 -- townsigns._sign; the user, 2026-10-28: back to back, as on the real roads). A country whose plate is not France's
 -- has its code in the group ('townin_be_<hash>', server townsigns.PLATES) and its own body (sign_town_body_be).
 function M.body(group)
-  if not (faces[group] and group:sub(1, 7) == 'townin_') then return nil end
+  if not faces[group] then return nil end
+  if bodies[group] == false then return nil end
+  if type(bodies[group]) == 'string' then return bodies[group] end
+  if group:sub(1, 7) ~= 'townin_' then return nil end
   local cc = group:match('^townin_(%l%l)_')
   return cc and (M.BODY .. '_' .. cc) or M.BODY
 end
@@ -190,6 +198,7 @@ end
 -- when seen again).
 function M.reset()
   faces = {}
+  bodies = {}
   mats = {}
   spots = {}
   anchors = {}

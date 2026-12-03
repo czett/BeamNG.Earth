@@ -601,6 +601,72 @@ for group, a in pairs(require('beamngEarth/europeStopAssets')) do
   M.GROUP_MAX_M[group] = a[3]
   M.ONE_SPELLING[group] = true
 end
+
+-- Two-tier visibility limits (Phase C3):
+--   1) High-density micro-props (fences, hedges, guide posts, catenary masts, benches, bollards, signs)
+--      hard-capped and spatially evicted beyond MAX_MICRO_PROP_M (420 m).
+--   2) Tall skyline landmarks (church steeples/onion domes, wind turbines, power pylons, telecom masts)
+--      retained out to MAX_SKYLINE_M (2,500 m).
+M.MAX_MICRO_PROP_M = 420
+M.MAX_SKYLINE_M = 2500
+M.MICRO_GRID_M = 128
+
+M.MICRO_PROP_GROUPS = {
+  fence = true, chainlink = true, sub_fence = true,
+  fr_hedge = true, fr_fence_hedge = true, de_hedge = true, shrub = true, desert_shrub = true, creosote = true, tuft = true, fern = true,
+  kantstolpe = true, guide_post = true, guidepost = true, de_guide_post = true,
+  catmast = true, catmast_eu = true, catpost = true, catpost_eu = true,
+  bench = true, bench_metal = true, bin = true, hydrant = true, hydrant_eu = true, postbox_eu = true, postbox_us = true,
+  bikestand = true, recyclebin = true, picnictable = true, picnicgrill = true, door = true,
+  bollard = true, de_bollard = true, crosswalk = true, de_crosswalk = true,
+  de_barrier = true, de_sign_123 = true, de_hop_string = true,
+  stop = true, giveway = true, giveway_b1 = true, stop_arret = true, stop_dur = true,
+  signal = true, signal_left = true, fr_j1 = true, fr_j3 = true, fr_j6 = true, fr_j4_l = true, fr_j4_r = true,
+  fr_signpost = true, fr_giveway_m9c = true, fr_a1a = true, fr_a1b = true, fr_a1c = true, fr_a1d = true,
+  wallsign_logistics = true, wallsign_rentabox = true, wallsign_lemon = true, wallsign_turboburger = true,
+}
+
+M.SKYLINE_GROUPS = {
+  celltower = true, pylon = true, hvpole = true, sub_mast = true, watertower = true,
+  portcrane = true, towercrane = true, warnlight = true,
+  church_steeple = true, onion_dome = true, de_church = true, de_church_steeple = true,
+  wind_turbine = true, windturbine = true, telecom_mast = true,
+}
+
+function M.isMicroPropGroup(g)
+  if not g then return false end
+  if M.MICRO_PROP_GROUPS[g] then return true end
+  if g == 'de_radar' or g == 'de_hop_pole' or g == 'de_stream_bridge' then return false end
+  return g:sub(1, 10) == 'eu_marker_' or g:sub(1, 11) == 'eu_chevron_'
+    or g:sub(1, 9) == 'fr_fence_' or g:sub(1, 8) == 'de_fence'
+    or g:sub(1, 5) == 'speed' or g:sub(1, 3) == 'se_'
+    or (g:sub(1, 3) == 'de_' and not M.SKYLINE_GROUPS[g])
+end
+
+function M.isSkylineGroup(g)
+  if not g then return false end
+  return M.SKYLINE_GROUPS[g] == true
+end
+
+function M.effectiveMaxM(g)
+  local cap = g and M.GROUP_MAX_M[g] or nil
+  if M.isSkylineGroup(g) then
+    return math.max(cap or M.MAX_SKYLINE_M, M.MAX_SKYLINE_M)
+  end
+  if M.isMicroPropGroup(g) then
+    return math.min(cap or M.MAX_MICRO_PROP_M, M.MAX_MICRO_PROP_M)
+  end
+  return cap
+end
+
+for g, cap in pairs(M.GROUP_MAX_M) do
+  if M.isMicroPropGroup(g) and cap > M.MAX_MICRO_PROP_M then
+    M.GROUP_MAX_M[g] = M.MAX_MICRO_PROP_M
+  end
+end
+for g, _ in pairs(M.SKYLINE_GROUPS) do
+  M.GROUP_MAX_M[g] = math.max(M.GROUP_MAX_M[g] or M.MAX_SKYLINE_M, M.MAX_SKYLINE_M)
+end
 local MATERIALS = {
   '/levels/beamng_earth/art/shapes/beamngEarth/de_radars',
   '/levels/beamng_earth/art/shapes/beamngEarth/de_roadworks',
@@ -645,15 +711,78 @@ local tiles = {}        -- key "a:tx_ty" -> { anchor, cx, cy, f (flat items), s 
 -- loop is compiled, pairs() runs in LuaJIT's interpreter (5,500 tiles: most of a pass, 2026-11-02). setTile keeps both.
 local tileList, tileAt = {}, {}
 local barrierTileList, barrierTileAt = {}, {}
-local function setTile(key, t)
-  if t == nil then
-    local i = tileAt[key]
-    if i then
-      local n = #tileList
-      local last = tileList[n]
-      tileList[i], tileAt[last] = last, i
-      tileList[n], tileAt[key] = nil, nil
+local microGrid = {}          -- cellKey ("gx_gy") -> { [tileKey] = true }
+local tileMicroCells = {}     -- tileKey -> { cellKey, ... }
+local microTileSet = {}       -- tileKey -> true (tiles classified as microOnly)
+local evictedMicroTiles = {}  -- tileKey -> true (evicted from tileList beyond MAX_MICRO_PROP_M)
+
+local function microUnindex(key)
+  local cells = tileMicroCells[key]
+  if cells then
+    for _, ck in ipairs(cells) do
+      local bucket = microGrid[ck]
+      if bucket then
+        bucket[key] = nil
+        if next(bucket) == nil then microGrid[ck] = nil end
+      end
     end
+    tileMicroCells[key] = nil
+  end
+  microTileSet[key] = nil
+  evictedMicroTiles[key] = nil
+end
+
+local function microIndex(key, t)
+  microUnindex(key)
+  if not t or not t.microOnly then return end
+  local h = t.half or 128
+  local g = M.MICRO_GRID_M
+  local x0 = math.floor((t.cx - h) / g)
+  local x1 = math.floor((t.cx + h - 1e-6) / g)
+  local y0 = math.floor((t.cy - h) / g)
+  local y1 = math.floor((t.cy + h - 1e-6) / g)
+  local cells = {}
+  for gx = x0, x1 do
+    for gy = y0, y1 do
+      local ck = gx .. '_' .. gy
+      local bucket = microGrid[ck]
+      if not bucket then bucket = {}; microGrid[ck] = bucket end
+      bucket[key] = true
+      cells[#cells + 1] = ck
+    end
+  end
+  tileMicroCells[key] = cells
+  microTileSet[key] = true
+end
+
+local function removeFromActiveLists(key)
+  local i = tileAt[key]
+  if i then
+    local n = #tileList
+    local last = tileList[n]
+    tileList[i], tileAt[last] = last, i
+    tileList[n], tileAt[key] = nil, nil
+  end
+  local bi = barrierTileAt[key]
+  if bi then
+    local bn = #barrierTileList
+    local blast = barrierTileList[bn]
+    barrierTileList[bi], barrierTileAt[blast] = blast, bi
+    barrierTileList[bn], barrierTileAt[key] = nil, nil
+  end
+end
+
+local function addToActiveLists(key, t)
+  if not tileAt[key] then
+    tileList[#tileList + 1] = key
+    tileAt[key] = #tileList
+  end
+  if t.isBarrierTile then
+    if not barrierTileAt[key] then
+      barrierTileList[#barrierTileList + 1] = key
+      barrierTileAt[key] = #barrierTileList
+    end
+  else
     local bi = barrierTileAt[key]
     if bi then
       local bn = #barrierTileList
@@ -661,24 +790,19 @@ local function setTile(key, t)
       barrierTileList[bi], barrierTileAt[blast] = blast, bi
       barrierTileList[bn], barrierTileAt[key] = nil, nil
     end
+  end
+end
+
+local function setTile(key, t)
+  if t == nil then
+    removeFromActiveLists(key)
+    microUnindex(key)
   else
-    if not tileAt[key] then
-      tileList[#tileList + 1] = key
-      tileAt[key] = #tileList
-    end
-    if t.isBarrierTile then
-      if not barrierTileAt[key] then
-        barrierTileList[#barrierTileList + 1] = key
-        barrierTileAt[key] = #barrierTileList
-      end
+    microIndex(key, t)
+    if evictedMicroTiles[key] then
+      removeFromActiveLists(key)
     else
-      local bi = barrierTileAt[key]
-      if bi then
-        local bn = #barrierTileList
-        local blast = barrierTileList[bn]
-        barrierTileList[bi], barrierTileAt[blast] = blast, bi
-        barrierTileList[bn], barrierTileAt[key] = nil, nil
-      end
+      addToActiveLists(key, t)
     end
   end
   tiles[key] = t
@@ -1209,11 +1333,23 @@ local function addTile(anchorId, tileKey, flat, stride, groups, geo, count)
   t.id = key
   t.furn = tostring(tileKey):match('^[pg]g%d') ~= nil or tostring(tileKey):match('^p') ~= nil  -- (street furniture, rails)
   local isBar = tostring(tileKey):match('^g') ~= nil and not geotile.isKey(tileKey)
-  if not isBar and t.groups then
+  local hasMicro, hasNonMicro, hasSkyline = false, false, false
+  if t.groups then
     for _, g in ipairs(t.groups) do
-      if M.isBarrier(g) then isBar = true; break end
+      if M.isBarrier(g) then isBar = true end
+      if M.isSkylineGroup(g) then
+        hasSkyline = true
+        hasNonMicro = true
+      elseif M.isMicroPropGroup(g) then
+        hasMicro = true
+      else
+        hasNonMicro = true
+      end
     end
   end
+  t.hasMicro = hasMicro
+  t.hasSkyline = hasSkyline
+  t.microOnly = hasMicro and not hasNonMicro and not t.drop
   t.isBarrierTile = isBar
   setTile(key, t)
   dirty = true
@@ -1697,6 +1833,95 @@ local function topUpPool(frameMs, cover, elapsed)
   end
 end
 
+local function tileBoxDistXY(px, py, t)
+  local h = t.half or 128
+  local dx = math.max(math.abs(px - t.cx) - h, 0)
+  local dy = math.max(math.abs(py - t.cy) - h, 0)
+  return math.sqrt(dx * dx + dy * dy)
+end
+
+-- Spatial-hash eviction/reactivation for micro-prop-only tiles beyond MAX_MICRO_PROP_M (420 m).
+-- Evicted tiles are removed from tileList immediately so leaving a town drops all micro-prop
+-- per-frame iteration overhead while retaining tile data in the spatial hash if the player returns.
+local function evictAndActivateMicroGrid(px, py, vx, vy)
+  if not px or not py then return 0, 0 end
+  local maxR = M.MAX_MICRO_PROP_M
+  local evicted, activated = 0, 0
+  -- 1) Evict any active microOnly tile that moved beyond MAX_MICRO_PROP_M
+  for key, _ in pairs(microTileSet) do
+    if not evictedMicroTiles[key] then
+      local t = tiles[key]
+      if t and not t.drop then
+        local d = tileBoxDistXY(px, py, t)
+        if vx and vy then d = math.min(d, tileBoxDistXY(vx, vy, t)) end
+        if d > maxR then
+          local f = t.forestId and scenetree.findObjectById(t.forestId)
+          local fd = f and f:getData()
+          for i, it in pairs(t.made) do
+            if fd then removeItem(fd, it, t.madeShape[i]) end
+            t.made[i], t.solid[i], t.madeShape[i] = nil, nil, nil
+            liveItems = liveItems - 1
+          end
+          releaseForest(t)
+          t.shown, t.band, t.near, t.pending, t.scan = 0, nil, nil, true, nil
+          evictedMicroTiles[key] = true
+          removeFromActiveLists(key)
+          evicted = evicted + 1
+        end
+      end
+    end
+  end
+  -- 2) Re-activate evicted microOnly tiles in spatial-hash cells within MAX_MICRO_PROP_M
+  local g = M.MICRO_GRID_M
+  local reach = maxR + 256
+  local function scanAround(cx, cy)
+    local gx0 = math.floor((cx - reach) / g)
+    local gx1 = math.floor((cx + reach) / g)
+    local gy0 = math.floor((cy - reach) / g)
+    local gy1 = math.floor((cy + reach) / g)
+    for gx = gx0, gx1 do
+      for gy = gy0, gy1 do
+        local bucket = microGrid[gx .. '_' .. gy]
+        if bucket then
+          for key, _ in pairs(bucket) do
+            if evictedMicroTiles[key] then
+              local t = tiles[key]
+              if t and not t.drop then
+                local d = tileBoxDistXY(px, py, t)
+                if vx and vy then d = math.min(d, tileBoxDistXY(vx, vy, t)) end
+                if d <= maxR then
+                  evictedMicroTiles[key] = nil
+                  addToActiveLists(key, t)
+                  t.pending, t.shown = true, 0
+                  dirty = true
+                  activated = activated + 1
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  scanAround(px, py)
+  if vx and vy then scanAround(vx, vy) end
+  return evicted, activated
+end
+
+function M.evictMicroProps(px, py, vx, vy)
+  return evictAndActivateMicroGrid(px, py, vx, vy)
+end
+
+function M.activeTileCount() return #tileList end
+
+function M.microGridStats()
+  local cells, totalMicro, evicted = 0, 0, 0
+  for _ in pairs(microGrid) do cells = cells + 1 end
+  for _ in pairs(microTileSet) do totalMicro = totalMicro + 1 end
+  for _ in pairs(evictedMicroTiles) do evicted = evicted + 1 end
+  return { cells = cells, totalMicro = totalMicro, evicted = evicted, active = #tileList }
+end
+
 function M.update(anchorId, player, view, frameMs, fill, cover)
   if not next(tiles) then return end
   if frameMs and frameMs <= 0 then return end
@@ -1743,7 +1968,12 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
   touched, touchedItems, newShapes = {}, 0, 0
   if fill == nil then fill = frameMs ~= nil and frameMs >= M.LOADING_FRAME_MS end
   newShapeCap = frameMs == nil and math.huge or (fill and M.NEW_SHAPES_FILL or M.NEW_SHAPES_PER_FRAME)
-  if not barrierOnly then releaseGhosts(anchorId, player) end
+  if not barrierOnly then
+    releaseGhosts(anchorId, player)
+    if player and next(microTileSet) ~= nil then
+      evictAndActivateMicroGrid(player.x, player.y, view and view.x, view and view.y)
+    end
+  end
   bandCapsUpdate()
   local activeList = barrierOnly and barrierTileList or tileList
   for li = #activeList, 1, -1 do               -- (backwards: a tile removed takes the last one's place, already seen)
@@ -1945,7 +2175,9 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
         local b = (i - 1) * s
         local r = f[b + F_RANK]
         local g = names[f[b + F_GROUP] + 1]
-        local cap = g and M.GROUP_MAX_M[g]
+        local cap = g and M.effectiveMaxM(g)
+        local isMicro = g and M.isMicroPropGroup(g)
+        local overMicroHardCap = isMicro and dist > M.MAX_MICRO_PROP_M
         local isGuardrail = M.isBarrier(g)
         if isGuardrail then
           -- Preserve continuous 3 m runs until a tile cap actually requires thinning.
@@ -1953,12 +2185,12 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
           for _, limit in ipairs(M.TILE_CAP) do
             if dist <= limit[1] then rowCap = limit[2]; break end
           end
-          if cap and capDist > cap then
+          if (cap and capDist > cap) or overMicroHardCap then
             r = 2
           elseif not rowCap or t.n <= rowCap then
             r = 0
           end
-        elseif cap and capDist > cap then
+        elseif (cap and capDist > cap) or overMicroHardCap then
           r = 2     -- this group is not shown this far out
         end
         -- the far clumps beyond CLUMP_M, the trees they stand for within it
@@ -2055,12 +2287,14 @@ function M.clear()
     releaseForest(t)
   end
   tiles, tileList, tileAt, barrierTileList, barrierTileAt, frameN, dirty, lastPass = {}, {}, {}, {}, {}, 0, true, nil
+  microGrid, tileMicroCells, microTileSet, evictedMicroTiles = {}, {}, {}, {}
   liveItems = 0
 end
 
 -- Level end: the level deletes its objects itself.
 function M.reset()
   tiles, tileList, tileAt, barrierTileList, barrierTileAt, types, ready, pool, forestCount, pop = {}, {}, {}, {}, {}, {}, false, {}, 0, {}
+  microGrid, tileMicroCells, microTileSet, evictedMicroTiles = {}, {}, {}, {}
   basePop, warmForestId = {}, nil
   everMade, everN, savedN = {}, 0, 0
   dirty, lastPass = true, nil
@@ -2105,7 +2339,7 @@ function M.keepupMissing(px, py, r)
         if (x - lx) * (x - lx) + (y - ly) * (y - ly) <= r2 and not t.made[i] then
           local g = names[f[b + F_GROUP] + 1]
           local rk = f[b + F_RANK]
-          local cap = g and M.GROUP_MAX_M[g]
+          local cap = g and M.effectiveMaxM(g)
           if M.isBarrier(g) then
             local rowCap
             for _, lim in ipairs(M.TILE_CAP) do if dist <= lim[1] then rowCap = lim[2]; break end end

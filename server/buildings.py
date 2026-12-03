@@ -14,6 +14,7 @@ its windows a whole number of bays along every wall (no window cut at a corner).
 footprints and a ground-height function; no game state.
 """
 from runtimeprofiler import step as profile_step
+import json
 import os
 import math
 
@@ -818,7 +819,7 @@ class Spec:
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "name",
                  "de_eaves", "de_in", "de_hn", "de_fachwerk", "de_alpine", "de_brick_gables",
-                 "de_fire_station", "de_fascia_label", "de_bell_tower")
+                 "de_fire_station", "de_fascia_label", "de_bell_tower", "de_clerestory")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -1155,9 +1156,28 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                     roof_mat=ROOF_FLAT, facade=f"{STEEL}|{pt}" if pt else STEEL, band=None, shop=False, plain=True,
                     seed=seed, min_h=0.0,
                     wall=None, windows=False, steeple=False, porch=False, cls=cls, deck=False, pitch=None)
+    raw_tags = attrs.get("tags")
+    tags_dict = _parse_tags_dict(raw_tags)
+    tags_low = str(raw_tags).lower() if raw_tags is not None else ""
+    is_sports_hall = (cls == "sports_hall") or (str(attrs.get("leisure") or tags_dict.get("leisure") or "").lower() == "sports_hall")
+    is_school = (cls == "school") or (str(attrs.get("amenity") or tags_dict.get("amenity") or "").lower() == "school")
+    is_small_garage = cls in ("garage", "garages") and not garage
+    is_carport = (cls == "carport") and not garage
+    is_detached = (cls == "detached")
+    is_farm = (cls == "farm")
     floor_h = FLOOR_M
     if industrial:
         floor_h = 4.5
+    if is_sports_hall:
+        floor_h = 6.0
+    elif is_school:
+        floor_h = 3.5
+    elif is_small_garage:
+        floor_h = 2.45
+    elif is_carport:
+        floor_h = 2.35
+    elif is_detached:
+        floor_h = 2.85
     if church:
         floor_h = 7.5
     # (a big shed is a barn; a row of garages, a carport or a canopy is not)
@@ -1165,13 +1185,23 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     if barn:
         floor_h = 5.5 if area >= 150 else 3.5          # one tall storey; the gable above it
     if h is None and nf is None:
-        if shed:
+        if is_sports_hall:
             nf = 1
+        elif is_school:
+            nf = 2 if area < 1200 else 3
+        elif is_small_garage or is_carport:
+            nf = 1
+        elif shed:
+            nf = 1
+        elif is_farm:
+            nf = 2 if area >= 120 else 1
         elif row:
             nf = 2 if seed < 0.25 else (3 if seed < 0.85 else 4)
         elif west_town and not industrial and cls != "apartments":
             # Bishop's and Moab's photos (2026-10-14): one-storey shops with false fronts, ranch houses
             nf = 1 if seed < WEST_TOWN_ONE_STOREY else 2
+        elif is_detached:
+            nf = 1 if seed < 0.35 else 2
         elif cls in HOUSE_CLASSES or (area < 220 and not shop):
             nf = 1 if seed < 0.3 else 2
         elif industrial:
@@ -1191,6 +1221,19 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     measured_rise = float(measured_rise) if measured_rise is not None and np.isfinite(measured_rise) else None
     h_src = str(attrs.get("height_src") or "")
     holed = bool(attrs.get("_holes"))           # (a block round a yard: tile_buildings' inner rings)
+    typology_pitch = None
+    if is_sports_hall:
+        typology_pitch = 10.0
+    elif is_school:
+        typology_pitch = 14.0
+    elif is_small_garage:
+        typology_pitch = 16.0
+    elif is_carport:
+        typology_pitch = 10.0
+    elif is_farm:
+        typology_pitch = 40.0
+    elif barn:
+        typology_pitch = 36.0
     if roof_given in ("gabled", "hipped", "flat", "pyramidal", "half-hipped", "mansard", "gambrel", "skillion"):
         roof = roof_given
     elif roof_given in DOME_ROOFS:
@@ -1199,6 +1242,16 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         roof = "gambrel" if hl > 1.3 * hw else "mansard"
     elif roof_given == "round":
         roof = "round"                              # (a barrel vault: hangars, halls; was drawn gabled)
+    elif is_sports_hall:
+        roof = "flat" if seed < 0.65 else "skillion"
+    elif is_school:
+        roof = "flat" if seed < 0.70 else "hipped"
+    elif is_carport:
+        roof = "flat"
+    elif is_small_garage:
+        roof = "flat" if seed < 0.55 else "gabled"
+    elif is_farm:
+        roof = "gabled" if seed < 0.78 else "half-hipped"
     else:
         detached_house = (cls in HOUSE_CLASSES or (area < 260 and not shop)) and not industrial and not row
         if measured_rise is not None and not church:
@@ -1226,7 +1279,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                 roof = "gabled" if seed < 1.0 - style.hipped else "hipped"
         else:
             roof = "flat"
-    across, hi = ridge_frame(ring, roof, attrs.get("roof_orientation"), attrs.get("roof_direction"))
+    roof_ori, roof_dir, roof_ang = _roof_tag_values(attrs, tags_dict)
+    across, hi = ridge_frame(ring, roof, roof_ori, roof_dir)
     shw = hl if across else hw                      # (the half span the roof's slopes cover)
     # pitched roofs only on near-rectangular footprints (a church's nave keeps its gable beside a tower or an apse)
     # (a mapped dome follows its own outline: round parts and the largest domes keep it; a sliver or a dome over
@@ -1272,7 +1326,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     if church:
         shop = False                                # (no shopfronts on a church, Cluj 2026-10-15)
     if h is None:
-        h = nf * floor_h + (GROUND_FLOOR_SHOP_M - floor_h if shop and nf > 1 else 0.0) + (0.6 if roof == "flat" else 0.2)
+        eave_pad = (0.15 if roof == "flat" else 0.1) if (is_small_garage or is_carport) else (0.6 if roof == "flat" else 0.2)
+        h = nf * floor_h + (GROUND_FLOOR_SHOP_M - floor_h if shop and nf > 1 else 0.0) + eave_pad
         if west_town and roof == "flat" and nf == 1 and area >= 80 and not (shed or barn):
             h += FALSE_FRONT_M                      # a main-street shop's tall parapet
     else:
@@ -1458,12 +1513,20 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     elif garage:
         facade, band, plain = FACADE_TINTS[3], BAND_PANEL, False
     windows = True
-    if not (shed or barn or row or house or terminal or garage or church) and nf <= 2 and roof == "flat" \
+    if not (shed or barn or row or house or terminal or garage or church or is_school or is_sports_hall) and nf <= 2 and roof == "flat" \
             and (area >= BIG_BOX_M2 or industrial) \
             and cls not in HOUSE_CLASSES and cls != "apartments":
         kind = METALWALL if industrial else PANEL
         wall = f"{kind}|{int(_hash01(seed, 'wc') * len(WALL_TINTS[kind]))}"
         facade, windows = wall, False
+    if is_school or is_sports_hall:
+        windows = True
+        plain = False
+        if wall is None and band is None:
+            band = BAND_TALL if is_school else BAND_PANEL
+    elif is_small_garage or is_carport:
+        windows = False
+        plain = True
     rmat = str(attrs.get("roof_material") or "").lower()
     # a dome with no roof material, or "slate" over stone walls (Overture's roof_material has no stone or marble: the
     # US Capitol's marble dome, OSM roof:material=marble, comes as slate; a flat "slate" roof there too, its drum's and
@@ -1552,8 +1615,6 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             hm = float("nan")
         h = hm if math.isfinite(hm) and 2.0 <= hm <= 30.0 else CANOPY_H.get(cls, 3.0)
         nf, floor_h = 1, h
-    raw_tags = attrs.get("tags")
-    tags_low = str(raw_tags).lower() if raw_tags is not None else ""
     fire_station = (
         cls == "fire_station"
         or str(attrs.get("amenity") or "").lower() == "fire_station"
@@ -1577,15 +1638,16 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                     STEEPLE_TOP_ONION if skind == "onion" else STEEPLE_TOP),
                                 attrs["_steeple_part"])
                     if attrs.get("_steeple_part") and roof == "flat" else False),
-                porch=porch, cls=cls,
+                porch=porch, cls="sports_hall" if is_sports_hall else ("school" if is_school else cls),
                 deck=garage and roof == "flat",
                 pitch=math.degrees(dmath.atan2(dome_rise(roof, hw, rh), max(float(hw), 0.1))) if roof in DOME_ROOFS
-                else (mapped_pitch(roof, shw, attrs.get("roof_height")) or style.pitch),
+                else (mapped_pitch(roof, shw, attrs.get("roof_height")) or roof_ang or typology_pitch or style.pitch),
                 across=across, hi=hi, roof_h=mapped_roof_h(roof, attrs.get("roof_height")), hf=hf, skel=skel,
-                skel_cap=skel_cap, slope_dir=_slope_dir(roof, attrs.get("roof_direction")), name=attrs.get("name"),
+                skel_cap=skel_cap, slope_dir=_slope_dir(roof, roof_dir), name=attrs.get("name"),
                 de_fire_station=True if fire_station else None,
                 de_fascia_label="Feuerwehr" if fire_station else None,
-                de_bell_tower=True if bell_tower else None)
+                de_bell_tower=True if bell_tower else None,
+                de_clerestory=True if (is_school or is_sports_hall) else None)
     if skel:
         spec.pitch = skel_pitch
     spec = francehouses.adapt(spec, attrs, lat, lon)
@@ -2603,14 +2665,70 @@ def _skel_roof(m, spec, ring, z_eave, rm, fac):
     return True
 
 
+_CARDINAL_DEG = {
+    "n": 0.0, "nne": 22.5, "ne": 45.0, "ene": 67.5,
+    "e": 90.0, "ese": 112.5, "se": 135.0, "sse": 157.5,
+    "s": 180.0, "ssw": 202.5, "sw": 225.0, "wsw": 247.5,
+    "w": 270.0, "wnw": 292.5, "nw": 315.0, "nnw": 337.5,
+}
+
+
+def _parse_tags_dict(raw) -> dict:
+    if isinstance(raw, dict):
+        return raw
+    if not raw:
+        return {}
+    try:
+        got = json.loads(str(raw))
+        return got if isinstance(got, dict) else {}
+    except Exception:
+        return {}
+
+
+def _parse_roof_direction(direction) -> float:
+    if direction is None:
+        return float("nan")
+    s = str(direction).strip().lower()
+    if s in _CARDINAL_DEG:
+        return _CARDINAL_DEG[s]
+    s = s.rstrip("°").replace("deg", "").strip()
+    try:
+        return float(s)
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+def _parse_roof_angle(angle) -> float | None:
+    if angle is None:
+        return None
+    s = str(angle).strip().lower().rstrip("°").replace("deg", "").strip()
+    try:
+        v = float(s)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(v) or v < 1.0 or v > 85.0:
+        return None
+    return min(max(v, 2.0), 80.0)
+
+
+def _roof_tag_values(attrs: dict, tags_dict: dict) -> tuple[object, object, float | None]:
+    ori = attrs.get("roof_orientation")
+    if ori is None:
+        ori = tags_dict.get("roof:orientation")
+    d = attrs.get("roof_direction")
+    if d is None:
+        d = tags_dict.get("roof:direction")
+    ang = attrs.get("roof_angle")
+    if ang is None:
+        ang = tags_dict.get("roof:angle")
+    return ori, d, _parse_roof_angle(ang)
+
+
 def _slope_dir(roof, direction):
     """A mapped skillion's roof:direction (compass degrees its slope faces, down toward), else None."""
     if roof != "skillion":
         return None
-    try:
-        d = float(direction)
-    except (TypeError, ValueError):
-        return None
+    d = _parse_roof_direction(direction)
     return d % 360.0 if math.isfinite(d) else None
 
 
@@ -2761,12 +2879,9 @@ def ridge_frame(ring, roof, orientation, direction):
     its schema text says (checked on mapped skillions, 2026-11-10)."""
     if roof == "flat" or roof in DOME_ROOFS:
         return False, None
-    across = str(orientation or "").lower() == "across"
+    across = str(orientation or "").strip().lower() == "across"
     hi = None
-    try:
-        d = float(direction)
-    except (TypeError, ValueError):
-        d = float("nan")
+    d = _parse_roof_direction(direction)
     if math.isfinite(d):
         try:
             _c, u, _hl, _hw = oriented_box(ring)
@@ -5388,7 +5503,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             at = {k: (a[k][i] if k in a else None) for k in
                   ("class", "subtype", "height", "num_floors", "min_height", "roof_shape", "roof_height", "name",
                    "facade_material", "facade_color", "roof_material", "roof_color", "roof_orientation",
-                   "roof_direction", "height_src", "roof_rise", "addr:housenumber", "housenumber", "tags")}
+                   "roof_direction", "roof_angle", "height_src", "roof_rise", "addr:housenumber", "housenumber", "tags")}
             if row_cols is not None and row_cols[i] != (None, None):
                 at = osmcolours.fill_from(at, row_cols[i])
             if key is not None:         # (plan's random choices keyed on the feature, not where the anchor puts it)
@@ -5510,6 +5625,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                                   "roof_height": pat.get("roof_height"),
                                   "roof_direction": pat.get("roof_direction"),
                                   "roof_orientation": pat.get("roof_orientation"),
+                                  "roof_angle": pat.get("roof_angle"),
                                   "roof_color": p_rcol,
                                   "bridge_part": _on_support(r, supports) if str(at.get("facade_material") or "")
                                   .lower() in STEEL_MATERIALS else None,
