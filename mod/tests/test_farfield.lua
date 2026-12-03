@@ -16,6 +16,8 @@ farfield.SPARE_MAX = 0 -- these tests check the delete pipeline; the spare pool 
 local governor = require('beamngEarth/governor')
 local geodesy = require('beamngEarth/geodesy')
 local crossover = require('beamngEarth/crossover')
+-- (this file checks the C2 crossover and the cover sink, off by default since 2026-11-21)
+crossover.CROSS, crossover.COVER_SINK_S = 1, 0.3
 
 -- fake wall clock: each spawn costs `spawnCost` ms, everything else is free
 local now, spawnCost = 0, 1.5
@@ -93,6 +95,10 @@ spawnCost = 1.5
 T.check(farfield._pending(kids[4]) and not farfield._pending(kids[4]).loaded, 'one add still loading')
 T.check(visible(obj('1_0_8')) and obj(kids[1]) == nil, 'no removal before every replacement is loaded')
 local parent = obj('1_0_8')
+-- a spawn over SLOW_WAIT_MS makes the next import wait a few frames (bounded), not stall
+step(free, camNorth, farfield.SLOW_WAIT_FRAMES - 2)
+T.check(not farfield._pending(kids[4]).loaded, 'a 1 s spawn: the next import waits')
+step(free, camNorth)
 step(free, camNorth) -- last add loads, then the group starts (same frame: loads come after starts, so next)
 step(free, camNorth)
 T.check(obj(kids[1]) ~= nil, 'group started once all adds were loaded')
@@ -880,6 +886,46 @@ do
   T.check(s4.underLevel == -1, 'terrain mode still reports the level under the player')
   farfield.switchAnchor(64, false, { cx = 0, cy = 0 })
   step(free, nil, 100)
+end
+
+-- Far pacing (11b6506a): only slow imports arm the cooldown, anchor switches clear it, cover or rebase bypasses it
+do
+  local function slowMaterial(a)
+    local msg = tile(a, 0, 0, 18)
+    msg.material, msg.texture = 'bngEarthFar_pace' .. a, '/temp/beamngEarth/t/pace.dds'
+    farfield.onTile(msg)
+    spawnCost = farfield.SLOW_WAIT_MS + 1
+    local start = now
+    step(setmetatable({ try = function() return now == start end }, { __index = free }))
+    spawnCost = 1.5
+    T.check((farfield.takeSlowUnit() or ''):find('material', 1, true) and not farfield._pending(msg.key).loaded,
+      'slow material arms cooldown before its spawn')
+    return msg
+  end
+  farfield.switchAnchor(72, false, false)
+  local msg = slowMaterial(72)
+  local pre = tile(72, 0, 1, 18, { state = 'prefetch' })
+  farfield.onTile(pre)
+  step()
+  T.check(not farfield._pending(msg.key).loaded, 'ordinary spawn waits after a slow material import')
+  farfield.update(free, DT, nil, nil, true)
+  T.check(farfield._pending(msg.key).loaded and not farfield._pending(pre.key).loaded,
+    'teleport cover bypasses cooldown only for the required import')
+  farfield.switchAnchor(73, false, false)
+  local fresh = tile(73, 0, 0, 19)
+  farfield.onTile(fresh); step()
+  T.check(farfield._pending(fresh.key).loaded, 'new anchor starts with no import cooldown')
+  farfield.onSwap(swap(73, 1, { fresh.key })); step()
+  farfield.switchAnchor(74, true, false)
+  msg = slowMaterial(74)
+  farfield.onSwap(swap(74, 1, { msg.key }))
+  farfield.onDone({ anchorId = 74 })
+  step()
+  T.check(farfield._pending(msg.key).loaded, 'rebase replacement bypasses cooldown after far_done')
+  step(free, camSouth) -- off-screen swap finishes the rebase fill in this frame
+  local later = tile(74, 0, 2, 18)
+  farfield.onTile(later); step()
+  T.check(not farfield._pending(later.key).loaded, 'ordinary imports respect the remaining cooldown after the rebase')
 end
 
 T.done('test_farfield')

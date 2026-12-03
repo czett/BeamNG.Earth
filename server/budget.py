@@ -167,7 +167,11 @@ def desktop_sizes(limit=None):
     if not limit:
         return None
     import fast
-    return tuple(int(x) for x in fast.ram_desktop_sizes(limit))
+    sizes = list(int(x) for x in fast.ram_desktop_sizes(limit))
+    # Upstream 511ec3c0: scale map data cache up to 384 MB at the 24 GB cap (256 MB at 16 GB)
+    # so town road workers do not repeatedly evict and re-decode map layers.
+    sizes[1] = int(min(384.0, max(160.0, max(0.0, float(limit)) / 64.0)))
+    return tuple(sizes)
 
 
 def lean(gb=None):
@@ -444,7 +448,7 @@ def apply(is_small=None):
             import dem
             import mapdata
             dem.MEM_TILES = min(dem.MEM_TILES, sizes[0])
-            mapdata.MEM_MB = min(mapdata.MEM_MB, sizes[1])
+            mapdata.MEM_MB = sizes[1]       # (the limit's: 384 at the 24 GB cap, above the module's 256)
     if os.environ.get("BNGE_DEM_MEM_TILES"):        # (A/B: decoded DEM tiles kept per process)
         import dem
         dem.MEM_TILES = int(os.environ["BNGE_DEM_MEM_TILES"])

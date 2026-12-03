@@ -350,8 +350,12 @@ T.check(st().guard.mode == 'off', 'just asked: the guard waits (the server may b
 for _ = 1, 60 * 20 do frame() end
 T.check(veh.pos.x <= ex1 - edgeguard.STOP_M + 0.5 and simTimeAuthority.paused,
   string.format('unanswered for STUCK_S: paused %.1f m inside the edge', ex1 - veh.pos.x))
-T.check(shown() == 'Paused at the edge of the loaded ground until the BeamNG.Earth server answers terrain requests again (resume to drive back)',
-  'banner: the server does not answer terrain requests')
+-- (connected and no terrain_error: "still building" until nothing at all came from it for TERRAIN_SILENT_S, tq187)
+T.check(shown() ~= nil and shown():find('Next ground is still building', 1, true) == 1,
+  'a minute late, the server connected: the building line (' .. tostring(shown()) .. ')')
+T.check(pumpUntil(function()
+  return shown() == 'Paused at the edge of the loaded ground until the BeamNG.Earth server answers terrain requests again (resume to drive back)'
+end, core.TERRAIN_SILENT_S * 20), 'banner: the server does not answer terrain requests')
 pt = last('prepare_terrain')
 serverSend({ type = 'terrain_ready', requestId = pt.requestId, anchorId = 1, cx = pt.cx, cy = pt.cy,
   heightmap = '/temp/beamngEarth/s2/hm_1_f.png', size = 1024, squareSize = 2, zBase = 0, maxHeight = 1024, q = 1 / 64 })

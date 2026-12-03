@@ -65,7 +65,8 @@ BUILD_PER_POSE_FAST = 8 # tiles in flight at most above HIGH_SPEED_MS (capped at
 # CORRIDOR_M of the path ahead are wanted too, up to LEAD_S of driving (LEAD_MAX_M at most), and every wanted tile is
 # built in the order the car reaches it (path_key): the corridor first, the ones beside and behind the car last.
 FAST_MS = 25.0          # m/s (56 mph)
-HIGH_SPEED_MS = 28.0    # m/s (~100 km/h): highway lookahead & narrow corridor focus
+CORRIDOR_MS = 22.0      # m/s (~79 km/h): ahead-corridor priority active on rural/town arterials as well as highways
+HIGH_SPEED_MS = 28.0    # m/s (~100 km/h): highway fast_lane & narrow corridor focus
 HIGH_SPEED_FULL_MS = 55.0   # m/s (~200 km/h): full highway lookahead scale
 LEAD_S = float(os.environ.get("BNE_ROADS_LEAD_S", "30"))         # s of driving ahead
 LEAD_S_FAST = float(os.environ.get("BNE_ROADS_LEAD_S_FAST", "45"))
@@ -12581,7 +12582,7 @@ def geo_wanted(frame, x, y, vx=0.0, vy=0.0, tree=None, route_xy=None):
     lead_s = LEAD_S + (LEAD_S_FAST - LEAD_S) * ht
     want = {(a, b): d for a, b, d in geotiles.tiles_near(frame, x, y, disc_r)}
     lead = min(LEAD_MAX_M, s * lead_s)
-    if s < FAST_MS or lead <= disc_r:
+    if s < CORRIDOR_MS or lead <= disc_r:
         return want
     r_pts = None
     if route_xy is not None and len(route_xy) >= 2:
@@ -12806,6 +12807,8 @@ class GeoTracker:
                 del self.frames[old]
             self.skins, self.retry, self.fails, self.started, self.stuck_said = set(), {}, {}, {}, set()
             self.need = {}
+            self._route_tile_proj = {}
+            self._route_tile_sig = None
             self.stats["anchors"] += 1
         if self.pool is None:
             from runtimeprofiler import ThreadPoolExecutor
@@ -12843,26 +12846,53 @@ class GeoTracker:
         if len(wa) > 4 * len(wanted) + 256:
             self.wanted_at = {k: t for k, t in wa.items() if now - t <= 60.0}
         deck_first = getattr(self, "deck_first", None) or ()
-        has_route = route_xy is not None and len(route_xy) >= 2
+        route_prep = routeahead.prepare_route_xy(route_xy)
+        car_s = None
+        if route_prep is not None:
+            _j0, _qx0, _qy0, car_d, c_s, _cum = routeahead.project_prepared(route_prep, float(x), float(y))
+            if car_d <= routeahead.ROUTE_SNAP_M:
+                car_s = c_s
+                sig = (aid, route_prep[6])
+                if getattr(self, "_route_tile_sig", None) != sig:
+                    self._route_tile_sig = sig
+                    self._route_tile_proj = {}
+            elif getattr(self, "_route_tile_proj", None):
+                if len(self._route_tile_proj) > 4096:
+                    self._route_tile_proj.clear()
+        tile_proj_cache = self.__dict__.setdefault("_route_tile_proj", {})
+        center_cache = {}
+
+        def _tile_along_side(k):
+            cxy = center_cache.get(k)
+            if cxy is None:
+                q = geotiles.quad(frame, *k)
+                cxy = (float(np.mean(q[:, 0])), float(np.mean(q[:, 1])))
+                center_cache[k] = cxy
+            cx, cy = cxy
+            if car_s is not None:
+                pt = tile_proj_cache.get(k)
+                if pt is None:
+                    _j1, _qx1, _qy1, pt_d, pt_s, _ = routeahead.project_prepared(route_prep, cx, cy)
+                    pt = (pt_d, pt_s)
+                    if len(tile_proj_cache) > 4096:
+                        tile_proj_cache.clear()
+                    tile_proj_cache[k] = pt
+                return pt[1] - car_s, pt[0]
+            if s > 0.0:
+                return ((cx - x) * vx + (cy - y) * vy) / s, abs(((cx - x) * vy - (cy - y) * vx) / s)
+            return 0.0, math.hypot(cx - x, cy - y)
+
         if ground_busy:
             disc_r = SEND_M + (SEND_NEAR_FAST_M - SEND_M) * ht
             start = {(a, b) for a, b, _ in geotiles.tiles_near(frame, x, y, disc_r)}
-            if s > HIGH_SPEED_MS:
-                # Keep forward highway corridor & bridge tiles active even while a terrain block builds.
+            if s >= CORRIDOR_MS:
+                # Keep forward corridor & bridge tiles active down to ~80 km/h even while a terrain block builds.
                 busy_reach = min(LEAD_MAX_M, max(SEND_M, s * GROUND_BUSY_CORRIDOR_S))
-                ux, uy = vx / s, vy / s
                 for k, d_car in car.items():
                     if k in deck_first:
                         start.add(k)
                     elif d_car <= busy_reach:
-                        q = geotiles.quad(frame, *k)
-                        cx, cy = float(np.mean(q[:, 0])), float(np.mean(q[:, 1]))
-                        rs = routeahead.along_side_route(route_xy, x, y, cx, cy) if has_route else None
-                        if rs is not None:
-                            along, side = rs
-                        else:
-                            along = (cx - x) * ux + (cy - y) * uy
-                            side = abs((cx - x) * uy - (cy - y) * ux)
+                        along, side = _tile_along_side(k)
                         if along >= -TILE / 2 and (side <= corridor_m or (k in tkeys and tkeys[k][1])):
                             start.add(k)
             start |= (set(deck_first) & wanted)
@@ -12915,35 +12945,21 @@ class GeoTracker:
             if k in car:
                 d = car[k]
                 if tree is not None:    # (by time to reach: reach.order_key; in m at the car's speed)
-                    if s < FAST_MS:     # (a slow car: the tiles right round it first, INSURE_M)
+                    if s < CORRIDOR_MS:     # (a slow car: the tiles right round it first, INSURE_M)
                         qd = geotiles.quad_dist(geotiles.quad(frame, *k), x, y)
                         if qd <= INSURE_M:
                             return (0, qd)
                     got = tkeys.get(k)
                     if got is not None:
                         return (0, reach.order_key(got[2], got[3], got[4], s, build_s) * s)
-                    q = geotiles.quad(frame, *k)
-                    cx, cy = float(np.mean(q[:, 0])), float(np.mean(q[:, 1]))
-                    rs = routeahead.along_side_route(route_xy, x, y, cx, cy) if has_route else None
-                    if rs is not None:
-                        along, side = rs
-                    else:
-                        along = ((cx - x) * vx + (cy - y) * vy) / s
-                        side = abs(((cx - x) * vy - (cy - y) * vx) / s)
+                    along, side = _tile_along_side(k)
                     if along < -TILE / 2:
                         return (0, (d * SIDE_PENALTY + LEAD_MAX_M) + reach.LATE_S * 2 * s)
-                    if s > HIGH_SPEED_MS and along <= max(SEND_M, s * NEAR_PROTECT_S) and side <= corridor_m:
+                    if s >= CORRIDOR_MS and along <= max(SEND_M, s * NEAR_PROTECT_S) and side <= corridor_m:
                         return (0, max(0.0, along) + max(0.0, side - TILE / 2) * SIDE_PENALTY)
                     return (0, reach.order_key(max(0.0, along) / s, 1.0, max(0.0, side - TILE / 2), s, build_s) * s)
-                if s >= FAST_MS:        # (ahead first: the corridor's distance along the route or heading)
-                    q = geotiles.quad(frame, *k)
-                    cx, cy = float(np.mean(q[:, 0])), float(np.mean(q[:, 1]))
-                    rs = routeahead.along_side_route(route_xy, x, y, cx, cy) if has_route else None
-                    if rs is not None:
-                        along, side = rs
-                    else:
-                        along = ((cx - x) * vx + (cy - y) * vy) / s
-                        side = abs(((cx - x) * vy - (cy - y) * vx) / s)
+                if s >= CORRIDOR_MS:        # (ahead first: the corridor's distance along the route or heading)
+                    along, side = _tile_along_side(k)
                     if along < -TILE / 2:
                         d = d * SIDE_PENALTY + LEAD_MAX_M
                     else:
@@ -12955,8 +12971,12 @@ class GeoTracker:
             return (2, others.get(k, 1e9))
         jobs.sort(key=order)
         rp_workers = int(getattr(getattr(getattr(conn, "s", None), "road_pool", None), "workers", 0) or 0)
-        limit = max(BUILD_PER_POSE, min(BUILD_PER_POSE_FAST, max(BUILD_PER_POSE, rp_workers * 2))) \
-            if s > HIGH_SPEED_MS else BUILD_PER_POSE
+        if s > HIGH_SPEED_MS:
+            limit = max(BUILD_PER_POSE, min(BUILD_PER_POSE_FAST, max(BUILD_PER_POSE, rp_workers * 2)))
+        elif s >= CORRIDOR_MS:
+            limit = max(BUILD_PER_POSE, min(BUILD_PER_POSE_FAST, max(BUILD_PER_POSE, rp_workers)))
+        else:
+            limit = BUILD_PER_POSE
         self._pending = (jobs, conn, aid, loop, build, limit)
         self._dispatch_pending(now)
         for k in self.building:

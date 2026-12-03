@@ -21,9 +21,12 @@ local M = {}
 local max, min, sqrt, atan, tan, rad, deg, acos, asin, floor = math.max, math.min, math.sqrt, math.atan, math.tan,
   math.rad, math.deg, math.acos, math.asin, math.floor
 
+-- CROSS = 0 (2026-11-21): every swap is instant (C1), in view or not.
+M.CROSS = 0
 M.PHASE1_S = 0.25          -- new tiles rise
 M.PHASE2_S = 0.25          -- old tiles sink
-M.COVER_SINK_S = 0.3       -- far tiles newly covered by the terrain block sink this long (phase 2 only)
+-- far tiles newly covered by the terrain block sink this long (phase 2 only); 0: instant cover drop
+M.COVER_SINK_S = 0
 M.MAX_GROUPS = 24          -- concurrent crossovers (transition cap)
 M.MARGIN_DEG = 10          -- frustum margin for the off-screen test
 M.NEAR_POP_M = 5000        -- at the cap, an in-view group nearer than this waits instead of popping

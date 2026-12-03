@@ -869,15 +869,14 @@ class PoolHysteresisAndRoutingTest(unittest.TestCase):
                 s.build_traffic_geo(1, 2, far=False)
                 self.assertEqual(s.far_bld_pool.calls[-1][0], "submit_low")
 
-                # warm_roads routes ALL plan_cell jobs to submit_low when _road_pool_fast_busy is True
+                # warm_roads must not flood road_pool with speculative plan_cell jobs
                 s.road_pool.calls.clear()
                 fake_shared = types.SimpleNamespace(has=lambda k: False, busy=lambda k: False)
                 fake_grader = types.SimpleNamespace(shared=fake_shared, planned=lambda k: False, warm=lambda k: None)
                 with mock.patch.object(s, "grader_for", return_value=fake_grader):
                     s.warm_roads(anchor, 0.0, 0.0, 0.0, -55.0)
                 plan_calls = [c for c in s.road_pool.calls if c[1] is blockworker.plan_cell]
-                self.assertGreater(len(plan_calls), 0)
-                self.assertTrue(all(c[0] == "submit_low" for c in plan_calls))
+                self.assertEqual(plan_calls, [])
             finally:
                 s.hm_pool.shutdown(wait=True)
                 s.tile_pool.shutdown(wait=True)
@@ -1036,12 +1035,34 @@ class PhaseA1PerfFixesTest(unittest.TestCase):
                 fake_grader = types.SimpleNamespace(shared=fake_shared, planned=lambda k: False, warm=lambda k: None)
                 with mock.patch.object(s, "grader_for", return_value=fake_grader):
                     s.warm_roads(anchor, 0.0, 0.0, 0.0, -55.0)
-                plan_tiers = [tier for tier, fn in s.road_pool.calls if fn is blockworker.plan_cell]
-                self.assertGreater(len(plan_tiers), 0)
-                self.assertTrue(all(t == "tier1" for t in plan_tiers))
+                plan_calls = [fn for _tier, fn in s.road_pool.calls if fn is blockworker.plan_cell]
+                self.assertEqual(plan_calls, [])
             finally:
                 s.hm_pool.shutdown(wait=True)
                 s.tile_pool.shutdown(wait=True)
+
+    def test_corridor_priority_active_at_22ms_and_caches_route_projections(self):
+        import numpy as np
+        import routeahead
+
+        frame = geodesy.EnuFrame(47.855, 11.405)
+        tr = roads.GeoTracker()
+        conn = _FakeConn(road_workers=4)
+        loop = _SyncLoop()
+        # 23 m/s (~83 km/h): between CORRIDOR_MS (22 m/s) and HIGH_SPEED_MS (28 m/s)
+        route_xy = np.array([[0.0, 0.0], [0.0, -2500.0]], dtype=np.float64)
+        fwd_key = geotiles.tile_of(*frame.enu_to_geodetic(0.0, -700.0, 0.0)[:2])
+        with mock.patch.object(routeahead, "project_prepared", wraps=routeahead.project_prepared) as spy_proj:
+            tr.on_pose(conn, 1, 0.0, 0.0, loop, lambda *a: None, vel=(0.0, -23.0),
+                       ground_busy=True, frame=frame, route_xy=route_xy)
+            first_calls = spy_proj.call_count
+            self.assertGreater(first_calls, 0)
+            queued_or_pending = {args[1:3] for _, _, args in loop.jobs} | {j[0] for j in tr._pending[0]}
+            self.assertIn(fwd_key, queued_or_pending)
+            # Second pose on the same route reuses cached tile projections: only car projections run (1 in geo_wanted, 1 in on_pose)
+            tr.on_pose(conn, 1, 0.0, -20.0, loop, lambda *a: None, vel=(0.0, -23.0),
+                       ground_busy=True, frame=frame, route_xy=route_xy)
+            self.assertEqual(spy_proj.call_count - first_calls, 2)
 
     def test_hot_loop_caches_inspect_signature(self):
         import inspect

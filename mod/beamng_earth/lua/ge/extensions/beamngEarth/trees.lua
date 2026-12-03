@@ -99,6 +99,9 @@ M.SHAPE_ITEMS_PER_FRAME = 4000
 M.FRAME_MS = 4.0          -- (2.5 for an evening, 2026-10-29: no steadier game time, and the trees, poles and
                           -- signs fell 2,000+ items behind at 70-120 mph, their collision late)
 M.LOADING_FRAME_MS = 12.0
+-- A plain stop (no cover): a middle budget instead of 12 ms, and FRAME_MS after a frame past STOP_SLOW_FRAME_MS.
+M.STOP_FRAME_MS = 6.0
+M.STOP_SLOW_FRAME_MS = 16.0
 -- ... and NEAR_URGENT_MS (0: off) in a pass whose nearest tile with work left is within NEAR_URGENT_M of the car (or
 -- the camera): a warm 110 mph Manhattan drive had trees, lamps and furniture within 50 m of the car still waiting in
 -- pending passes (keep-up measure 2026-11-13, tools/keepup.py)
@@ -109,14 +112,12 @@ local CHECK_ROWS = 256
 -- the tiles that came at once made several in one frame: FORESTS_PER_FRAME at most, and POOL_SPARE kept ready in the
 -- pool, made one in a tree frame that changes no item.
 M.FORESTS_PER_FRAME = 1
+local FOREST_CREATE_MS = 9
 M.POOL_SPARE = 4
--- ... and up to POOL_SPARE_CALM while the world loads or the car stands (the tree frames' LOADING_FRAME_MS: a teleport,
--- the level's start, a stop): a drive through town took ~20 new Forests a minute, a ~9 ms frame every 3 s (the game's
--- time then ran unevenly, 2026-10-29); while driving none is made for the pool, only one a tile needs at once.
+-- Build the larger pool during the loading cover. A drive through town took ~20 new Forests a minute.
 M.POOL_SPARE_CALM = 32
--- ... and POOL_SPARE_DRIVE while driving (0: none, as before), made at the end of a pass that made no Forest and loaded
--- no new shape even when it changed items: a new tile's first items then wait for no Forest of their own (~9 ms,
--- FORESTS_PER_FRAME) in the pass that reaches them (keep-up measure 2026-11-13, tools/keepup.py)
+-- ... and POOL_SPARE_DRIVE while driving or stopped (0: none), made at the end of a pass that made no Forest and loaded
+-- no new shape even when it changed items.
 M.POOL_SPARE_DRIVE = 2
 -- The engine tells shapes apart by their path, so a tile's items use one of SHAPE_VARIANTS spellings of each shape's
 -- path ('dir/./name', 'dir/././name', ...: the same file, a shape of its own), which splits the big populations (one
@@ -1669,18 +1670,24 @@ function M.prewarmSaved()
   return n
 end
 
--- Spare Forests wanted in the pool now: POOL_SPARE_CALM while calm (the loading frame budget), none while driving (a
--- frame budget below it); POOL_SPARE without one (no governor: tools, tests).
-function M.spareWanted(frameMs)
+-- The loading cover selects the larger spare pool independently of the shape fill and frame budget.
+function M.spareWanted(frameMs, cover)
   if frameMs == nil then return M.POOL_SPARE end
-  return frameMs >= M.LOADING_FRAME_MS and math.max(M.POOL_SPARE, M.POOL_SPARE_CALM) or M.POOL_SPARE_DRIVE
+  return cover and math.max(M.POOL_SPARE, M.POOL_SPARE_CALM) or M.POOL_SPARE_DRIVE
 end
 
-function M.update(anchorId, player, view, frameMs, fill)
+local function topUpPool(frameMs, cover, elapsed)
+  if #pool < M.spareWanted(frameMs, cover) and (frameMs or M.FRAME_MS) - elapsed() >= FOREST_CREATE_MS then
+    pool[#pool + 1] = newForest():getID()
+  end
+end
+
+function M.update(anchorId, player, view, frameMs, fill, cover)
   if not next(tiles) then return end
   if frameMs and frameMs <= 0 then return end
-  if not setup() then return end
   frameN = frameN + 1
+  local limit, elapsed = frameMs or M.FRAME_MS, M.clock()
+  if not setup() then return end
   local barrierOnly = frameN % M.EVERY_N ~= 0
   if barrierOnly then
     if #barrierTileList == 0 then return end
@@ -1690,13 +1697,10 @@ function M.update(anchorId, player, view, frameMs, fill)
         or not view and not lastPass.vx)
       and lastPass.clock() < M.RECHECK_S * 1000 then
     M.skipped = (M.skipped or 0) + 1      -- (diagnostics)
-    -- nothing to change: a spare Forest made for the pool (its ~9 ms alone, not in a frame of items), as a pass that
-    -- changed nothing does below; only while calm (spareWanted)
-    if #pool < M.spareWanted(frameMs) then pool[#pool + 1] = newForest():getID() end
+    topUpPool(frameMs, cover, elapsed)
     return
   end
-  local budget, barrierBudget, limit, barrierLimit
-  local elapsed = M.clock()
+  local budget, barrierBudget, barrierLimit
   if barrierOnly then
     budget = M.BARRIER_PER_FRAME
     barrierBudget = M.BARRIER_PER_FRAME
@@ -1708,7 +1712,6 @@ function M.update(anchorId, player, view, frameMs, fill)
       clock = stopwatch.new() } or nil
     budget = M.PER_FRAME * M.EVERY_N
     barrierBudget = math.max(budget, M.BARRIER_PER_FRAME)
-    limit = frameMs or M.FRAME_MS
     barrierLimit = math.max(limit, M.BARRIER_FRAME_MS)
     -- the previous pass's work, for a hitch's context (core.perfContext: the engine's tick pays for a pass's Forest
     -- changes, 0.5 us an item of every shape touched; a repeatable 136-612 ms tick beside a Manhattan park, 2026-11-08)
@@ -2020,9 +2023,8 @@ function M.update(anchorId, player, view, frameMs, fill)
   if fill and frameMs and M.WARM_PER_PASS > 0 and not warmShapes(player, limit, elapsed) then dirty = true end
   if frameMs and everN ~= savedN then M.saveShapes(false) end
   -- nothing changed this frame: a spare Forest made for the pool (its ~9 ms alone, not in a frame of items)
-  if (budget == M.PER_FRAME * M.EVERY_N or M.POOL_SPARE_DRIVE > 0 and newShapes == 0) and newForests == 0
-      and #pool < M.spareWanted(frameMs) then
-    pool[#pool + 1] = newForest():getID()
+  if (budget == M.PER_FRAME * M.EVERY_N or M.POOL_SPARE_DRIVE > 0 and newShapes == 0) and newForests == 0 then
+    topUpPool(frameMs, cover, elapsed)
   end
 end
 -- New tree shapes and Forests of the current pass (core.lua: a slow frame's context in the anonymous summary, when the

@@ -363,7 +363,8 @@ do
   q = { { key = '2:2_0', what = 'walkcol' }, { key = '2:0_2', what = 'deck' }, { key = '2:2_0', what = 'deck' },
         { key = '2:-2_0', what = 'deck' } }
   T.check(roads.urgentWalk(q) == 3, 'urgent: the deck ahead within reach (not beside first, not behind)')
-  T.check(roads.urgentWalk({ { key = '2:2_0', what = 'walkcol' } }) == nil, 'urgent: decks and tunnels only')
+  T.check(roads.urgentWalk({ { key = '2:2_0', what = 'walkcol' } }, true) == nil, 'urgent (quiet): decks and tunnels only')
+  T.check(roads.urgentWalk({ { key = '2:2_0', what = 'walkcol' } }) == 1, 'high speed urgent: ahead corridor walkcol prioritized')
   -- the drawn surfaces after the colliders of their distance (RENDER_AFTER_M; nil: after every collider, as before),
   -- or by the same distance with SURFACE_FIRST
   q = { { key = '2:2_0', what = 'bldcol' }, { key = '2:2_0', what = 'walk', renderOnly = true } }
@@ -517,6 +518,7 @@ do
   local p = vec3(0, 0, 0)
   local east = { x = 1, y = 0 }
   T.check(roads.radiusToward(p, 1500, 100, 1400, east) == 1400, 'ahead of a fast car: the full reach')
+  T.check(roads.radiusToward(p, 900, 500, 1400, east) == roads.COLLIDE_M[1], 'a distant side street inside the forward cone stays parked')
   T.check(roads.radiusToward(p, -1500, 0, 1400, east) == roads.COLLIDE_M[1], 'behind it: the minimum')
   T.check(roads.radiusToward(p, 0, 1500, 1400, east) == roads.COLLIDE_M[1], 'beside it: the minimum')
   T.check(roads.radiusToward(p, -100, 50, 1400, east) == 1400, 'its own tile: the full reach')

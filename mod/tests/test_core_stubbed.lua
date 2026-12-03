@@ -858,7 +858,7 @@ T.check(gotWeather and gotWeather.code == 3 and gotWeather.tempC == 20.5, 'weath
 local gotGravity, cleared = nil, 0
 beamngEarth_weather = { onGravity = function(m) gotGravity = m end, clearGravity = function() cleared = cleared + 1 end }
 serverSend({ type = 'gravity', v = 1, g = 9.7867, lat = 36.58, lon = -118.29, h = 4400, source = 'egm2008' })
-frames(2)
+frames(5)
 T.check(gotGravity and gotGravity.g == 9.7867 and gotGravity.source == 'egm2008', 'gravity message handed to beamngEarth_weather')
 serverSend({ type = 'hello', protocol = 4, format = 4, cells = 64, horizon = true, serverVersion = '0.4.0',
   sessionId = 's10', farFormat = 'cdae', material = 'bngEarthFar_v3', nearVisual = 'mesh' })
@@ -909,8 +909,17 @@ do
   local trees = require('beamngEarth/trees')
   local loadprogress = require('beamngEarth/loadprogress')
   local stC = core._state()
-  local realUpdate, savedCap, lastFill = trees.update, governor.FAR_CAP_MS, nil
-  trees.update = function(a, p, v, ms, fill) lastFill = fill; return realUpdate(a, p, v, ms, fill) end
+  local realUpdate, savedCap = trees.update, governor.FAR_CAP_MS
+  local lastFill, lastCover
+  trees.update = function(a, p, v, ms, fill, cover)
+    lastFill, lastCover = fill, cover
+    return realUpdate(a, p, v, ms, fill, cover)
+  end
+  local farUpdate, urgentImports = farfield.update, nil
+  farfield.update = function(gov, dt, cam, player, urgent)
+    urgentImports = urgent
+    return farUpdate(gov, dt, cam, player, urgent)
+  end
   stC.placeFrames, stC.loadingUntil, stC.teleportAt = nil, 0, nil
   stC.slowFor = 10                       -- parked past SLOW_S: loading mode without a teleport
   frame()
@@ -920,12 +929,14 @@ do
   stC.slowFor = 10
   frame()
   T.check(core._governor().farCap == nil, 'FAR_CAP_MS 0: the cap is off')
-  T.check(lastFill == true, 'cap off: a stop fills as before (the old behaviour, both halves)')
+  T.check(lastFill == true and lastCover == false, 'cap off: a stop fills shapes and keeps the driving spare pool')
+  T.check(not urgentImports, 'a plain stop keeps normal far import pacing')
   governor.FAR_CAP_MS = savedCap
   stC.slowFor = 10
   stC.loadingUntil = stC.clock + 5       -- a teleport's fill
   frame()
-  T.check(core._governor().farCap ~= nil and lastFill == true, 'cap on: a teleport still fills')
+  T.check(core._governor().farCap ~= nil and lastFill == true and lastCover == true, 'teleport cover reaches tree scheduling')
+  T.check(urgentImports, 'teleport cover requests required far imports')
   stC.loadingUntil = 0
 
   -- the loading cover (core M._loadCover): past the 3 s, on while the load is on and the player stays put, at most
@@ -967,7 +978,7 @@ do
   stC.teleportAt, stC.loadingUntil, stC.player = nil, 0, savedPlayer
   loadprogress.reset()
   frames(2)                              -- (loading mode off again before the next sections)
-  trees.update = realUpdate
+  trees.update, farfield.update = realUpdate, farUpdate
 end
 
 -- the download cache (server cache.py) for the settings page: hello sends the page's cap, the

@@ -103,12 +103,31 @@ end
 -- every second: terrain patches and solid trees remade round it, a be:reloadCollision every 6 s even with the player
 -- parked (0 in 40 s with them left out).
 M.PROP_JBEAMS = { spikestrip = true }
+M.PROP_TYPE = 'prop'
+local propType = {}     -- jbeam -> true / false: its info.json's Type, read once
+function M._infoType(name)           -- (tests: replaced) the model's info.json Type, or nil
+  if type(jsonReadFile) ~= 'function' then return nil end
+  local ok, info = pcall(jsonReadFile, '/vehicles/' .. name .. '/info.json')
+  return ok and type(info) == 'table' and type(info.Type) == 'string' and info.Type or nil
+end
+local function isPropName(name)
+  if type(name) ~= 'string' then return false end
+  if M.PROP_JBEAMS[name] then return true end
+  local known = propType[name]
+  if known == nil then
+    local t = M._infoType(name)
+    known = type(t) == 'string' and t:lower() == M.PROP_TYPE
+    propType[name] = known
+  end
+  return known
+end
 function M.isProp(o)
   local fn = o and o.getJBeamFilename
   if not fn then return false end
   local ok, name = pcall(fn, o)
-  return ok and name ~= nil and M.PROP_JBEAMS[name] == true
+  return ok and isPropName(name)
 end
+function M._resetPropTypes() propType = {} end
 
 -- The game's vehicles as { id, x, y, kind, controlled }: a locally occupied car is a player even if traffic or
 -- parking still lists it. Traffic's full data also contains player cars; its AI list does not.
@@ -157,7 +176,7 @@ function M.vehicles()
           end
         end
         jbeamNext[id] = jb
-        if jb ~= M.WALKER_JBEAM and M.PROP_JBEAMS[jb] ~= true then
+        if jb ~= M.WALKER_JBEAM and not isPropName(jb) then
           local p = o:getPosition()
           local occupied = localplayers.controlled(id, o, controlled)
           out[#out + 1] = { id = id, x = p.x, y = p.y, z = p.z, controlled = occupied,

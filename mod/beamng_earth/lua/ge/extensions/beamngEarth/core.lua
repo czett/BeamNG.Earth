@@ -237,6 +237,7 @@ local function resetState()
     serverNote = nil,        -- the network note in the server's last status ('offline' / 'degraded', banner.noteOf)
     serverNoteDetail = nil,
     terrainErrorAt = nil,    -- clock of the last terrain_error since the last terrain arrived
+    serverHeardAt = nil,     -- clock of the server's last message (updateBanner: a silent server does not answer)
     guard = edgeguard.new(), -- the edge guard's state (mode 'off' while the block can follow)
     deck = require('beamngEarth/deckguard').new(),   -- the deck guard's (bridges whose road tile has not come)
     guardBox = {},           -- the collidable area it guards (reused)
@@ -1216,6 +1217,15 @@ end  -- (net.lua decodes urgent + roadPrio ahead of far_tile/veg_tile decode bac
 
 local function onMessage(msg)
   local t = msg.type
+  if type(t) == 'string' and t:byte(1) ~= 95 then   -- (from the server: not our own '_connected' and kin)
+    st.serverHeardAt = st.clock                       -- (it answers: updateBanner's silence)
+    -- The pending terrain request's own progress (terrainStuck: late, not stuck, while it comes): a load_progress of its
+    -- anchor with downloads in flight (what a first visit's block waits on).
+    if t == 'load_progress' then
+      local tp, n = st.terrainPending, type(msg.net) == 'table' and tonumber(msg.net[1]) or 0
+      if tp and not tp.ready and msg.anchorId == tp.anchorId and n > 0 then tp.progressAt = st.clock end
+    end
+  end
   if t == '_connected' then
     if not net.isCurrent(msg) then return end -- a queued event of an already-replaced transport cannot start a snapshot
     -- sessions: the session folders our far tiles still use (a restarted server keeps them)
@@ -1508,13 +1518,15 @@ local function onMessage(msg)
     follow.setReady(msg.anchorId == st.anchorId and msg.centres or {})
   elseif t == 'terrain_ready' then
     local p = st.terrainPending
-    if not p or msg.requestId ~= p.requestId or msg.anchorId ~= st.anchorId then return end -- stale
+    if not p or (msg.requestId ~= p.requestId and (p.prevId == nil or msg.requestId ~= p.prevId))
+        or msg.anchorId ~= st.anchorId then return end -- stale (prevId: the answer to it before its re-send came)
     if msg.size ~= terrain.SIZE or msg.cx ~= p.cx or msg.cy ~= p.cy then
       st.terrainPending, st.terrainRetryAt = nil, st.clock + follow.RETRY_S
       setStatus('Unexpected terrain_ready (size ' .. tostring(msg.size) .. ')')
       return
     end
-    p.ready, p.msg = true, msg -- committed by the distance rule in updateWorld()
+    -- A refresh of the block that came while it was unanswered is at least as new as this answer.
+    p.ready, p.msg, p.refresh = true, p.refresh or msg, nil
     if p.sentAt then st.terrainLatency = st.clock - p.sentAt; pcall(M._psum.mod.block, st.terrainLatency) end
     st.terrainErrorAt = nil
   elseif t == 'terrain_refresh' then
@@ -1534,13 +1546,19 @@ local function onMessage(msg)
     elseif msg.anchorId ~= st.anchorId then
       st.refreshLater = msg
     elseif st.block and msg.cx == st.block.cx and msg.cy == st.block.cy and msg.size == terrain.SIZE then
-      if windowMinimized() then st.deferredRefresh = msg else commitTerrain(msg) end
+      -- (not the block loaded already, its .ter a revision's own path: avoid extra reloadCollision hitch)
+      if not (type(msg.ter) == 'string' and st.blockMsg and st.blockMsg.ter == msg.ter) then
+        if windowMinimized() then st.deferredRefresh = msg else commitTerrain(msg) end
+      end
     elseif p and p.ready and p.msg and msg.cx == p.cx and msg.cy == p.cy and msg.size == terrain.SIZE then
       p.msg = msg
+    elseif p and not p.ready and p.anchorId == msg.anchorId and msg.cx == p.cx and msg.cy == p.cy
+        and msg.size == terrain.SIZE then
+      p.refresh = msg     -- the request still unanswered: kept for its answer ('terrain_ready'), the newer of the two
     end
   elseif t == 'terrain_error' then
     local p = st.terrainPending
-    if not p or msg.requestId ~= p.requestId then return end
+    if not p or (msg.requestId ~= p.requestId and (p.prevId == nil or msg.requestId ~= p.prevId)) then return end
     st.terrainPending, st.terrainRetryAt = nil, st.clock + follow.RETRY_S
     st.terrainErrorAt = st.clock -- the edge guard holds the car meanwhile
     setStatus('Terrain request failed: ' .. tostring(msg.error))
@@ -2065,6 +2083,21 @@ function M._syncRoute(pl)
   end
 end
 
+-- Bounded recovery of a request unanswered for TERRAIN_LATE_MAX_S: sent again once (a new id; an answer or error to
+-- either is taken), at most one such re-send per TERRAIN_RESEND_GAP_S.
+M.TERRAIN_RESEND_GAP_S = 60
+function M._resendLateTerrain()   -- (a field: the main chunk is at LuaJIT's 200 locals)
+  local tp = st.terrainPending
+  if not tp or tp.ready or tp.prevId or not tp.sentAt or st.clock - tp.sentAt <= M.TERRAIN_LATE_MAX_S then return end
+  if st.clock < (st.terrainResendAt or -math.huge) or tp.anchorId ~= st.anchorId or not net.isConnected() then return end
+  local id = nextId()
+  tp.prevId, tp.requestId = tp.requestId, id
+  st.terrainResendAt = st.clock + M.TERRAIN_RESEND_GAP_S
+  net.send({ type = 'prepare_terrain', requestId = id, anchorId = tp.anchorId, cx = tp.cx, cy = tp.cy })
+  log('W', 'beamngEarth', string.format('terrain request (%d, %d) unanswered for %.0f s: sent again', tp.cx, tp.cy,
+    st.clock - tp.sentAt))
+end
+
 local function updateWorld(dt)
   if (st.pending and (st.pending.purpose == 'teleport' or st.pending.importAt)) or st.teleportRetry then
     if M._anchorload.expired(st.pending, st.teleportRetry, st.clock) then
@@ -2099,6 +2132,7 @@ local function updateWorld(dt)
   local pl = st.player
   if not pl then return end
   notePlayerPos(false)          -- (every places.POS_EVERY_S at most, once moved POS_MOVE_M)
+  M._resendLateTerrain()        -- (a terrain request unanswered for TERRAIN_LATE_MAX_S: once)
 
   st.poseTimer = st.poseTimer + dt
   -- no pose before the resync with a restarted server commits (anchorKnown; hello named the
@@ -2192,7 +2226,12 @@ local function updateWorld(dt)
     end
   end
   if mapOpen and action == 'prefetch' then action = nil end
-  if (action == 'commit' or action == 'resync') and st.paused and not mapOpen then action = nil end -- vehicles move only with physics running
+  if (action == 'commit' or action == 'resync') and st.paused and not mapOpen then
+    -- vehicles move only with physics running. A guard pause gives way to it: updateGuard lets go this frame, the commit
+    -- runs in the first unpaused frame (urgent) and the guard pauses nothing before it (Codex stallfix #12).
+    if st.guard.pausedByUs then st.guard.yieldWanted = p end
+    action = nil
+  end
   if action == 'prefetch' then
     if net.isConnected() then
       local aLat, aLon, cx, cy = M._rebaseRequest(pl)
@@ -2201,7 +2240,8 @@ local function updateWorld(dt)
   elseif action == 'commit' or action == 'resync' then
     -- a heavy op: it runs once the governor has ramped streaming down (asked again every frame);
     -- terrain-follow waits meanwhile, its state belongs to the frame that is about to change
-    if gov:requestHeavy() then
+    local g = st.guard
+    if gov:requestHeavy(g.yieldTo == p or g.pausedByUs == true) then
       st.pending = nil
       commitAnchor(p.msg, p.purpose)
     end
@@ -2264,20 +2304,36 @@ end
 ------------------------------------------------------------------------------------------
 -- robustness: the edge guard and the connection banner (docs/ROADMAP.md "Robustness" 1, 2)
 
-local function terrainStuck()
+M.TERRAIN_LATE_MAX_S = 120
+M.TERRAIN_SILENT_S = 120
+
+local function terrainStuck(allowPending)
   local tp = st.terrainPending
-  if tp and not tp.ready and tp.sentAt and st.clock - tp.sentAt > STUCK_S then return true end
-  return st.terrainErrorAt ~= nil and st.clock - st.terrainErrorAt < ERROR_HOLD_S
+  local waiting = tp ~= nil and not tp.ready and tp.sentAt ~= nil
+  if st.terrainErrorAt ~= nil and (waiting or st.clock - st.terrainErrorAt < ERROR_HOLD_S) then return true end
+  if allowPending == true or not waiting then return false end
+  local age = st.clock - tp.sentAt
+  if allowPending == 'late' then return age > M.TERRAIN_LATE_MAX_S end
+  return age > M.TERRAIN_LATE_MAX_S or st.clock - math.max(tp.sentAt, tp.progressAt or tp.sentAt) > STUCK_S
 end
 
 -- Can the server move the physics block? Connected, its hello arrived, an anchor block committed
 -- (terrain-follow never moves the level-start flat block), no resync pending (a server that came
 -- back: until it commits, nothing follows) and terrain requests answered.
-local function serverHealthy()
-  return net.isConnected() and st.sessionId ~= nil and st.block ~= nil and not st.resync and not terrainStuck()
+local function serverHealthy(allowPending)
+  return net.isConnected() and st.sessionId ~= nil and st.block ~= nil and not st.resync
+    and not terrainStuck(allowPending)
 end
 
 M.serverHealthy = function() return serverHealthy() end
+function M._blockLate()   -- (a field: the main chunk is at LuaJIT's 200 locals)
+  local tp = st.terrainPending
+  return not serverHealthy('late') or (tp ~= nil and not tp.ready and tp.sentAt ~= nil)
+end
+M.autodriveReady = function()
+  local g = st.guard
+  return serverHealthy(true) and not (g.pausedByUs or g.mode == 'hold' or (g.mode == 'warn' and M._blockLate()))
+end
 M.mpStatus = function() return mpanchor.status() end -- console: beamngEarth_core.mpStatus()
 
 -- The collidable area of the block in use (the anchor's, else the level-start flat block), or nil.
@@ -2291,24 +2347,38 @@ local function guardBox()
   return box
 end
 
+M.YIELD_FRAMES = 5      -- unpaused frames a guard pause's let-go waits for its rebase / resync commit (updateGuard)
+M.YIELD_AGAIN_S = 5     -- s before the same commit is let through again, if it did not run in them
+
 -- After the frame's world update (a block commit has already moved the block): the guard runs only
 -- while the server cannot move the block, with physics running and the player placed (also on the
 -- level-start flat block, before any anchor: no server at all).
 local function updateGuard()
   local g = st.guard
-  -- a rebase / resync ready to commit moves the car with physics running: a guard pause gives way to it (it re-centres
-  -- the block on the car), and no new pause for RESUME_GRACE_S (the commit waits for the next unpaused frame)
+  -- a rebase / resync updateWorld would commit but for the pause (yieldWanted): it moves the car with physics running, so
+  -- a guard pause gives way to it (it re-centres the block on the car) and the guard pauses nothing before it (g.yieldTo,
+  -- edgeguard.update): the commit runs in the first unpaused frame.
   local p = st.pending
-  if g.pausedByUs and p and p.ready and (p.purpose == 'rebase' or p.purpose == 'resync') then
+  if g.yieldTo then
+    if g.yieldTo ~= p then g.yieldTo = nil
+    elseif not st.paused then
+      g.yieldFrames = g.yieldFrames + 1
+      if g.yieldFrames > M.YIELD_FRAMES then g.yieldTo = nil end
+    end
+  end
+  local yw = g.yieldWanted
+  g.yieldWanted = nil
+  if yw and yw == p and p.ready and g.pausedByUs and st.clock >= (p.yieldAgainAt or -math.huge) then
     edgeguard.release(g)
-    g.resumedAt = st.clock
+    g.yieldTo, g.yieldFrames, p.yieldAgainAt = p, 0, st.clock + M.YIELD_AGAIN_S
   end
   -- a guard pause runs on until the car is well inside the (followed) block or the player resumes (edgeguard.update).
   -- With a healthy server too (2026-10-19, "I always want the ground ... to have collision ... going at high speeds"):
   -- if the next block is late (a first visit, a busy server) the car is paused at the edge of the collidable ground
   -- instead of driving off it; normally the block follows long before (the pause needs the edge within PAUSE_LEAD_S).
   g.healthy = serverHealthy()
-  g.warnCap = g.healthy and follow.warnCap() or nil    -- (the block follows: warned only when it is late)
+  -- (the block follows: warned only when it is late. Not the STUCK_S guess: Autodrive and the banner go by this warning)
+  g.warnCap = serverHealthy('late') and follow.warnCap() or nil
   if not g.pausedByUs and (guardFailed or st.placeFrames or st.paused) then
     g.mode = 'off'
     return
@@ -2392,14 +2462,21 @@ local function updateBanner(dt)
   i.note, i.noteDetail = st.serverNote, st.serverNoteDetail
   -- (a world server restart under way: its line in place of the lost connection's, srvrestart.lua)
   if M._restart.phase then i.restart, i.restartLevel = M.restartBanner() else i.restart, i.restartLevel = nil, nil end
-  local m = st.guard.mode
-  -- (healthy: no warning, the block follows; a pause there waits for the late block like a drop hold)
-  i.edge = (not st.guard.healthy and (m == 'warn' or m == 'hold')) and m or nil
-  i.dropHold = (dropHold.active or (st.guard.healthy and st.guard.pausedByUs)) or nil
+  local g = st.guard
+  local m = g.mode
+  -- The red edge line only while the server does not answer; one that answers while the next block is late gets the
+  -- calm "still building" line (tq187 C1, stallfix #9).
+  local tp = st.terrainPending
+  local answering = serverHealthy(true) and not (tp and not tp.ready and tp.sentAt
+    and st.clock - math.max(tp.sentAt, st.serverHeardAt or tp.sentAt) > M.TERRAIN_SILENT_S)
+  local late = ((m == 'warn' or m == 'hold') and M._blockLate()) and m or nil
+  i.edge = (late and not answering) and late or nil
+  i.building = answering and (late or (g.pausedByUs and 'hold')) or nil
+  i.dropHold = dropHold.active or nil
   local dm = st.deck.mode       -- (the deck guard slowing the car for, or holding it before, a bridge not loaded yet)
   i.deck = (dm == 'slow' or dm == 'wait' or dm == 'hold') and dm or nil
-  -- connected and said hello, yet the guard runs: the server does not (yet) build the terrain
-  i.stuck = (i.session and net.isConnected()) and true or false
+  -- connected and said hello, yet the guard runs: the server does not answer terrain requests
+  i.stuck = (i.session and net.isConnected() and not answering) and true or false
   local lp = st.loadProgress
   i.download = (lp and lp.anchorId == st.anchorId) and loadprogress.downloadText(lp.net) or nil
   banner.update(dt, i)
@@ -2715,6 +2792,8 @@ local function noteHitch(frameMs)
       for i = 1, math.min(6, #arr) do h.engine[arr[i][1]] = math.floor(arr[i][2] * 10 + 0.5) / 10 end
     end
   end
+  local okU, unit = pcall(farfield.takeSlowUnit)
+  if okU and unit then h.unit = unit end                    -- (a slow far unit's name: perflog.lua)
   hitches[#hitches + 1] = h
   if #hitches > M.HITCH_KEEP then table.remove(hitches, 1) end
   return h
@@ -3302,7 +3381,8 @@ local function onUpdate(dtReal, dtSim)
       gov._roadYieldN = 0
       gov.roadYield = false
     end
-    farfield.update(gov, (gov.w1 or dtReal * 1000) / 1000, st.cam, st.player)
+    local rebasePending = st.rebasing ~= nil or (st.pending ~= nil and st.pending.purpose ~= 'teleport')
+    farfield.update(gov, (gov.w1 or dtReal * 1000) / 1000, st.cam, st.player, cover or rebasePending)
     t = mark('far', t)
     sea.update(st.anchorId, st.player)
     -- the trees' own Lua time a frame (trees.lua FRAME_MS), more while the world loads, none in a heavy frame or the
@@ -3311,12 +3391,14 @@ local function onUpdate(dtReal, dtSim)
     -- (trees.lua NEW_SHAPES_PER_FRAME; PR #1128); with the far cap off, a stop fills as before
     do
       local m0, r0 = trees.made, trees.removed
-      -- (within what the governor's frame cap leaves, TREES_MIN_MS at least: governor.lua roomLeft)
-      local treeMs = (gov.blocked or gov:isHeavyFrame()) and 0
-        or (gov.loading and trees.LOADING_FRAME_MS or trees.FRAME_MS)
+      -- (12 ms only in a real cover; a plain stop gets the middle STOP_FRAME_MS, FRAME_MS after a frame over 16 ms)
+      local treeMs = trees.FRAME_MS
+      if cover then treeMs = trees.LOADING_FRAME_MS
+      elseif gov.loading and not (gov.w1 and gov.w1 > trees.STOP_SLOW_FRAME_MS) then treeMs = trees.STOP_FRAME_MS end
+      if gov.blocked or gov:isHeavyFrame() then treeMs = 0 end
       if treeMs > 0 and M._cover.GOV then treeMs = math.min(treeMs, math.max(M._cover.TREES_MIN_MS, gov:roomLeft())) end
       local tt0 = hitchClock()
-      trees.update(st.anchorId, st.player, M.viewAway(), treeMs, cover or (not gov.farCap and gov.loading))
+      trees.update(st.anchorId, st.player, M.viewAway(), treeMs, cover or (not gov.farCap and gov.loading), cover)
       gov:noteOther(hitchClock() - tt0)
       if trees.made ~= m0 or trees.removed ~= r0 then           -- (a slow frame's context: perfsummary.lua)
         M._psum.mod.note('trees')

@@ -4330,38 +4330,7 @@ class Server:
                 q.put_nowait((anchor.id, anchor.lat, anchor.lon, keys, split and lane == LANE_REQUEST))
             except Exception as e:      # a full / closed queue only costs the lookahead
                 log.debug("road plans ahead: %s", e)
-        if self.road_pool is not None:      # road tiles plan in their processes: Tier 0 immediate + Tier 1 beyond
-            if fast and getattr(g, "shared", None) is not None:
-                submit_hi = getattr(self.road_pool, "submit", None)
-                submit_mid = getattr(self.road_pool, "submit_mid", None)
-                submit_low = getattr(self.road_pool, "submit_low", None)
-                submit_tier1 = submit_mid or submit_low or submit_hi
-                if submit_hi is not None or submit_tier1 is not None:
-                    seen = self.__dict__.setdefault("_warm_road_cells", {})
-                    now_m = time.monotonic()
-                    if len(seen) > 512:
-                        seen = self.__dict__["_warm_road_cells"] = {k: t for k, t in seen.items() if now_m - t < 120.0}
-                    fast_busy = getattr(self, "_road_pool_fast_busy", None)
-                    busy_now = fast_busy() if callable(fast_busy) else Server._road_pool_fast_busy(self)
-                    queued = 0
-                    for k in fwd_keys:
-                        if queued >= 4:
-                            break
-                        if k in seen and now_m - seen[k] < 60.0:
-                            continue
-                        try:
-                            if g.shared.has(k) or g.shared.busy(k):
-                                continue
-                        except Exception:
-                            continue
-                        seen[k] = now_m
-                        sub = submit_hi if (not busy_now and queued < 2 and submit_hi is not None) else submit_tier1
-                        try:
-                            sub(blockworker.plan_cell, anchor.id, anchor.lat, anchor.lon,
-                                (int(k[0]), int(k[1]), int(k[2])))
-                            queued += 1
-                        except Exception as e:
-                            log.debug("road plans ahead (pool): %s", e)
+        if self.road_pool is not None:      # road tiles plan in their processes: don't flood road_pool with speculative plan_cell jobs
             return
         with self.warm_cv:
             self.warm_want = [(g, k) for k in keys]
@@ -8276,8 +8245,8 @@ class Connection:
 
     def route_download(self, version, points, mode="ahead", start_s=None):
         """Prefetch the route's corridor in 500 m nearest-first slices across [routeS, routeS + 4000 m]
-        (mode "ahead"; "route": ROUTE_WHOLE_MAX_M, "off": none), interleaving per slice:
-        (1) DEM+roads -> (2) plan_cell+roadsurf -> (3) fast_lane prebuild_geo for bridge/highway tiles -> (4) imagery."""
+        (mode "ahead"; "route": ROUTE_WHOLE_MAX_M, "off": none): (1) DEM + roads/layers -> (2) imagery,
+        without blocking route_pool on synchronous road_pool prebuild waits."""
         empty = {"type": "route_download", "total": 0, "done": 0, "active": False}
         if not ROUTE_AHEAD_ON or mode == "off" or self.s.dem is None or len(points) < 2:
             self.send(empty)
@@ -8295,21 +8264,13 @@ class Connection:
             self.send(empty)
             return
         dem, mapdata = self.s.dem, self.s.mapdata
-        grading_on = bool(getattr(self.s, "grading", False))
-        surf_on = getattr(self.s, "surface", None) is not None and roadsurf.ON
         imagery = getattr(self.s, "imagery", None)
-        geo_on = (bool(getattr(self.s, "geo_tiles", False))
-                  and getattr(self.s, "road_pool", None) is not None
-                  and revisitmod.ON
-                  and mapdata is not None
-                  and callable(getattr(self.s, "prebuild_geo", None))
-                  and callable(getattr(self.s, "geo_prebuilt", None)))
         texel = self.s.layout.block * heightmap.SQUARE / BASE_RENDER_PX
         self._route_dl_busy = True
 
         def run():
             try:
-                seen_dem, seen_pairs, seen_cells, seen_img, seen_geo = set(), set(), set(), set(), set()
+                seen_dem, seen_pairs, seen_img = set(), set(), set()
                 slice_plans = []
                 total = 0
                 done = 0
@@ -8317,14 +8278,6 @@ class Connection:
                     s_dem, s_pairs = routeaheadmod.need(dem, mapdata, s_pts, reach, zoom, layers)
                     s_dem = [k for k in s_dem if k not in seen_dem and not seen_dem.add(k)]
                     s_pairs = [p for p in s_pairs if p not in seen_pairs and not seen_pairs.add(p)]
-                    s_rcells = []
-                    if mapdata is not None and s_pts and (grading_on or surf_on or geo_on):
-                        lats_r = np.array([p[0] for p in s_pts])
-                        lons_r = np.array([p[1] for p in s_pts])
-                        dlat_r = reach / 111320.0
-                        dlon_r = reach / (111320.0 * max(0.05, dmath.cos(math.radians(float(lats_r[0])))))
-                        s_rcells = [k for k in mapcells.cells_near_points(lats_r, lons_r, dlat_r, dlon_r)
-                                    if k not in seen_cells and not seen_cells.add(k)]
                     s_img = []
                     if imagery is not None and s_pts:
                         try:
@@ -8333,16 +8286,12 @@ class Connection:
                             s_img = [k for k in raw_img if k not in seen_img and not seen_img.add(k)]
                         except Exception as e:
                             log.debug("route download: imagery keys: %s: %s", type(e).__name__, e)
-                    s_plan = s_rcells if grading_on else []
-                    s_surf = s_rcells if surf_on else []
-                    total += len(s_dem) + len(s_pairs) + len(s_img) + len(s_surf) + len(s_plan)
+                    total += len(s_dem) + len(s_pairs) + len(s_img)
                     done += routeaheadmod.done_count(dem, mapdata, s_dem, s_pairs)
                     done += sum(1 for k in s_img if imagery.key_done(k))
-                    done += sum(1 for k in s_surf if self.s.roadsurf_prebuilt(k.z, k.x, k.y))
-                    done += sum(1 for k in s_plan if self.s.plan_prebuilt(k.z, k.x, k.y))
-                    slice_plans.append((s_pts, s_dem, s_pairs, s_rcells, s_surf, s_plan, s_img))
+                    slice_plans.append((s_dem, s_pairs, s_img))
 
-                if total == 0 and not geo_on:
+                if total == 0:
                     self.loop.call_soon_threadsafe(self.send, empty)
                     return
 
@@ -8356,16 +8305,13 @@ class Connection:
                     self.loop.call_soon_threadsafe(
                         self.send, {"type": "route_download", "total": total, "done": done, "active": active})
 
-                if done >= total and not geo_on:
+                if done >= total:
                     push(False)
                     return
 
-                started_push = False
-                if done < total:
-                    push(True)
-                    started_push = True
+                push(True)
 
-                for s_pts, s_dem, s_pairs, s_rcells, s_surf, s_plan, s_img in slice_plans:
+                for s_dem, s_pairs, s_img in slice_plans:
                     if self.route_dl_version != version:
                         return
                     # (1) DEM + roads/layers
@@ -8397,49 +8343,7 @@ class Connection:
                             time.sleep(ROUTE_RETRY_S)
                         except Exception as e:
                             log.debug("route download: %s: %s", type(e).__name__, e)
-                    # (2) plan_cell (Tier 2: route prebuilds are idle work) + roadsurf
-                    for k in s_surf:
-                        if self.route_dl_version != version:
-                            return
-                        if not self.s.roadsurf_prebuilt(k.z, k.x, k.y):
-                            try:
-                                self.s.prebuild_roadsurf(k.z, k.x, k.y)
-                            except Exception as e:
-                                log.debug("route download: roadsurf %s: %s: %s", k, type(e).__name__, e)
-                            done += 1
-                            push(True)
-                    for k in s_plan:
-                        if self.route_dl_version != version:
-                            return
-                        if not self.s.plan_prebuilt(k.z, k.x, k.y):
-                            try:
-                                self.s.prebuild_plan(k.z, k.x, k.y, tier=ROUTE_PREBUILD_TIER)
-                            except Exception as e:
-                                log.debug("route download: plan %s: %s: %s", k, type(e).__name__, e)
-                            done += 1
-                            push(True)
-                    # (3) fast_lane prebuild_geo for bridge/highway tiles in this slice
-                    if geo_on:
-                        geo_cells = s_rcells or [k for k, _ in s_pairs]
-                        for gx, gy in routeaheadmod.bridge_highway_geotiles(mapdata, s_pts, geo_cells):
-                            if self.route_dl_version != version:
-                                return
-                            if (gx, gy) in seen_geo:
-                                continue
-                            seen_geo.add((gx, gy))
-                            if self.s.geo_prebuilt(gx, gy, fast_lane=True) is not None:
-                                continue
-                            total += 1
-                            if not started_push:
-                                push(True)
-                                started_push = True
-                            try:
-                                self.s.prebuild_geo(gx, gy, fast_lane=True, tier=ROUTE_PREBUILD_TIER)
-                            except Exception as e:
-                                log.debug("route download: geo %d_%d: %s: %s", gx, gy, type(e).__name__, e)
-                            done += 1
-                            push(True)
-                    # (4) imagery for this slice
+                    # (2) imagery for this slice
                     for key in s_img:
                         for _try in range(ROUTE_IMG_TRIES):
                             if self.route_dl_version != version:

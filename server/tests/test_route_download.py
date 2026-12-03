@@ -228,7 +228,7 @@ class SlidingWindowAndRouteInjectionTest(unittest.TestCase):
         slices_end = routeahead.window_slices(long_route, start_s=50000.0, window_m=4000.0, slice_m=500.0)
         self.assertEqual(slices_end, [])
 
-    def test_slice_interleaved_runs_plan_and_geo_before_later_imagery(self):
+    def test_slice_interleaved_prefetches_dem_cells_imagery_without_blocking_on_road_pool(self):
         events = []
 
         class SpyDem(FakeDem):
@@ -251,29 +251,22 @@ class SlidingWindowAndRouteInjectionTest(unittest.TestCase):
         c.s.grading = True
         c.s.geo_tiles = True
         c.s.road_pool = object()
+        prebuild_calls = []
         c.s.plan_prebuilt = lambda z, x, y: False
-        c.s.prebuild_plan = lambda z, x, y, tier=None: (events.append(("plan", (z, x, y), tier)), True)[1]
+        c.s.prebuild_plan = lambda *a, **kw: prebuild_calls.append(("plan", a, kw))
         c.s.geo_prebuilt = lambda gx, gy, fast_lane=False: None
-        c.s.prebuild_geo = lambda gx, gy, fast_lane=False, tier=None: (events.append(("geo", (gx, gy), fast_lane, tier)), "k")[1]
+        c.s.prebuild_geo = lambda *a, **kw: prebuild_calls.append(("geo", a, kw))
+        c.s.roadsurf_prebuilt = lambda z, x, y: False
+        c.s.prebuild_roadsurf = lambda *a, **kw: prebuild_calls.append(("roadsurf", a, kw))
 
         two_slice_route = [[36.0, -115.0], [36.008, -115.0]]  # ~890 m -> 2 x 500 m slices
-        with unittest.mock.patch.object(routeahead, "bridge_highway_geotiles", side_effect=[[(100, 200)], [(100, 201)]]):
-            earthd.Connection.route_download(c, 1, two_slice_route)
+        earthd.Connection.route_download(c, 1, two_slice_route)
 
         kinds = [e[0] for e in events]
-        # Slice 0's plan and geo must finish BEFORE slice 1's imagery (or even slice 0's imagery!)
-        first_plan = kinds.index("plan")
-        first_geo = kinds.index("geo")
-        first_img = kinds.index("img")
-        last_img = len(kinds) - 1 - kinds[::-1].index("img")
-        self.assertLess(first_plan, first_img)
-        self.assertLess(first_geo, first_img)
-        self.assertLess(first_plan, last_img)
-        plan_events = [e for e in events if e[0] == "plan"]
-        geo_events = [e for e in events if e[0] == "geo"]
-        self.assertEqual(earthd.ROUTE_PREBUILD_TIER, 2, "route prebuilds stay below the live geotiles' tier")
-        self.assertTrue(all(e[2] == earthd.ROUTE_PREBUILD_TIER for e in plan_events))
-        self.assertTrue(all(e[2] is True and e[3] == earthd.ROUTE_PREBUILD_TIER for e in geo_events))
+        self.assertIn("dem", kinds)
+        self.assertIn("cell", kinds)
+        self.assertIn("img", kinds)
+        self.assertEqual(prebuild_calls, [], "route_download must not block route_pool on road_pool prebuilds")
         self.assertEqual(sent[-1]["done"], sent[-1]["total"])
         self.assertFalse(sent[-1]["active"])
 

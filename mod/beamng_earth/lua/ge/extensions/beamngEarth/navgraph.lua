@@ -179,7 +179,7 @@ end
 -- Contract isolated sub-metre seams on a continuous road with matching directed lane metadata. The stock marker
 -- planner merges points this close, but the vehicle AI given both nodes can make a sharp lane adjustment and stop.
 -- Keep junctions, clip boundaries, controls and changes in lanes/width/rules; the downstream node stays stable.
-function M.compactShortEdges(nodes, protected)
+function M.compactShortEdges(nodes, protected, step)
   local function other(id, except)
     local found
     for nextId in pairs(nodes[id].links) do
@@ -201,9 +201,13 @@ function M.compactShortEdges(nodes, protected)
       and a.roadClass == b.roadClass
   end
   local ids, removed = {}, 0
-  for id in pairs(nodes) do ids[#ids + 1] = id end
+  for id in pairs(nodes) do
+    ids[#ids + 1] = id
+    if step then step() end
+  end
   table.sort(ids)
   for _, a in ipairs(ids) do
+    if step then step() end
     local A = nodes[a]
     if A and not protected[a] then
       for b, e in pairs(A.links) do
@@ -224,6 +228,70 @@ function M.compactShortEdges(nodes, protected)
               P.links[b], B.links[p] = before, before
               before.outNode, before.outPos = b, B.pos
               nodes[a], removed = nil, removed + 1
+              break
+            end
+          end
+        end
+      end
+    end
+  end
+  return removed, ids
+end
+
+-- A straight shape node inside a junction's road radius can put the stock AI's preceding lane point past its
+-- turn point, reversing the turn normal. Remove only redundant approach geometry; keep the junction and controls.
+function M.compactJunctionApproaches(nodes, protected, step, ids)
+  local function degree(n)
+    local count = 0
+    for _ in pairs(n.links) do count = count + 1 end
+    return count
+  end
+  -- Reuse the seam pass's sorted IDs; removed nodes are skipped below. Keep appending neighbours for rechecks.
+  local queue, removed = ids or {}, 0
+  if not ids then
+    for id in pairs(nodes) do
+      queue[#queue + 1] = id
+      if step then step() end
+    end
+    table.sort(queue)
+  end
+  local i = 1
+  while i <= #queue do
+    if step then step() end
+    local a = queue[i]
+    i = i + 1
+    local A = nodes[a]
+    if A and not protected[a] and degree(A) == 2 then
+      for b, e in pairs(A.links) do
+        local B = nodes[b]
+        if degree(B) >= 3 then
+          local p = next(A.links)
+          if p == b then p = next(A.links, p) end
+          local P, before = nodes[p], A.links[p]
+          local forward = before.outNode == a and e.inNode == a
+          local reverse = before.inNode == a and e.outNode == a
+          local radius = e.inRadius
+          if not P.links[b] and (forward or reverse) and radius and radius == e.outRadius
+            and before.inRadius == radius and before.outRadius == radius
+            and before.oneWay == e.oneWay and before.lanes == e.lanes
+            and before.drivability == e.drivability and before.rough == e.rough and before.rumble == e.rumble
+            and before.highway == e.highway and before.unlimited == e.unlimited and before.roadClass == e.roadClass
+            and before.posted == e.posted and type(before.speedLimit) == 'number' and type(e.speedLimit) == 'number' then
+            local dx, dy, dz = B.pos.x - P.pos.x, B.pos.y - P.pos.y, B.pos.z - P.pos.z
+            local ax, ay, az = A.pos.x - P.pos.x, A.pos.y - P.pos.y, A.pos.z - P.pos.z
+            local lenSq = dx * dx + dy * dy + dz * dz
+            local t = lenSq > 0 and (ax * dx + ay * dy + az * dz) / lenSq or -1
+            local gapSq = (A.pos.x - B.pos.x)^2 + (A.pos.y - B.pos.y)^2 + (A.pos.z - B.pos.z)^2
+            -- A shortcut must stay within 10 cm of the original line and must not fold back or skip a bend.
+            if t > 0 and t < 1 and gapSq <= radius * radius
+              and (ax - t * dx)^2 + (ay - t * dy)^2 + (az - t * dz)^2 <= 0.01 then
+              P.links[a], B.links[a] = nil, nil
+              P.links[b], B.links[p] = before, before
+              if forward then before.outNode, before.outPos = b, B.pos
+              else before.inNode, before.inPos = b, B.pos end
+              before.speedLimit = math.min(before.speedLimit, e.speedLimit)
+              nodes[a], removed = nil, removed + 1
+              queue[#queue + 1] = p -- another redundant point may now be the junction's nearest neighbour
               break
             end
           end
@@ -274,7 +342,10 @@ function M.toNodes(g, b, edgeM, leftHand, yieldEvery, halo, fastHalo, fwd)
   local function step()       -- (in a coroutine: a pause every yieldEvery items, buildNodes)
     if yieldEvery then
       steps = steps + 1
-      if steps % yieldEvery == 0 then coroutine.yield() end
+      if steps == yieldEvery then
+        steps = 0
+        coroutine.yield()
+      end
     end
   end
   for name, n in pairs(g.nodes) do
@@ -335,7 +406,8 @@ function M.toNodes(g, b, edgeM, leftHand, yieldEvery, halo, fastHalo, fwd)
     if sg.j then cut[sg.j] = true end
     for _, app in ipairs(sg.app or {}) do if app[1] then cut[app[1]] = true end end
   end
-  local removed = M.compactShortEdges(nodes, cut)
+  local removed, ids = M.compactShortEdges(nodes, cut, step)
+  removed = removed + M.compactJunctionApproaches(nodes, cut, step, ids)
   return nodes, nn - removed, ne - removed, cutList, openCutList
 end
 
@@ -535,6 +607,66 @@ local function setRules()
   end
 end
 
+-- An apply whose clipped graph is the one in the game's map already is skipped (97a1a261):
+-- each map.reset fires onNavgraphReloaded to every extension and costs a ~40 ms frame of its own.
+-- Never skipped: a foreign reset (ours undone) or a moved graph (rebase).
+M.SKIP_SAME = true
+local snap = nil
+
+function M.snapshotNodes(nodes)
+  local s, n = {}, 0
+  for name, t in pairs(nodes) do
+    local links, nl = {}, 0
+    for other, e in pairs(t.links) do links[other] = e; nl = nl + 1 end
+    s[name] = { t.pos.x, t.pos.y, t.pos.z, t.radius, nl, links }
+    n = n + 1
+  end
+  return { nodes = s, n = n }
+end
+
+local EDGE_FIELDS = { 'drivability', 'oneWay', 'speedLimit', 'inNode', 'outNode', 'inRadius', 'outRadius', 'posted',
+  'rough', 'rumble', 'lanes', 'lanesOut', 'lanesIn', 'highway', 'unlimited', 'roadClass' }
+
+function M.compareNodes(nodes, s)
+  local shared, moved, added = 0, 0, 0
+  for name, t in pairs(nodes) do
+    local o = s.nodes[name]
+    if not o then added = added + 1
+    else
+      shared = shared + 1
+      local same = t.pos.x == o[1] and t.pos.y == o[2] and t.pos.z == o[3] and t.radius == o[4]
+      if same then
+        local nl = 0
+        for other, e in pairs(t.links) do
+          nl = nl + 1
+          local oe = o[6][other]
+          if not oe then same = false break end
+          if oe ~= e then
+            for _, f in ipairs(EDGE_FIELDS) do if e[f] ~= oe[f] then same = false break end end
+            if not same then break end
+          end
+        end
+        if same and nl ~= o[5] then same = false end
+      end
+      if not same then moved = moved + 1 end
+    end
+  end
+  local removed = s.n - shared
+  return added == 0 and removed == 0 and moved == 0, { shared = shared, moved = moved, added = added, removed = removed }
+end
+
+function M.sameValue(a, b, depth)
+  if a == b then return true end
+  if type(a) ~= 'table' or type(b) ~= 'table' or (depth or 0) > 6 then return false end
+  for k, v in pairs(a) do if not M.sameValue(v, b[k], (depth or 0) + 1) then return false end end
+  for k in pairs(b) do if a[k] == nil then return false end end
+  return true
+end
+
+local function rulesKey()
+  return tostring(M.rules.rightHandDrive) .. tostring(M.rules.turnOnRed) .. M.SIGNAL_TYPE
+end
+
 -- pre: toNodes' results built ahead (buildNodes), else made here
 local function apply(b, pre, moved, gov)
   setRules()
@@ -570,6 +702,9 @@ local function apply(b, pre, moved, gov)
   local tG = wall()
   local keep = okG and gps.beforeGraph and gps.beforeGraph(mOld and mOld.nodes) or nil
   stats.gpsMs = wall() - tG
+  local tS = wall()
+  local newSnap = M.SKIP_SAME and M.snapshotNodes(nodes) or nil
+  stats.snapMs = wall() - tS
   local t0 = wall()
   if gov and gov.requestQuietSpike then gov:requestQuietSpike() end
   ours = true
@@ -579,8 +714,13 @@ local function apply(b, pre, moved, gov)
   path.getPathLevelInfo = orig
   if not ok then
     log('E', 'beamngEarth', 'navgraph: map.reset: ' .. tostring(err))
+    snap = nil
     return false
   end
+  if newSnap then
+    newSnap.signals, newSnap.rules = graph.signals, rulesKey()
+  end
+  snap = newSnap
   stats.resetMs = wall() - t0
   local m = map.getMap()
   if persistent and persistent ~= m.nodes then
@@ -605,6 +745,17 @@ local function apply(b, pre, moved, gov)
   stats.applyMs = wall() - tN
   stats.cuts = #cl
   return true
+end
+
+local function sameAsApplied(pre, aid)
+  if not (M.SKIP_SAME and snap and snap.anchor == aid and pre and pre[1]) then return false end
+  setRules()
+  if snap.rules ~= rulesKey() then return false end
+  if snap.signals ~= graph.signals and not M.sameValue(snap.signals, graph.signals) then return false end
+  local tC = wall()
+  local same, counts = M.compareNodes(pre[1], snap)
+  stats.compareMs, stats.compare = wall() - tC, counts
+  return same
 end
 
 -- The vehicle Lua that hands a vehicle the signals (a serialized table). A traffic car keeps the junction it
@@ -3492,7 +3643,82 @@ local function regionalGroup()
 end
 M._regionalGroup = regionalGroup
 
+M.POLICE_GROUP_SIZE = 10
+function M.policeGroupParams(cc, getSetting)
+  local region = M.regionOf(cc)
+  if not region then return nil end
+  local allMods = getSetting and getSetting('trafficAllowMods') and true or false
+  local params = { filters = { Type = { car = 1, truck = 0.6 }, Region = { [region] = 1, default = 1 },
+    ['Config Type'] = { police = 1 } }, country = M.COUNTRY_NAMES[string.upper(cc)] or 'default', maxYear = 0,
+    minPop = 0, allConfigs = true, allMods = allMods, modelPopPower = 1, configPopPower = 1 }
+  if allMods then params.filters.Type.automation = 1 end
+  if params.country ~= 'default' then params.filters.Country = { [params.country] = 100, other = 0.1 } end
+  return params, region
+end
+
+-- Region files (info.json / police.vehGroup.json) only at a loading moment or after stopped REGION_STOP_S (53f630f2).
+M.REGION_STOP_S = 3.0
+M.REGION_STOP_MS = 0.5
+M.regionPending = false
+local stoppedSince = nil
+
+function M.regionWriteOk(o)
+  return o.first == true or o.loading == true or o.mapOpen == true or (o.stoppedS or 0) >= M.REGION_STOP_S
+end
+
+local function regionMoment(t, first)
+  local o = { first = first }
+  local c = rawget(_G, 'beamngEarth_core')
+  local st = c and c._state and c._state()
+  if st and st.pending ~= nil then o.loading = true end
+  if c and c.groundReady then
+    local ok, ready = pcall(c.groundReady)
+    if ok and ready == false then o.loading = true end
+  end
+  local m3 = rawget(_G, 'beamngEarth_map3d')
+  if m3 and m3.isActive and m3.isActive() then o.mapOpen = true end
+  local veh = getPlayerVehicle and getPlayerVehicle(0)
+  local v = veh and veh.getVelocity and veh:getVelocity()
+  local sp = v and math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) or 0
+  if sp < M.REGION_STOP_MS then
+    stoppedSince = stoppedSince or t
+    o.stoppedS = t - stoppedSince
+  else
+    stoppedSince = nil
+  end
+  return o
+end
+
+local function syncLevelRegion(t)
+  local cc = graph and graph.rules and graph.rules.country
+  if type(cc) ~= 'string' or cc == '' then return false end
+  local st = rawget(_G, 'settings')
+  local get = st and st.getValue and function(k) return st.getValue(k) end or nil
+  local params, region = M.policeGroupParams(cc, get)
+  local li = require('beamngEarth/levelinfo')
+  local due, first = li.regionDue(region, cc, params and params.allMods)
+  local moment = regionMoment(t or os.clock(), first)
+  if not due then M.regionPending = false return false end
+  if not M.regionWriteOk(moment) then M.regionPending = true return false end
+  M.regionPending = false
+  local make = params and function()
+    if not core_multiSpawn and extensions and extensions.load then pcall(extensions.load, 'core_multiSpawn') end
+    if not (core_multiSpawn and core_multiSpawn.createGroup) then return nil end
+    return core_multiSpawn.createGroup(M.POLICE_GROUP_SIZE, params)
+  end or nil
+  local sw = stopwatch.new()
+  local did = li.syncRegion(region, cc, make, params and params.allMods)
+  if did then
+    stats.regionMs = sw()
+    log('I', 'beamngEarth', string.format('level region: %s (%s): info.json and police group written in %.1f ms',
+      tostring(region), tostring(cc), stats.regionMs))
+  end
+  return did
+end
+M._syncLevelRegion = function(t) return syncLevelRegion(t) end
+
 local function setupTraffic(gt, c)
+  pcall(syncLevelRegion, os.clock())
   local okG, group = pcall(regionalGroup)
   local ok, err = pcall(gt.setupTraffic, c.trafficAmount ~= 0 and c.trafficAmount or -1,
     { police = c.police, vehGroup = okG and group or nil })
@@ -3515,8 +3741,10 @@ end
 M.REGION_CHECK_S = 2.0
 local regionCheckAt = 0
 local function checkRegion(t)
-  if t < regionCheckAt or not started or not M.trafficRegionKey then return end
+  if t < regionCheckAt then return end
   regionCheckAt = t + M.REGION_CHECK_S
+  pcall(syncLevelRegion, t)
+  if not started or not M.trafficRegionKey then return end
   local want = M.regionOf(graph and graph.rules and graph.rules.country) or 'none'
   if want == M.trafficRegionKey then return end
   local c = M.choice
@@ -3989,10 +4217,20 @@ function M.update(aid, b, gov)
   end
   prep = nil
   lastApply = t
+  local forced = foreign or urgent
   local moved = urgent
   urgent = false
   local sw = stopwatch.new()
-  local okA = apply(b, pre, moved, gov)
+  local okA
+  if not forced and sameAsApplied(pre, aid) then
+    stats.skips = (stats.skips or 0) + 1
+    cuts = pre[4]
+    openCuts = pre[5] or pre[4] or {}
+    okA = true
+  else
+    okA = apply(b, pre, moved, gov)
+    if okA and snap then snap.anchor = aid end
+  end
   if gov and gov.noteFrame then gov:noteFrame(sw()) end
   if okA then
     dirty, foreign = false, false
@@ -4045,6 +4283,8 @@ function M.status()
            launches = stats.launches, oncomingRespawns = stats.oncomingRespawns, overtake = overtake.status(),
            resetMs = stats.resetMs, signalsMs = stats.signalsMs, nodesMs = stats.nodesMs, gpsMs = stats.gpsMs,
            applyMs = stats.applyMs, guardMs = stats.guardMs, guardMaxMs = stats.guardMaxMs,
+           skips = stats.skips or 0, compareMs = stats.compareMs, compare = stats.compare, snapMs = stats.snapMs,
+           regionMs = stats.regionMs,
            traffic = gameplay_traffic and gameplay_traffic.getState() or nil, trafficAdaptive = M.trafficStatus() }
 end
 
@@ -4071,6 +4311,8 @@ function M.reset()
   launchCount, launchWait, lastLaunchScan, junctionNodes, junctionOf = {}, {}, -math.huge, nil, nil
   overtake.reset()
   pendingSignals = nil
+  snap = nil
+  stoppedSince, M.regionPending = nil, false
   stillSince = {}
   seenAt = {}
   lastTeleport = {}

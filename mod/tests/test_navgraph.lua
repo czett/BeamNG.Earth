@@ -43,7 +43,9 @@ do
       if twoWay then for _, e in ipairs(g.edges) do e[3], e[4], e[5] = 0, 3, 2 end end
       case[2](g)
       local ns = N.toNodes(g, { -100, -100, 200, 200 }, 0, false)
-      T.check(ns.b and ns.c and ns.b.links.c, 'preserve ' .. case[1] .. (twoWay and ' on a two-way road' or ''))
+      local kept = ns.b and ns.c and ns.b.links.c
+      if case[1] == 'a real junction' then kept = ns.b and ns.b.links.x and (ns.b.links.c or ns.b.links.d) end
+      T.check(kept, 'preserve ' .. case[1] .. (twoWay and ' on a two-way road' or ''))
     end
   end
   local reversed = seam()
@@ -1982,9 +1984,10 @@ do
   jsonDecode = function()
     return {
       nodes = {
-        p = { -200, 0, 12.5, 5 }, h = { 200, 0, 12.5, 5 }, c = { 420, 0, 12.5, 5 }, far = { 1200, 0, 12.5, 5 },
+        d = { -350, 0, 12.5, 5 }, p = { -200, 0, 12.5, 5 }, h = { 200, 0, 12.5, 5 }, c = { 420, 0, 12.5, 5 }, far = { 1200, 0, 12.5, 5 },
       },
       edges = {
+        { 'd', 'p', 1, 3, 0, 36.1, 1, 5, nil, nil, false, false, 2, 1 },
         { 'p', 'h', 1, 3, 0, 36.1, 1, 5, nil, nil, false, false, 2, 1 },
         { 'h', 'c', 1, 3, 0, 36.1, 1, 5, nil, nil, false, false, 2, 1 },
         { 'c', 'far', 1, 3, 0, 36.1, 1, 5, nil, nil, false, false, 2, 1 },
@@ -2709,8 +2712,8 @@ do
     serial = 1,
     data = {
       nodes = {
-        a = { -500, 0, 0, 5 },
-        b = { 500, 0, 0, 5 },
+        a = { -100, 0, 0, 5 },
+        b = { 100, 0, 0, 5 },
       },
       edges = {
         { 'a', 'b', 1, 1, 0, 30, 1, 5, 'motorway' },
@@ -2726,7 +2729,14 @@ do
   T.check(N.highwayCorridorIntact({ -600, -600, 600, 600 }, { -500, -600, 700, 600 }, 0, 0) == true,
     'highwayCorridorIntact skips reclip when car & traffic stay deep inside applied box')
   simT = simT + 10
-  N.onMessage({ anchorId = 1, serial = 2, data = inlineGraph.data }, 1)
+  N.onMessage({
+    anchorId = 1,
+    serial = 2,
+    data = {
+      nodes = { a = { -100, 0, 0, 5 }, b = { 105, 0, 0, 5 } },
+      edges = inlineGraph.data.edges,
+    },
+  }, 1)
   N.update(1, { -500, -500, 500, 500 }, govMock)
   T.check(writes == 1 and resets == 2, 'identical RULES_FILE payload skips redundant disk write')
   os.clock = clock0
@@ -2816,19 +2826,27 @@ do
   FS = { fileExists = function() return false end }
   local govMock = { requestQuietSpike = function() end }
   local data = {
-    nodes = { a = { -500, 0, 0, 5 }, b = { 500, 0, 0, 5 } },
+    nodes = { a = { -100, 0, 0, 5 }, b = { 100, 0, 0, 5 } },
     edges = { { 'a', 'b', 1, 1, 0, 30, 1, 5, 'motorway' } },
   }
   local box = { -500, -500, 500, 500 }
   N.onMessage({ anchorId = 1, serial = 1, data = data }, 1)
   N.update(1, box, govMock)
   simT = simT + 10
-  N.onMessage({ anchorId = 1, serial = 2, data = data }, 1)
+  local data2 = {
+    nodes = { a = { -100, 0, 0, 5 }, b = { 105, 0, 0, 5 } },
+    edges = data.edges,
+  }
+  N.onMessage({ anchorId = 1, serial = 2, data = data2 }, 1)
   N.update(1, box, govMock)
   T.check(writes == 2, 'the rules file is written again when it has gone from disk')
   FS = { fileExists = function() return true end }
   simT = simT + 10
-  N.onMessage({ anchorId = 1, serial = 3, data = data }, 1)
+  local data3 = {
+    nodes = { a = { -100, 0, 0, 5 }, b = { 110, 0, 0, 5 } },
+    edges = data.edges,
+  }
+  N.onMessage({ anchorId = 1, serial = 3, data = data3 }, 1)
   N.update(1, box, govMock)
   T.check(writes == 2, 'rules file write is skipped when payload matches and file is on disk')
   os.clock = clock0
@@ -2918,7 +2936,7 @@ do
     anchorId = 1,
     serial = 1,
     data = {
-      nodes = { a = { -500, 0, 0, 5 }, b = { 500, 0, 0, 5 } },
+      nodes = { a = { -100, 0, 0, 5 }, b = { 100, 0, 0, 5 } },
       edges = { { 'a', 'b', 1, 1, 0, 30, 1, 5, 'motorway' } },
       rules = { country = 'DE', rightHandDrive = false, turnOnRed = true },
     },
@@ -2941,7 +2959,12 @@ do
     'initial traffic: second update does not set up traffic twice')
 
   simT = simT + 10
-  N.onMessage({ anchorId = 1, serial = 2, data = msg.data }, 1)
+  local msg2Data = {
+    nodes = { a = { -100, 0, 0, 5 }, b = { 105, 0, 0, 5 } },
+    edges = msg.data.edges,
+    rules = msg.data.rules,
+  }
+  N.onMessage({ anchorId = 1, serial = 2, data = msg2Data }, 1)
   N.update(1, box, govMock)
   T.check(resets == 2 and setupCalls == 1,
     'initial traffic: subsequent same-region apply does not call setupTraffic again')
@@ -2950,6 +2973,120 @@ do
   table.clear = tc0
   if not log0 then log = nil end
   for _, k in ipairs(keys) do _G[k] = sg[k] end
+  N.reset()
+end
+
+-- 18. SKIP_SAME and REGION_STOP_S (97a1a261, 53f630f2)
+do
+  N.reset()
+  N.takeChoice(nil)
+  N.enabled = true
+  local names = { 'jsonDecode', 'readFile', 'writeFile', 'jsonEncode', 'map', 'be', 'path', 'getObjectByID',
+                  'gameplay_traffic', 'core_trafficSignals', 'extensions' }
+  local sg = {}
+  for _, k in ipairs(names) do sg[k] = rawget(_G, k) end
+  local log0 = rawget(_G, 'log')
+  if not log0 then log = function() end end
+  local tc0 = rawget(table, 'clear')
+  table.clear = tc0 or function(t) for k in pairs(t) do t[k] = nil end end
+  local clock0 = os.clock
+  local now = 2000
+  os.clock = function() return now end
+  local data = {
+    nodes = { a = { 0, 0, 1, 4 }, b = { 50, 0, 1, 4 }, c = { 100, 0, 1, 3 }, far = { 9000, 0, 1, 3 } },
+    edges = { { 'a', 'b', 0, 1, 1, 11.2, 0.8, 4 }, { 'b', 'c', 0, 1, 1, 11.2, 0.8, 3 },
+              { 'c', 'far', 0, 1, 1, 11.2, 0.8, 3 } },
+  }
+  jsonDecode = function()
+    local d = { nodes = {}, edges = {}, signals = data.signals, rules = data.rules }
+    for k, n in pairs(data.nodes) do d.nodes[k] = { n[1], n[2], n[3], n[4] } end
+    for i, e in ipairs(data.edges) do local c = {} for j = 1, 8 do c[j] = e[j] end d.edges[i] = c end
+    return d
+  end
+  readFile = function() return '{}' end
+  writeFile = function() end
+  jsonEncode = function() return '{}' end
+  path = { getPathLevelInfo = function() return '' end }
+  core_trafficSignals, extensions = nil, nil
+  local world, resets = {}, 0
+  map = {
+    reset = function(n)
+      resets = resets + 1
+      for _, nd in pairs(n) do
+        local nl = {}
+        for lid, e in pairs(nd.links) do if e.inNode == lid then nl[lid] = e end end
+        nd.links = nl
+      end
+      world.nodes = n
+    end,
+    getMap = function() return world end,
+    findClosestRoad = function() return nil end,
+  }
+  be = { getPlayerVehicleID = function() return -1 end, queueAllObjectLua = function() end, sendToMailbox = function() end }
+  getObjectByID = function() return nil end
+  gameplay_traffic = { getState = function() return 'off' end, getTrafficData = function() return {} end, getTrafficList = function() return {} end }
+  local box = { -500, -500, 500, 500 }
+  local serial = 0
+  local function send()
+    serial = serial + 1
+    now = now + 2
+    T.check(N.onMessage({ anchorId = 1, path = 'x', serial = serial }, 1), 'skip: graph ' .. serial)
+    N.update(1, box)
+  end
+  send()
+  T.check(resets == 1 and N.status().skips == 0, 'skip: first graph goes in')
+  send()
+  T.check(resets == 1 and N.status().skips == 1, 'skip: same clipped graph skipped')
+  data.nodes.far = { 9500, 0, 1, 3 }
+  send()
+  T.check(resets == 1 and N.status().skips == 2, 'skip: change outside clip skipped')
+  data.nodes.b = { 50, 0.5, 1, 4 }
+  send()
+  T.check(resets == 2 and N.status().compare.moved >= 1, 'skip: moved node resets')
+  N.onReloaded()
+  now = now + 2
+  N.update(1, box)
+  T.check(resets == 3, 'skip: foreign reset always reapplies')
+  os.clock = clock0
+  table.clear = tc0
+  if not log0 then log = nil end
+  for k, val in pairs(sg) do _G[k] = val end
+  N.reset()
+
+  T.check(N.regionWriteOk({ first = true }) and N.regionWriteOk({ loading = true }) and N.regionWriteOk({ mapOpen = true })
+    and N.regionWriteOk({ stoppedS = N.REGION_STOP_S }) and not N.regionWriteOk({ stoppedS = N.REGION_STOP_S - 0.1 })
+    and not N.regionWriteOk({}), 'regionWriteOk: loading moments only')
+  local savedR = { jsonDecode = rawget(_G, 'jsonDecode'), readFile = rawget(_G, 'readFile'),
+    getPlayerVehicle = rawget(_G, 'getPlayerVehicle'), beamngEarth_core = rawget(_G, 'beamngEarth_core'),
+    beamngEarth_map3d = rawget(_G, 'beamngEarth_map3d'), core_multiSpawn = rawget(_G, 'core_multiSpawn'),
+    log = rawget(_G, 'log') or false }
+  log = function() end
+  local country = 'DE'
+  jsonDecode = function() return { nodes = { a = { 0, 0, 1, 4 } }, edges = {},
+    rules = { rightHandDrive = false, turnOnRed = false, country = country } } end
+  readFile = function() return '{}' end
+  local speed = 25
+  getPlayerVehicle = function() return { getVelocity = function() return { x = speed, y = 0, z = 0 } end } end
+  local stR, ground, mapOpen = { pending = nil }, true, false
+  beamngEarth_core = { _state = function() return stR end, groundReady = function() return ground end }
+  beamngEarth_map3d = { isActive = function() return mapOpen end }
+  core_multiSpawn = { createGroup = function() return { { model = 'fullsize', config = 'police' } } end }
+  local li = require('beamngEarth/levelinfo')
+  local sr, rd = li.syncRegion, li.regionDue
+  local written, last = {}, nil
+  li.regionDue = function(region, cc) local s = tostring(region) .. cc return s ~= last, last == nil end
+  li.syncRegion = function(region, cc) last = tostring(region) .. cc written[#written + 1] = cc return true end
+  N.onMessage({ anchorId = 1, path = 'x', serial = 1 }, 1)
+  T.check(N._syncLevelRegion(100) and written[1] == 'DE', 'region timing: session first written immediately')
+  country = 'FR'
+  N.onMessage({ anchorId = 1, path = 'x', serial = 2 }, 1)
+  T.check(not N._syncLevelRegion(102) and #written == 1 and N.regionPending, 'region timing: border while driving pending')
+  speed = 0
+  T.check(not N._syncLevelRegion(142) and #written == 1, 'region timing: just stopped not yet')
+  T.check(N._syncLevelRegion(142 + N.REGION_STOP_S) and written[2] == 'FR' and not N.regionPending,
+    'region timing: stopped REGION_STOP_S written')
+  li.syncRegion, li.regionDue = sr, rd
+  for k, v in pairs(savedR) do _G[k] = v or nil end
   N.reset()
 end
 

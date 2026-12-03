@@ -53,9 +53,22 @@ local function copy(t)
   return o
 end
 
+M.COUNTRY_WORDS = { US = 'USA', DE = 'Germany', IT = 'Italy', FR = 'France', JP = 'Japan' }
+M.region = nil          -- { region = 'europe', cc = 'DE' }
+M.diskRegion = nil      -- { region, country } of the file before this session's syncRegion; false: none; nil: unread
+local regionKnown = false
+
 -- The info table for places ({ id, name, lat, lon }); hasPreview(key) -> true when that place's picture exists.
 function M.build(placeList, hasPreview)
   local info = copy(M.BASE)
+  if M.region then
+    info.region = M.region.region
+    local word = M.COUNTRY_WORDS[M.region.cc]
+    if word then info.country = M.BASE.country .. ' (' .. word .. ')' end
+  elseif not regionKnown and M.diskRegion then
+    info.region = M.diskRegion.region
+    if type(M.diskRegion.country) == 'string' then info.country = M.diskRegion.country end
+  end
   local sp = {
     { objectname = M.DEFAULT, translationId = 'Where you left off', preview = M.PREVIEW,
       description = 'The last place you teleported to.' },
@@ -73,12 +86,22 @@ function M.build(placeList, hasPreview)
 end
 
 local last = nil -- the text written last (or read back)
+local lastList = nil -- the places of the last write (syncRegion writes the info again with them)
+M.writes = 0          -- info.json writes this session
 
 -- Write the info for placeList when it differs from the file. Returns true when it wrote.
 function M.write(placeList)
+  lastList = placeList
   local enc, write, read = rawget(_G, 'jsonEncodePretty') or rawget(_G, 'jsonEncode'), rawget(_G, 'writeFile'),
     rawget(_G, 'readFile')
   if not enc or not write then return false end
+  if not regionKnown and M.diskRegion == nil then
+    local jr = rawget(_G, 'jsonReadFile')
+    local okR, d = false, nil
+    if jr and FS and FS.fileExists and FS:fileExists(M.PATH) then okR, d = pcall(jr, M.PATH) end
+    M.diskRegion = okR and type(d) == 'table' and type(d.region) == 'string' and { region = d.region, country = d.country }
+      or false
+  end
   local function hasPreview(key)
     return FS and FS.fileExists and FS:fileExists('/levels/beamng_earth/' .. M.PLACE_PREVIEWS .. key .. '.jpg') or false
   end
@@ -95,7 +118,75 @@ function M.write(placeList)
     return false
   end
   last = text
+  M.writes = M.writes + 1
   return true
+end
+
+M.POLICE_PATH = '/levels/beamng_earth/police.vehGroup.json'
+local policeStamp = nil
+local foreignPolice = false
+local regionStamp = nil
+M.regionWrites = 0
+
+local function readPolice()
+  local read = rawget(_G, 'jsonReadFile')
+  local exists = FS and FS.fileExists and FS:fileExists(M.POLICE_PATH)
+  if not exists then return false end
+  local ok, d = pcall(read or function() return nil end, M.POLICE_PATH)
+  if ok and type(d) == 'table' and type(d.bngEarth) == 'string' then return d.bngEarth end
+  foreignPolice = true
+  return false
+end
+
+local function stampOf(region, cc, allMods)
+  cc = type(cc) == 'string' and string.upper(cc) or nil
+  return region and (region .. '|' .. tostring(M.COUNTRY_WORDS[cc or ''] or '') .. (allMods and '|mods' or '')) or false, cc
+end
+
+-- Would syncRegion write (the region, country word or mods differ from what this session last synced)? first: none
+-- synced yet this session (the level start).
+function M.regionDue(region, cc, allMods)
+  return stampOf(region, cc, allMods) ~= regionStamp, regionStamp == nil
+end
+
+function M.syncRegion(region, cc, makePolice, allMods)
+  local stamp
+  stamp, cc = stampOf(region, cc, allMods)
+  if stamp == regionStamp then return false end
+  regionStamp, regionKnown = stamp, true
+  local did = false
+  M.region = region and { region = region, cc = cc } or nil
+  local w0 = M.writes
+  if lastList == nil then
+    local okP, places = pcall(require, 'beamngEarth/places')
+    if okP and places and places.syncLevel then pcall(places.syncLevel) end
+  else
+    pcall(M.write, lastList)
+  end
+  did = M.writes ~= w0
+  if policeStamp == nil then policeStamp = readPolice() end
+  if not foreignPolice and policeStamp ~= stamp then
+    local write, enc = rawget(_G, 'writeFile'), rawget(_G, 'jsonEncodePretty') or rawget(_G, 'jsonEncode')
+    local data = nil
+    if stamp and makePolice then
+      local okG, g = pcall(makePolice)
+      if okG and type(g) == 'table' and g[1] then data = g end
+    end
+    if data and write and enc then
+      local group = { type = 'custom', name = 'BeamNG.Earth - Police (' .. region .. ')', tags = { 'beamng_earth', 'police', region },
+        data = data, bngEarth = stamp }
+      local okE, text = pcall(enc, group)
+      local okF, res = false, nil
+      if okE and type(text) == 'string' then okF, res = pcall(write, M.POLICE_PATH, text) end
+      if okF and res ~= false then policeStamp, did = stamp, true
+      else log('W', 'beamngEarth', 'level info: police group write failed: ' .. tostring(res)) end
+    elseif policeStamp and FS and FS.removeFile then
+      pcall(FS.removeFile, FS, M.POLICE_PATH)
+      policeStamp, did = false, true
+    end
+  end
+  if did then M.regionWrites = M.regionWrites + 1 end
+  return did
 end
 
 -- The places whose picture is not there yet and not asked for this session: { { key, lat, lon } }, each marked asked.
@@ -175,6 +266,10 @@ function M.unhookSpawnPois()
   poiOrig, poiWrap = nil, nil
 end
 
-function M._reset() last, asked = nil, {} end -- tests
+function M._reset()
+  last, asked, lastList, policeStamp, foreignPolice, regionStamp, M.region, M.regionWrites = nil, {}, nil, nil, false,
+    nil, nil, 0
+  M.diskRegion, regionKnown = nil, false
+end
 
 return M

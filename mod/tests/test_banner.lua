@@ -215,6 +215,10 @@ T.check(id == 'edge' and text:find('\nThe world is ' .. dl, 1, true) ~= nil, 'ed
 id, _, text = banner.compute(info({ net = 'connected', everConnected = true, session = true, dropHold = true,
   download = dl }), 100)
 T.check(text == banner.DROP_HOLD_TEXT .. '\nThe world is ' .. dl, 'drop hold: its downloads ' .. tostring(text))
+id, level, text = banner.compute(info({ net = 'connected', everConnected = true, session = true, building = 'hold',
+  download = dl }), 100)
+T.check(id == 'building' and level == 'info' and text == banner.BUILDING_TEXT.hold .. '\nThe world is ' .. dl,
+  'building: its downloads ' .. tostring(text))
 id, _, text = banner.compute(info({ net = 'connected', everConnected = true, session = true, download = dl }), 100)
 T.check(id == 'ok' and text == '', 'no hold: no download line (the loading line has it)')
 

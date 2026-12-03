@@ -253,4 +253,43 @@ T.check(edgeguard.groundBelow(vec3(0, 0, 0)) == nil, 'a miss (the full length): 
 function castRayStatic(from, d, len) return edgeguard.RAY_UP + 0.4 end
 T.near(edgeguard.groundBelow(vec3(0, 0, 0)), 0.4, 1e-12, 'a hit: the height above the ground')
 
+------------------------------------------------------------------------------------------
+-- RESUME_GRACE_M, EDGE_STOP_M, CREEP_MIN, BRAKE_DECEL (stallfix)
+
+do
+  simTimeAuthority.pause(false)
+  local g = edgeguard.new()
+  -- paused near the edge, resumed by hand: grace lasts RESUME_GRACE_M (128 m) unless reaching EDGE_STOP_M
+  local v = newVeh(BOX[3] - edgeguard.STOP_M - 1, 0, GROUND_Z + 0.5, 12.5, 0)
+  g.lastX, g.lastY, g.lastT = v.pos.x - 12.5 / 60, 0, 1 - 1 / 60
+  edgeguard.update(g, v, BOX, 1)
+  T.check(simTimeAuthority.paused and g.pausedByUs, 'stallfix: paused at stop line')
+  simTimeAuthority.pause(false)
+  edgeguard.update(g, v, BOX, 1 + 1 / 60)
+  T.check(g.grace ~= nil and g.grace.manualAt ~= nil, 'stallfix: manual resume starts grace')
+  -- inside loaded ground (well before EDGE_STOP_M), grace clears once RESUME_GRACE_M is driven
+  local vIn = newVeh(0, 0, GROUND_Z + 0.5, 25, 0)
+  local gIn = edgeguard.new()
+  edgeguard.startGrace(gIn, 0, 0, BOX)
+  gIn.lastX, gIn.lastY, gIn.lastT = -25 / 60, 0, 1 - 1 / 60
+  vIn.pos.x = 150
+  edgeguard.update(gIn, vIn, BOX, 1.5)
+  T.check(gIn.grace == nil, 'stallfix: grace expires once RESUME_GRACE_M driven')
+  -- box change also ends grace
+  local gBox = edgeguard.new()
+  edgeguard.startGrace(gBox, 0, 0, BOX)
+  local movedBox = { BOX[1] + 512, BOX[2], BOX[3] + 512, BOX[4] }
+  edgeguard.update(gBox, newVeh(0, 0, GROUND_Z + 0.5, 0, 0), movedBox, 2)
+  T.check(gBox.grace == nil, 'stallfix: box change ends grace')
+  -- creep outwards inside EDGE_STOP_M pauses even in a grace
+  simTimeAuthority.pause(false)
+  local gCreep = edgeguard.new()
+  edgeguard.startGrace(gCreep, BOX[3] - edgeguard.EDGE_STOP_M, 0, BOX)
+  local vCreep = newVeh(BOX[3] - edgeguard.EDGE_STOP_M + 0.2, 0, GROUND_Z + 0.5, 0.2, 0)
+  gCreep.lastX, gCreep.lastY, gCreep.lastT = vCreep.pos.x - 0.2 / 60, 0, 1 - 1 / 60
+  edgeguard.update(gCreep, vCreep, BOX, 1)
+  T.check(simTimeAuthority.paused and gCreep.pausedByUs, 'stallfix: creep inside EDGE_STOP_M pauses even in grace')
+  simTimeAuthority.pause(false)
+end
+
 T.done('test_edgeguard')

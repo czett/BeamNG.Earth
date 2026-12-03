@@ -109,28 +109,51 @@ def window_slices(points, start_s=0.0, window_m=WINDOW_M, slice_m=SLICE_M, step_
     return slices
 
 
-def _project_xy(xy, px, py):
-    """Project (px, py) onto polyline `xy` (N>=2, 2). Returns (seg_idx, qx, qy, min_dist, s_along, cum_s)."""
-    a, b = xy[:-1], xy[1:]
-    d = b - a
+def prepare_route_xy(route_xy):
+    """Precompute segment geometry and cumulative arc lengths for `route_xy` (N>=2, 2), or None if invalid.
+    Returns (xy, a, d, seg2, seg_len, cum, sig) so repeated projections avoid recomputing np.sqrt/np.cumsum."""
+    if route_xy is None or len(route_xy) < 2:
+        return None
+    xy = np.asarray(route_xy, dtype=np.float64).reshape(-1, 2)
+    if len(xy) < 2:
+        return None
+    a = xy[:-1]
+    d = xy[1:] - a
     seg2 = np.maximum((d * d).sum(1), 1e-12)
+    seg_len = np.sqrt(seg2)
+    cum = np.concatenate(([0.0], np.cumsum(seg_len)))
+    sig = (len(xy), float(xy[0, 0]), float(xy[0, 1]), float(xy[-1, 0]), float(xy[-1, 1]), float(cum[-1]))
+    return (xy, a, d, seg2, seg_len, cum, sig)
+
+
+def project_prepared(prep, px, py):
+    """Project (px, py) onto precomputed route geometry from `prepare_route_xy`.
+    Returns (seg_idx, qx, qy, min_dist, s_along, cum)."""
+    xy, a, d, seg2, seg_len, cum, _sig = prep
     t = np.clip(((px - a[:, 0]) * d[:, 0] + (py - a[:, 1]) * d[:, 1]) / seg2, 0.0, 1.0)
     q = a + d * t[:, None]
     dists = np.hypot(q[:, 0] - px, q[:, 1] - py)
     j = int(np.argmin(dists))
-    seg_len = np.sqrt(seg2)
-    cum = np.concatenate(([0.0], np.cumsum(seg_len)))
     s_along = float(cum[j] + t[j] * seg_len[j])
     return j, float(q[j, 0]), float(q[j, 1]), float(dists[j]), s_along, cum
+
+
+def _project_xy(xy, px, py):
+    """Project (px, py) onto polyline `xy` (N>=2, 2). Returns (seg_idx, qx, qy, min_dist, s_along, cum_s)."""
+    prep = prepare_route_xy(xy)
+    return project_prepared(prep, float(px), float(py))
 
 
 def corridor_points_xy(route_xy, x, y, max_m, step_m=128.0, snap_m=ROUTE_SNAP_M):
     """Sample [(px, py, dist_along), ...] forward along `route_xy` up to `max_m` from (x, y)'s projection,
     or [] if `route_xy` is invalid or farther than `snap_m` from (x, y)."""
-    if route_xy is None or len(route_xy) < 2 or max_m <= 0.0:
+    if max_m <= 0.0:
         return []
-    xy = np.asarray(route_xy, dtype=np.float64).reshape(-1, 2)
-    j, qx, qy, min_d, _s0, _cum = _project_xy(xy, float(x), float(y))
+    prep = prepare_route_xy(route_xy)
+    if prep is None:
+        return []
+    xy = prep[0]
+    j, qx, qy, min_d, _s0, _cum = project_prepared(prep, float(x), float(y))
     if min_d > snap_m:
         return []
     step_m = max(1.0, float(step_m))
@@ -161,10 +184,11 @@ def corridor_points_xy(route_xy, x, y, max_m, step_m=128.0, snap_m=ROUTE_SNAP_M)
 
 def points_at_distances(route_xy, x, y, distances, snap_m=ROUTE_SNAP_M):
     """Return [(px, py), ...] at `distances` m ahead along `route_xy` from (x, y)'s projection, or None if off-route."""
-    if route_xy is None or len(route_xy) < 2:
+    prep = prepare_route_xy(route_xy)
+    if prep is None:
         return None
-    xy = np.asarray(route_xy, dtype=np.float64).reshape(-1, 2)
-    j, qx, qy, min_d, s0, cum = _project_xy(xy, float(x), float(y))
+    xy = prep[0]
+    j, qx, qy, min_d, s0, cum = project_prepared(prep, float(x), float(y))
     if min_d > snap_m:
         return None
     fwd_s = np.concatenate(([0.0], cum[j + 1:] - s0))
@@ -178,13 +202,13 @@ def points_at_distances(route_xy, x, y, distances, snap_m=ROUTE_SNAP_M):
 
 def along_side_route(route_xy, x, y, px, py, snap_m=ROUTE_SNAP_M):
     """Return (along_m, side_m) of (px, py) relative to (x, y) along `route_xy`, or None if (x, y) is off-route."""
-    if route_xy is None or len(route_xy) < 2:
+    prep = prepare_route_xy(route_xy)
+    if prep is None:
         return None
-    xy = np.asarray(route_xy, dtype=np.float64).reshape(-1, 2)
-    _j0, _qx0, _qy0, car_d, car_s, _cum = _project_xy(xy, float(x), float(y))
+    _j0, _qx0, _qy0, car_d, car_s, _cum = project_prepared(prep, float(x), float(y))
     if car_d > snap_m:
         return None
-    _j1, _qx1, _qy1, pt_d, pt_s, _ = _project_xy(xy, float(px), float(py))
+    _j1, _qx1, _qy1, pt_d, pt_s, _ = project_prepared(prep, float(px), float(py))
     return pt_s - car_s, pt_d
 
 
