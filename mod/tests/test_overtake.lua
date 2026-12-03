@@ -51,25 +51,38 @@ T.check(O.laneChangeReady(nil, 100), 'laneChangeReady: true with no prior change
 T.check(not O.laneChangeReady(100, 101.5), 'laneChangeReady: blocked within 2.0 s cooldown')
 T.check(O.laneChangeReady(100, 102.0), 'laneChangeReady: ready at >= 2.0 s cooldown')
 
--- Autobahn stability: suppress forced ai.laneChange impulses on highways and >= 90 km/h (25 m/s) / >= 100 km/h limit
-T.check(O.shouldSuppressLaneChange(15, 22, { highway = true }),
-  'shouldSuppressLaneChange: suppressed on highway regardless of speed')
-T.check(O.shouldSuppressLaneChange(15, 22, { unlimited = true }),
-  'shouldSuppressLaneChange: suppressed on unlimited Autobahn')
-T.check(O.shouldSuppressLaneChange(25.0, 22, { highway = false }),
-  'shouldSuppressLaneChange: suppressed at >= 25 m/s (90 km/h)')
-T.check(O.shouldSuppressLaneChange(18.0, 27.7, { highway = false }),
-  'shouldSuppressLaneChange: suppressed when road limit >= 27.7 m/s (100 km/h)')
-T.check(not O.shouldSuppressLaneChange(16.0, 22.2, { highway = false, unlimited = false }),
-  'shouldSuppressLaneChange: active on non-highway rural/urban roads < 90 km/h')
+-- Rechtsfahrgebot / passing: suppress only where a pass is physically impossible (fewer than 2 lanes our way).
+-- Highways, unlimited Autobahns and high speeds must allow lane changes now.
+T.check(not O.shouldSuppressLaneChange(15, 22, { highway = true, lanes = '++', lanesOut = 2 }),
+  'shouldSuppressLaneChange: highway multi-lane is NOT suppressed')
+T.check(not O.shouldSuppressLaneChange(15, 22, { unlimited = true, lanes = '++', lanesOut = 2 }),
+  'shouldSuppressLaneChange: unlimited Autobahn multi-lane is NOT suppressed')
+T.check(not O.shouldSuppressLaneChange(25.0, 22, { highway = false, lanes = '++', lanesOut = 2 }),
+  'shouldSuppressLaneChange: >= 25 m/s (90 km/h) multi-lane is NOT suppressed')
+T.check(not O.shouldSuppressLaneChange(18.0, 27.7, { highway = false, lanes = '++', lanesOut = 2 }),
+  'shouldSuppressLaneChange: road limit >= 27.7 m/s multi-lane is NOT suppressed')
+T.check(not O.shouldSuppressLaneChange(16.0, 22.2, { highway = false, unlimited = false, lanes = '++', lanesOut = 2 }),
+  'shouldSuppressLaneChange: active on non-highway multi-lane roads')
 T.check(O.shouldSuppressLaneChange(16.0, 22.2, { highway = false, lanes = 2, lanesOut = 1 }),
   'shouldSuppressLaneChange: suppressed on 2-lane rural roads (lanes==2, lanesOut==1)')
 T.check(O.shouldSuppressLaneChange(16.0, 22.2, { highway = false, lanes = '-+', lanesOut = 1 }),
   'shouldSuppressLaneChange: suppressed on 2-lane opposing carriageway (lanes=="-+", lanesOut==1)')
+T.check(O.shouldSuppressLaneChange(16.0, 22.2, { highway = false, oneWay = true, lanes = '+', lanesOut = 1 }),
+  'shouldSuppressLaneChange: suppressed on a single-lane one-way street')
 T.check(not O.shouldSuppressLaneChange(16.0, 22.2, { highway = false, lanes = 4, lanesOut = 2 }),
-  'shouldSuppressLaneChange: allowed on 4-lane non-highway urban/suburban road < 90 km/h')
+  'shouldSuppressLaneChange: allowed on 4-lane non-highway urban/suburban road')
 T.check(not O.shouldSuppressLaneChange(16.0, 22.2, { highway = false, lanesOut = 2 }),
-  'shouldSuppressLaneChange: allowed on 2-lane same-direction urban carriageway < 90 km/h')
+  'shouldSuppressLaneChange: allowed on 2-lane same-direction urban carriageway')
+T.check(not O.shouldSuppressLaneChange(16.0, 22.2, {}),
+  'shouldSuppressLaneChange: no lane metadata does not suppress')
+
+-- Trucks/buses hold back where a slow pass is pointless or unsafe (uphill / no-overtake)
+T.check(O.truckRestraint('truck', 80, 70, 0, true), 'truckRestraint: no-overtake context restrains a truck')
+T.check(O.truckRestraint('truck', 100, 80, 2.5, false), 'truckRestraint: cannot hold speed on a 2.5% climb')
+T.check(not O.truckRestraint('truck', 100, 100, 2.5, false), 'truckRestraint: lead holds speed on a shallow climb')
+T.check(O.truckRestraint('truck', 100, 100, 4.0, false), 'truckRestraint: any 4%+ grade restrains a truck')
+T.check(O.truckRestraint('bus', 100, 80, 2.5, false), 'truckRestraint: buses obey the same uphill rule')
+T.check(not O.truckRestraint('speeder', 100, 80, 6.0, true), 'truckRestraint: does not apply to cars')
 
 -- End-to-end overtake.update: highway & >= 90 km/h suppress ai.laneChange and enforce ai.driveInLane("on"),
 -- while rural/urban < 90 km/h passing remains intact.
@@ -90,7 +103,7 @@ do
   }
   vec3 = function(x, y, z) return setmetatable({ x = x, y = y, z = z or 0 }, vecMt) end
 
-  local function runScenario(edgeOpts, passerV, leadV)
+  local function runScenario(edgeOpts, passerV, leadV, passerGrade, personaFn)
     O.reset()
     local edge = {
       inNode = 'a', outNode = 'b', oneWay = edgeOpts.oneWay ~= false,
@@ -108,13 +121,14 @@ do
       findClosestRoad = function() return 'a', 'b' end,
     }
     local cmds = {}
+    local grade = passerGrade or 0
     -- Eastbound road (dir = +x, right = -y): right lane centre at y = -1.8 (lat = +1.8)
     local objs = {
       [1] = {
         getActive = function() return true end,
         getPosition = function() return vec3(100, -1.8, 0) end,
         getDirectionVector = function() return vec3(1, 0, 0) end,
-        getVelocity = function() return vec3(passerV, 0, 0) end,
+        getVelocity = function() return vec3(passerV, 0, passerV * grade) end,
         queueLuaCommand = function(_, c) cmds[#cmds + 1] = c end,
       },
       [2] = {
@@ -126,8 +140,8 @@ do
       },
     }
     getObjectByID = function(id) return objs[id] end
-    O.update(10.0, { [1] = true, [2] = true }, nil, nil, false, nil, nil)
-    O.update(13.0, { [1] = true, [2] = true }, nil, nil, false, nil, nil)
+    O.update(10.0, { [1] = true, [2] = true }, nil, nil, false, nil, personaFn, nil)
+    O.update(13.0, { [1] = true, [2] = true }, nil, nil, false, nil, personaFn, nil)
     local laneChangeCount, driveInLaneCount = 0, 0
     for _, c in ipairs(cmds) do
       if c:find('ai.laneChange', 1, true) then laneChangeCount = laneChangeCount + 1 end
@@ -137,16 +151,16 @@ do
   end
 
   local hwyLC, hwyHold = runScenario({ highway = true, unlimited = true, limit = 36.11 }, 20, 15)
-  T.check(hwyLC == 0 and hwyHold == 1,
-    'overtake.update (highway): suppresses ai.laneChange and enforces ai.driveInLane("on")')
+  T.check(hwyLC >= 1 and hwyHold == 0,
+    'overtake.update (highway): produces ai.laneChange and no forced ai.driveInLane("on") hold')
 
   local fastLC, fastHold = runScenario({ highway = false, unlimited = false, limit = 22.2 }, 26, 16)
-  T.check(fastLC == 0 and fastHold == 1,
-    'overtake.update (>= 90 km/h): suppresses ai.laneChange and enforces ai.driveInLane("on")')
+  T.check(fastLC >= 1 and fastHold == 0,
+    'overtake.update (>= 90 km/h): produces ai.laneChange and no forced ai.driveInLane("on") hold')
 
   local highLimLC, highLimHold = runScenario({ highway = false, unlimited = false, limit = 27.8 }, 20, 15)
-  T.check(highLimLC == 0 and highLimHold == 1,
-    'overtake.update (limit >= 100 km/h): suppresses ai.laneChange and enforces ai.driveInLane("on")')
+  T.check(highLimLC >= 1 and highLimHold == 0,
+    'overtake.update (limit >= 100 km/h): produces ai.laneChange and no forced ai.driveInLane("on") hold')
 
   local urbanLC, urbanHold = runScenario({ highway = false, unlimited = false, limit = 22.2, lanes = '++', lanesOut = 2 }, 16, 10)
   T.check(urbanLC == 1 and urbanHold == 0,
@@ -156,9 +170,11 @@ do
   T.check(rural2LC == 0,
     'overtake.update (2-lane rural road, lanes==2, lanesOut==1): never triggers ai.laneChange into oncoming traffic')
 
-  local singleOutLC, singleOutHold = runScenario({ highway = false, unlimited = false, oneWay = true, limit = 22.2, lanes = '++', lanesOut = 1, lanesIn = 1 }, 16, 10)
-  T.check(singleOutLC == 0 and singleOutHold == 1,
-    'overtake.update (lanesOut==1, totalLanes==2): suppresses ai.laneChange and enforces ai.driveInLane("on")')
+  -- A truck that cannot hold the grade behind a slow car does not start the pass.
+  local truckPersona = function(id) return id == 1 and { persona = 'truck', overtakeAllowed = true } or nil end
+  local truckUphillLC = runScenario({ highway = false, unlimited = false, limit = 27.8 }, 20, 10, 0.06, truckPersona)
+  T.check(truckUphillLC == 0,
+    'overtake.update (truck on a 6% grade): does not pass a slow car it cannot out-pull uphill')
 
   -- Pass 2 P2.3: dwelling-vehicle exclusion and turn-signal blinks
   do

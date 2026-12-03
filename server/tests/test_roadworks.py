@@ -134,6 +134,59 @@ class DynamicRoadworksTest(unittest.TestCase):
             self.assertEqual(tile["deRoadworks"], rw_rows)
             self.assertIn("de_barrier", tile["props"]["groups"])
 
+    def test_autobahn_stepped_limits_and_zipper_merge(self):
+        frame = geodesy.EnuFrame(*DORTMUND)
+        box = (0.0, 0.0, 256.0, 256.0)
+        road_pts = np.array([[10.0, 120.0, 0.0], [240.0, 120.0, 0.0]], dtype=np.float64)
+        near_roads = [("r_mw", _road_spec("motorway", 11.5, False, 120.0), road_pts, DORTMUND[1])]
+        feats = self._make_infra_roadworks(frame, [(125.0, 120.5, {"highway": "construction", "roadworks": "yes"})])
+        fake_md = types.SimpleNamespace(
+            cell=lambda key, layers=(), kind="demand": types.SimpleNamespace(
+                layers={"infrastructure": feats if "infrastructure" in layers else None}
+            )
+        )
+        with mock.patch.dict(os.environ, {"BNE_DE_STREET_IMMERSION": "on"}):
+            props, rw_rows = de_enhancer.build_roadworks(
+                fake_md, frame, 0, 0, box, near_roads, [], _flat_ground, de_detail="medium"
+            )
+
+        self.assertEqual(len(rw_rows), 1)
+        row = rw_rows[0]
+        self.assertEqual(len(row), 9)
+        self.assertEqual(row[6], 80.0)
+        self.assertEqual(row[7], [120.0, 100.0, 80.0])
+        self.assertEqual(row[8], "left")
+
+        groups = [p[0] for p in props]
+        self.assertIn("de_barrier", groups)
+        self.assertIn("de_sign_123", groups)
+        self.assertIn("de_sign_274_50", groups)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path, _ = roads.write_tile(tmp, "/world", 1, 0, 0, [], props=props, de_roadworks=rw_rows)
+            tile = json.loads((Path(tmp) / Path(path).name).read_text(encoding="utf-8"))
+            self.assertEqual(tile["deRoadworks"], rw_rows)
+            self.assertEqual(tile["deRoadworks"][0][7], [120.0, 100.0, 80.0])
+
+    def test_minor_tertiary_keeps_legacy_seven_field_shape(self):
+        frame = geodesy.EnuFrame(*DORTMUND)
+        box = (0.0, 0.0, 256.0, 256.0)
+        road_pts = np.array([[10.0, 120.0, 0.0], [240.0, 120.0, 0.0]], dtype=np.float64)
+        near_roads = [("r_ter", _road_spec("tertiary", 7.5, True, 50.0), road_pts, DORTMUND[1])]
+        feats = self._make_infra_roadworks(frame, [(125.0, 120.5, {"highway": "construction", "roadworks": "yes"})])
+        fake_md = types.SimpleNamespace(
+            cell=lambda key, layers=(), kind="demand": types.SimpleNamespace(
+                layers={"infrastructure": feats if "infrastructure" in layers else None}
+            )
+        )
+        with mock.patch.dict(os.environ, {"BNE_DE_STREET_IMMERSION": "on"}):
+            _props, rw_rows = de_enhancer.build_roadworks(
+                fake_md, frame, 0, 0, box, near_roads, [], _flat_ground, de_detail="medium"
+            )
+        self.assertEqual(len(rw_rows), 1)
+        self.assertEqual(len(rw_rows[0]), 7)
+        self.assertIn(rw_rows[0][6], (30.0, 50.0))
+
     def test_procedural_rate_and_narrow_or_short_roads_skipped(self):
         frame = geodesy.EnuFrame(*DORTMUND)
         box = (0.0, 0.0, 256.0, 256.0)
