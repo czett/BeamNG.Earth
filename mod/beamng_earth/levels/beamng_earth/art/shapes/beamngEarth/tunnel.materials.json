@@ -629,7 +629,7 @@
       {},
       {}
     ],
-    "groundType": "ASPHALT",
+    "groundType": "ASPHALT_BRIDGE",
     "translucent": false
   },
   "bne_wall_scree": {

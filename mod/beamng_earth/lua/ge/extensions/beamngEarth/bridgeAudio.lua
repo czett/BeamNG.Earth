@@ -32,6 +32,8 @@ local poolIdx = 0
 local humEm = nil
 local humVol = 0
 local warnedMissing = {}
+local lastOnBridge = false
+local lastSpanId = nil
 
 M.stats = { spans = 0, hits = 0, frontThumps = 0, rearThumps = 0, poolCreates = 0 }
 
@@ -233,6 +235,26 @@ local function spanProjection(sp, x, y, ux, uy)
   return perpDist, sSigned, absDot
 end
 
+-- The span covering x, y (within maxPerp metres of its centreline, and within 5 m of its ends), or nil.
+function M.spanAt(x, y, maxPerp)
+  x, y = tonumber(x), tonumber(y)
+  if not x or not y then return nil end
+  local mp = tonumber(maxPerp) or 8
+  for _, sp in ipairs(spans) do
+    local b = sp.box
+    if x >= b[1] - mp and x <= b[3] + mp and y >= b[2] - mp and y <= b[4] + mp then
+      local perp, sSigned = spanProjection(sp, x, y, 1, 0)
+      if perp <= mp and sSigned >= -5 and sSigned <= sp.len + 5 then return sp end
+    end
+  end
+  return nil
+end
+
+-- Is x, y on a bridge deck (any span)?
+function M.isOnBridge(x, y)
+  return M.spanAt(x, y) ~= nil
+end
+
 local function vehicleWheelbase(veh)
   if type(veh) == 'table' and tonumber(veh.wheelbase) then
     return max(1.2, min(12.0, tonumber(veh.wheelbase)))
@@ -291,17 +313,22 @@ function M.update(dtReal, running)
   local veh = getPlayerVehicle and getPlayerVehicle(0)
   if not veh then
     prevSpanS = {}
+    lastOnBridge, lastSpanId = false, nil
     updateHum(dt, 0, 1)
     return
   end
   local ok, pos, vel = pcall(function() return veh:getPosition(), veh:getVelocity() end)
   if not ok or not pos or not vel then
     prevSpanS = {}
+    lastOnBridge, lastSpanId = false, nil
     updateHum(dt, 0, 1)
     return
   end
   local speed = sqrt((vel.x or 0) ^ 2 + (vel.y or 0) ^ 2 + (vel.z or 0) ^ 2)
   local speed2d = sqrt((vel.x or 0) ^ 2 + (vel.y or 0) ^ 2)
+  local spAt = M.spanAt(pos.x, pos.y)
+  lastOnBridge = spAt ~= nil
+  lastSpanId = spAt and spAt.id or nil
   if speed <= M.MIN_SPEED_MS or speed2d <= 0.5 then
     prevSpanS = {}
     updateHum(dt, 0, 1)
@@ -360,6 +387,7 @@ function M.newFrame()
   prevSpanS = {}
   lastHit = {}
   pendingRear = {}
+  lastOnBridge, lastSpanId = false, nil
   M.stats.spans = 0
   updateHum(1, 0, 1)
 end
@@ -394,6 +422,8 @@ function M.status()
     spans = #spans,
     pendingRear = #pendingRear,
     humVol = humVol,
+    onBridge = lastOnBridge,
+    span = lastSpanId,
     stats = M.stats,
   }
 end
