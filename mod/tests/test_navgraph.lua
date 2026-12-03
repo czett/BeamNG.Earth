@@ -3090,4 +3090,34 @@ do
   N.reset()
 end
 
+-- Roadworks zone store for zipper merge / Rettungsgasse shaping
+do
+  N.reset()
+  local rows = {
+    { 'rw1', 0, 0, 0, 100, 4.0, 80, { 120, 100, 80 }, 'left' },
+    { 'rw2', 200, 0, 200, 100, 5.0, 50 },          -- legacy 7-field shape
+  }
+  N.onRoadworks('k', rows)
+  local z = N.roadworkAt(0, 50)
+  T.check(z and z.id == 'rw1' and z.closing == 'left' and type(z.steps) == 'table'
+    and #z.steps == 3 and z.steps[1] == 120 and z.steps[3] == 80,
+    'onRoadworks stores a 9-field Autobahn zone with its steps and closing side')
+  T.check(N.roadworkAt(10, 50) == nil and N.roadworkAt(0, -5) == nil and N.roadworkAt(0, 150) == nil,
+    'roadworkAt misses outside the corridor')
+  local z2 = N.roadworkAt(200, 50)
+  T.check(z2 and z2.id == 'rw2' and z2.closing == 'left' and z2.steps == nil,
+    'onRoadworks accepts the legacy 7-field roadwork row')
+  N.dropRoadworks('k')
+  T.check(N.roadworkAt(0, 50) == nil, 'dropRoadworks clears the tile zones')
+end
+-- toNodes still decodes the existing edge fields (guard against an accidental field shift)
+do
+  local g = { nodes = { a = { 0, 0, 0, 8 }, b = { 50, 0, 0, 8 } },
+    edges = { { 'a', 'b', 0, 2, 0, 25.0, 1, 8, 8, 30.0, true } } }
+  local ns = N.toNodes(g, nil, 0, false)
+  local e = ns.a and ns.a.links.b
+  T.check(e and e.speedLimit == 25.0 and e.inRadius == 8 and e.outRadius == 8 and e.rough == true,
+    'toNodes still decodes speed, radii and rough edge fields')
+end
+
 T.done('test_navgraph')
