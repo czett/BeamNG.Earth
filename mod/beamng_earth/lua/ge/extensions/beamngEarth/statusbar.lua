@@ -24,7 +24,7 @@ M.WHERE_MIN_S = 2.0
 M.WHERE_PLACE_S = 120
 M.FPS_ALPHA = 0.05
 
-local loc = { street = '', place = '', region = '', country = '', speedLimitKph = nil }
+local loc = { street = '', place = '', region = '', country = '', speedLimitKph = nil, surface = nil, warning = nil }
 local liveLimit = nil      -- optional live limit table { kph, unit } from navgraph/api when DE enhancer enabled
 local last = nil           -- { x, y, t, px, py, pt } of the last request (street / place)
 local nextId = 0
@@ -60,6 +60,13 @@ end
 
 function M.setSpeedLimit(info)
   liveLimit = info
+end
+
+-- The road surface (weatherPhysics.lua): a string ('wet', 'aquaplaning', 'snow', 'ice', 'bridge_ice',
+-- 'dry') and its warning text, or nil when not known.
+function M.setSurface(surface, warning)
+  loc.surface = surface
+  loc.warning = warning
 end
 
 -- Pure: the bar's text from the location, the loading line (nil when loaded), the fps (nil: unknown),
@@ -118,7 +125,7 @@ function M.request(now, player, online)
   if placeDue then last.plat, last.plon, last.pt = player.lat, player.lon, now end
   -- a jump (a teleport): the old street and place go at once
   if moved ~= math.huge and moved > M.JUMP_M then
-    loc = { street = '', place = '', region = '', country = '', speedLimitKph = nil }
+    loc = { street = '', place = '', region = '', country = '', speedLimitKph = nil, surface = nil, warning = nil }
     liveLimit = nil
   end
   nextId = nextId + 1
@@ -144,7 +151,7 @@ function M.location() return loc end
 
 -- A teleport or a new level: the old place goes.
 function M.reset()
-  loc = { street = '', place = '', region = '', country = '', speedLimitKph = nil }
+  loc = { street = '', place = '', region = '', country = '', speedLimitKph = nil, surface = nil, warning = nil }
   liveLimit = nil
   last = nil
 end
@@ -247,7 +254,14 @@ end
 -- The bar's location line now (the UI app's too: hudapps.lua), '' when there is nothing to say.
 function M.text(status, line)
   local limText = M.formatSpeedLimit(liveLimit ~= nil and liveLimit or loc.speedLimitKph)
-  return M.compose(loc, nil, M.SHOW_FPS and fps or nil, limText)
+  local text = M.compose(loc, nil, M.SHOW_FPS and fps or nil, limText)
+  local surface = loc.surface
+  if surface ~= nil and surface ~= 'dry' then
+    local labels = { wet = 'Nass', aquaplaning = 'Aquaplaning', snow = 'Schnee', ice = 'Glätte' }
+    local label = surface == 'bridge_ice' and (loc.warning or 'Brückenglätte') or labels[surface]
+    if label then text = text == '' and label or (text .. M.SEP .. label) end
+  end
+  return text
 end
 
 -- The loading line under it (the user, 2026-10-23: "make loading on a separate line"), '' when none.

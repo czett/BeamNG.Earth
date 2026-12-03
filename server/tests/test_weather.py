@@ -141,6 +141,34 @@ class DeriveTest(unittest.TestCase):
         self.assertEqual((m["code"], m["rainMmH"], m["visM"], m["tempC"]), (0, 0, None, 15.0))
         self.assertNotIn("aloft", m)
         self.assertNotIn("utcOffsetS", m)
+        self.assertEqual((m["wetness0"], m["snowCover"], m["freezeRisk"]), (0, 0, 0))
+
+    def test_past_surface(self):
+        """History raises wetness0 / snowCover / freezeRisk, additive to the message."""
+        def row(rain=0.0, snow=0.0, temp=10.0, dew=5.0, snow_depth=0.0):
+            return {"precip": rain + snow, "rain": rain, "snow": snow, "temp": temp, "dew": dew,
+                    "snow_depth": snow_depth}
+
+        dry = [row(), row(), row()]
+        wet = [row(rain=4.0), row(rain=6.0), row(rain=8.0)]
+        m_dry = weather.derive(synthetic(), past=dry)
+        m_wet = weather.derive(synthetic(), past=wet)
+        self.assertAlmostEqual(m_dry["wetness0"], 0.0, places=3)
+        self.assertGreater(m_wet["wetness0"], 0.3)
+        self.assertGreater(m_wet["wetness0"], m_dry["wetness0"])
+        # existing keys stay
+        for k in ("type", "v", "code", "cover", "rainMmH", "snowCmH", "wind", "tempC", "dewC", "credit"):
+            self.assertIn(k, m_wet)
+        # snow depth -> cover
+        self.assertAlmostEqual(weather.derive(synthetic(), past=[row(), row(), row(snow_depth=7.0)])["snowCover"],
+                               0.7, places=3)
+        # -1 C with dew -1 C: near-saturated and below freezing -> high freeze risk
+        cold = weather.derive(synthetic(temperature_2m=-1.0, dew_point_2m=-1.0),
+                              past=[row(temp=-1.0, dew=-1.0), row(temp=-1.0, dew=-1.0),
+                                    row(temp=-1.0, dew=-1.0)])
+        self.assertGreater(cold["freezeRisk"], 0.6)
+        warm = weather.derive(synthetic(temperature_2m=15.0, dew_point_2m=0.0), past=dry)
+        self.assertLess(warm["freezeRisk"], 0.1)
 
 
 class RequestTest(unittest.TestCase):

@@ -202,6 +202,11 @@ for i, (name, gm, color, normal, dsize, strength, far) in enumerate((
     mat["detailDistances"] = list(PAVING_DETAIL_DISTANCES)
     SURFACES.update(made)
 
+# Bridge decks: the asphalt look and grip, but their own ground model so weatherPhysics.lua can give a
+# bridge black ice ("Brückenglätte") before the ground roads freeze.
+SURFACES.update(surface("bngEarthGroundAsphaltBridge", "ASPHALT_BRIDGE", "3b0f6f0e-8f5e-4a51-9a59-0b8e2f6a1c38",
+                        "asphalt/asphalt/t_asphalt", 2, "asphalt/macro_asphalt/t_macro_asphalt", 16, 0.3))
+
 pretty(os.path.join(T, "main.materials.json"), {
     "beamngEarthDirt": {
         "name": "beamngEarthDirt",

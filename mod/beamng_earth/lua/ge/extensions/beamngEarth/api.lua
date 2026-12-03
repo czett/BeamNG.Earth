@@ -48,12 +48,12 @@
 -- fromOldFrameDir carry what an add-on kept in game coordinates across the last onBeamNGEarthRebased exactly.
 local M = {}
 
-M.MAJOR, M.MINOR = 1, 13
+M.MAJOR, M.MINOR = 1, 14
 local FEATURES = { pose = true, place = true, teleport = true, gps = true, notify = true, events = true, options = true,
   gpsRoute = true, inTunnel = true, weather = true, places = true, buildings = true, speedLimit = true,
   routeGeometry = true, transform = true, routeSteps = true, rebase = true, cachedPlaces = true,
   contentChanged = true, loadedBuildings = true, towns = true, collisionReady = true,
-  groundHeight = true, frameChange = true }
+  groundHeight = true, frameChange = true, surfacePhysics = true }
 local EVENTS = { worldReady = 'onBeamNGEarthWorldReady', teleported = 'onBeamNGEarthTeleported',
   routeArrived = 'onBeamNGEarthRouteArrived', addonOptions = 'onBeamNGEarthAddonOptions',
   waypointReached = 'onBeamNGEarthWaypointReached', rebased = 'onBeamNGEarthRebased',
@@ -198,9 +198,32 @@ function M.weather()
   local m = type(w.current) == 'function' and w.current() or nil
   if type(m) ~= 'table' then return nil end
   local wind = type(m.wind) == 'table' and m.wind or {}
-  return { rain = tonumber(w.rainNow) or 0, snow = tonumber(w.snowNow) or 0, code = tonumber(m.code),
+  local out = { rain = tonumber(w.rainNow) or 0, snow = tonumber(w.snowNow) or 0, code = tonumber(m.code),
     tempC = tonumber(m.slTempC), windMs = tonumber(wind.ms), gustMs = tonumber(wind.gustMs),
     visibilityM = tonumber(m.visM), rainMmH = tonumber(m.rainMmH), snowCmH = tonumber(m.snowCmH) }
+  local phys = type(w.currentSurface) == 'function' and w.currentSurface() or nil
+  if type(phys) == 'table' then
+    out.surface = phys.surface
+    out.grip = tonumber(phys.grip)
+    out.bridgeIce = phys.blackIce == true
+  end
+  return out
+end
+
+-- The live road surface (1.14, has('surfacePhysics')): { surface ('dry', 'wet', 'aquaplaning', 'snow',
+-- 'ice', 'bridge_ice'), grip (0..1), aquaplaning, blackIce, warning, wetness, puddle, snow }, or nil when
+-- not known yet (no weather, or weatherPhysics not loaded).
+function M.surfaceState()
+  local w = mod('weather')
+  local s = w and type(w.currentSurface) == 'function' and w.currentSurface() or nil
+  if type(s) ~= 'table' then
+    local wp = mod('weatherPhysics')
+    s = wp and type(wp.state) == 'function' and wp.state() or nil
+  end
+  if type(s) ~= 'table' then return nil end
+  return { surface = s.surface, grip = tonumber(s.grip), aquaplaning = s.aquaplane == true,
+    blackIce = s.blackIce == true, warning = s.warning, wetness = tonumber(s.wetness),
+    puddle = tonumber(s.puddle), snow = tonumber(s.snow) }
 end
 
 -- lat, lon of the player now (nil before the world is there).
