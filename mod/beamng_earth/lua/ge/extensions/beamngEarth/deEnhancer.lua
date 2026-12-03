@@ -16,9 +16,21 @@ M.DEFAULT_GLOW_NITS = 35
 M.DUSK_GLOW_COLOR = '1 0.82 0.56'
 M.DUSK_SHOP_NITS = 22
 M.DUSK_PYLON_NITS = 34
+M.DUSK_CANOPY_NITS = 26
+M.NIGHT_CANOPY_NITS = 32
 M.DUSK_WIN_NITS = 14
+M.NIGHT_RES_WIN_NITS = 16
+M.DUSK_SUN_ELEV_DEG = 6.0
+M.NIGHT_FULL_ELEV_DEG = -6.0
+M.RESIDENTIAL_LIT_SHARE = 0.38
+M.CANOPY_MATERIALS = {
+  'm_gasstation_tyrannos',
+  'bne_canopy_white', 'bne_canopy_blue', 'bne_canopy_red',
+  'bne_canopy_green', 'bne_canopy_grey', 'bne_canopy_dark',
+}
 local DUSK_SHOP_NITS_STR = tostring(M.DUSK_SHOP_NITS)
 local DUSK_PYLON_NITS_STR = tostring(M.DUSK_PYLON_NITS)
+local DUSK_CANOPY_NITS_STR = tostring(M.DUSK_CANOPY_NITS)
 local DUSK_WIN_NITS_STR = tostring(M.DUSK_WIN_NITS)
 M.CHECK_S = 1.0
 
@@ -34,6 +46,7 @@ local byTile = {}        -- tileKey -> { matName, ... }
 local pendingDel = {}    -- matName -> true
 local savedBldPbr = {}   -- matName -> { field -> origVal_or_false }
 local savedDuskShop = nil
+local savedDuskMats = {} -- matName -> { emissiveFactor, emissiveIntensityNits }
 local duskMatState = {}  -- matName -> true when dusk emissive applied
 local duskActive = false
 local lastDuskCheck = -1e9
@@ -134,6 +147,47 @@ function M.applyStaticOpts(obj, what)
   end
 end
 
+function M.sunElevationDeg()
+  local env = rawget(_G, 'core_environment')
+  if type(env) ~= 'table' or type(env.getTimeOfDay) ~= 'function' then return nil end
+  local ok, tod = pcall(env.getTimeOfDay)
+  if not ok or type(tod) ~= 'table' then return nil end
+  if type(tod.elevation) == 'number' then return tod.elevation end
+  local t = tonumber(tod.time)
+  if not t then return nil end
+  local c = math.cos(2 * math.pi * (t % 1))
+  if c > 1 then c = 1 elseif c < -1 then c = -1 end
+  return math.deg(math.asin(c))
+end
+
+function M.emissiveScale(sunElevDeg, isNight)
+  if sunElevDeg == nil then return isNight and 1.0 or 0.0 end
+  if isNight == false and sunElevDeg < -12.0 then return 0.0 end
+  if isNight == true and sunElevDeg > M.DUSK_SUN_ELEV_DEG then return 1.0 end
+  if sunElevDeg >= M.DUSK_SUN_ELEV_DEG then return 0.0 end
+  if sunElevDeg <= M.NIGHT_FULL_ELEV_DEG then return 1.0 end
+  local t = (M.DUSK_SUN_ELEV_DEG - sunElevDeg) / (M.DUSK_SUN_ELEV_DEG - M.NIGHT_FULL_ELEV_DEG)
+  return math.max(0.0, math.min(1.0, t))
+end
+
+function M.scaledNits(baseNits, scale)
+  local s = tonumber(scale) or 0
+  if s <= 0 then return -1 end
+  return math.max(1, math.floor((tonumber(baseNits) or M.DEFAULT_GLOW_NITS) * s + 0.5))
+end
+
+function M.isResidentialWindowLit(seed, windowIdx, share)
+  local limit = tonumber(share) or M.RESIDENTIAL_LIT_SHARE
+  if limit <= 0 then return false end
+  if limit >= 1 then return true end
+  local s = tostring(seed or 0) .. '|' .. tostring(windowIdx or 0)
+  local h = 2166136261
+  for i = 1, #s do
+    h = (h * 16777619 + s:byte(i)) % 4294967296
+  end
+  return (h / 4294967296) < limit
+end
+
 function M.isDusk(isNight)
   if not M.isEnabled() then return false end
   local env = rawget(_G, 'core_environment')
@@ -196,13 +250,40 @@ local function restoreBldPbr()
   M.pbrActive = false
 end
 
+local function saveAndSetMatGlow(matName, color, nitsStr)
+  local m = scenetree.findObject(matName)
+  if not m then return end
+  if not savedDuskMats[matName] then
+    local ef = m:getField('emissiveFactor', 0)
+    local en = m:getField('emissiveIntensityNits', 0)
+    savedDuskMats[matName] = {
+      emissiveFactor = (ef ~= nil and ef ~= '') and ef or false,
+      emissiveIntensityNits = (en ~= nil and en ~= '') and en or false,
+    }
+  end
+  m:setField('emissiveFactor', 0, color)
+  m:setField('emissiveIntensityNits', 0, nitsStr)
+  pcall(m.flush, m)
+  pcall(m.reload, m)
+end
+
 local function restoreDuskGlow(isNight)
-  if not duskActive and not savedDuskShop and next(duskMatState) == nil then return end
+  if not duskActive and not savedDuskShop and next(savedDuskMats) == nil and next(duskMatState) == nil then return end
   if scenetree and type(scenetree.findObject) == 'function' then
     if savedDuskShop then
       local m = scenetree.findObject('bne_bld_shop')
       if m then
         for k, v in pairs(savedDuskShop) do
+          m:setField(k, 0, v == false and '' or v)
+        end
+        pcall(m.flush, m)
+        pcall(m.reload, m)
+      end
+    end
+    for matName, orig in pairs(savedDuskMats) do
+      local m = scenetree.findObject(matName)
+      if m then
+        for k, v in pairs(orig) do
           m:setField(k, 0, v == false and '' or v)
         end
         pcall(m.flush, m)
@@ -222,6 +303,7 @@ local function restoreDuskGlow(isNight)
     end
   end
   savedDuskShop = nil
+  savedDuskMats = {}
   duskMatState = {}
   duskActive = false
 end
@@ -252,13 +334,18 @@ function M.syncDuskGlow(isNight, force)
       pcall(mShop.flush, mShop)
       pcall(mShop.reload, mShop)
     end
+    saveAndSetMatGlow('bne_bld_facade', M.DUSK_GLOW_COLOR, DUSK_WIN_NITS_STR)
+    for _, cname in ipairs(M.CANOPY_MATERIALS) do
+      saveAndSetMatGlow(cname, M.DUSK_GLOW_COLOR, DUSK_CANOPY_NITS_STR)
+    end
   end
 
   for name, entry in pairs(mats) do
     if entry.emissive and not duskMatState[name] then
       local m = scenetree.findObject(name)
       if m then
-        local nitsStr = name:sub(1, 10) == 'bne_de_fp_' and DUSK_PYLON_NITS_STR or DUSK_SHOP_NITS_STR
+        local nitsStr = name:sub(1, 10) == 'bne_de_fp_' and DUSK_PYLON_NITS_STR
+          or (name:sub(1, 10) == 'bne_de_fc_' and DUSK_CANOPY_NITS_STR or DUSK_SHOP_NITS_STR)
         m:setField('emissiveFactor', 0, M.DUSK_GLOW_COLOR)
         m:setField('emissiveIntensityNits', 0, nitsStr)
         pcall(m.flush, m)
@@ -270,6 +357,37 @@ function M.syncDuskGlow(isNight, force)
 
   duskActive = true
   return true
+end
+
+function M.syncNightGlow(sunElevDeg, isNight)
+  if not scenetree or type(scenetree.findObject) ~= 'function' then return 0 end
+  local scale = M.emissiveScale(sunElevDeg, isNight)
+  local active = M.isEnabled() and next(byTile) ~= nil and scale > 0
+  local updated = 0
+  local function setScaled(name, color, baseNits)
+    local m = scenetree.findObject(name)
+    if not m then return end
+    if active then
+      m:setField('emissiveFactor', 0, color)
+      m:setField('emissiveIntensityNits', 0, tostring(M.scaledNits(baseNits, scale)))
+    else
+      m:setField('emissiveFactor', 0, '0 0 0')
+      m:setField('emissiveIntensityNits', 0, '-1')
+    end
+    pcall(m.flush, m)
+    pcall(m.reload, m)
+    updated = updated + 1
+  end
+  for name, entry in pairs(mats) do
+    if entry.emissive then
+      setScaled(name, entry.glowColor or M.DEFAULT_GLOW_COLOR, entry.nits or M.DEFAULT_GLOW_NITS)
+    end
+  end
+  for _, cname in ipairs(M.CANOPY_MATERIALS) do
+    setScaled(cname, M.DEFAULT_GLOW_COLOR, M.NIGHT_CANOPY_NITS)
+  end
+  setScaled('bne_bld_facade', M.DUSK_GLOW_COLOR, M.NIGHT_RES_WIN_NITS)
+  return updated
 end
 
 function M.syncBuildingMaterials()

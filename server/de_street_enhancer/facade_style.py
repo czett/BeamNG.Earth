@@ -1639,3 +1639,66 @@ def _add_de_roof_details(
             p_xy = c + u * s_p + v * t_p
             p_c = np.array([p_xy[0], p_xy[1], z_p], dtype=np.float64) + sz_norm * 0.06
             _add_box_prism(mesh, p_c, sx_axis, sy_axis, sz_norm, mod_w * 0.5, mod_h * 0.5, 0.025, pv_tok, skip_bottom=True)
+
+
+# --- Phase D2: Warm residential window glow & sun-elevation modulation ---------
+
+DE_RESIDENTIAL_CLASSES = frozenset({
+    "house", "detached", "semidetached_house", "terrace", "residential",
+    "apartments", "bungalow", "cabin", "farm", "farmhouse",
+})
+DE_RESIDENTIAL_LIT_SHARE = 0.38
+DE_RESIDENTIAL_WIN_GLOW_RGB = (1.0, 0.82, 0.56)
+DE_RESIDENTIAL_WIN_MAX_NITS = 16.0
+DE_DUSK_SUN_ELEV_DEG = 6.0
+DE_NIGHT_FULL_ELEV_DEG = -6.0
+
+
+def is_residential_spec(spec) -> bool:
+    """True when `spec` is an enhanced German residential building with windows."""
+    if not is_de_spec(spec) or getattr(spec, "windows", True) is False:
+        return False
+    cls = (getattr(spec, "cls", None) or "").strip().lower()
+    return cls in DE_RESIDENTIAL_CLASSES or (cls in ("yes", "") and not getattr(spec, "shop", False))
+
+
+def residential_window_is_lit(seed, window_index: int = 0, ratio: float = DE_RESIDENTIAL_LIT_SHARE) -> bool:
+    """Deterministic per-window night illumination decision keyed on building seed and window index."""
+    r = float(ratio)
+    if r <= 0.0:
+        return False
+    if r >= 1.0:
+        return True
+    return _h01(seed, "de_win_lit", int(window_index)) < r
+
+
+def residential_window_glow_subset(seed, count: int, ratio: float = DE_RESIDENTIAL_LIT_SHARE) -> tuple[bool, ...]:
+    """Return a deterministic boolean mask of length `count` for residential windows lit after dusk."""
+    n = max(0, int(count))
+    return tuple(residential_window_is_lit(seed, i, ratio) for i in range(n))
+
+
+def sun_elevation_emissive_scale(
+    sun_elev_deg: float,
+    dusk_start_deg: float = DE_DUSK_SUN_ELEV_DEG,
+    night_full_deg: float = DE_NIGHT_FULL_ELEV_DEG,
+) -> float:
+    """Smooth emissive intensity scale in [0.0, 1.0] from sun elevation (degrees above horizon)."""
+    elev = float(sun_elev_deg)
+    if elev >= dusk_start_deg:
+        return 0.0
+    if elev <= night_full_deg:
+        return 1.0
+    span = max(1e-6, float(dusk_start_deg) - float(night_full_deg))
+    return max(0.0, min(1.0, (float(dusk_start_deg) - elev) / span))
+
+
+def residential_window_emissive_nits(
+    sun_elev_deg: float,
+    base_nits: float = DE_RESIDENTIAL_WIN_MAX_NITS,
+) -> float:
+    """Calibrated warm residential window emissive nits by sun elevation (0.0 by day)."""
+    scale = sun_elevation_emissive_scale(sun_elev_deg)
+    if scale <= 0.0:
+        return 0.0
+    return round(float(base_nits) * scale, 3)
