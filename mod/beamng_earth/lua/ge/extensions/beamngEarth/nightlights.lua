@@ -7,6 +7,25 @@
 local M = {}
 
 M.CHECK_S = 1.0
+M.FRAME_BUDGET_MS = 1.5
+
+local function makeFrameTimer()
+  local hpt = rawget(_G, 'HighPerfTimer') or rawget(_G, 'hptimer')
+  if type(hpt) == 'function' then
+    local ok, t = pcall(hpt)
+    if ok and t and type(t.stopAndReset) == 'function' then
+      local acc = 0
+      t:stopAndReset()
+      return function()
+        acc = acc + (tonumber(t:stopAndReset()) or 0)
+        return acc
+      end
+    end
+  end
+  local clk = (os and type(os.clockhp) == 'function') and os.clockhp or os.clock
+  local t0 = clk()
+  return function() return (clk() - t0) * 1000 end
+end
 -- the materials and their night glow (emissive factor, nits: West Coast USA's highrise windows glow at 200)
 M.MATERIALS = {
   bne_fr_house_glass_lit = { '1 0.82 0.60', 60 },
@@ -132,6 +151,9 @@ function M.removeDynamic(name)
   shownMap[name] = nil
 end
 local lastLights = -1e9
+local applyPending = false
+local pendingApplyArgs = nil
+local lightsPending = false
 M.night = nil            -- the state applied (nil: none yet)
 M.duskOrNight = nil      -- true when sun elevation indicates dusk or night (street lamps active)
 M.errors = 0
@@ -191,9 +213,14 @@ end
 
 -- Day / night and the night's step onto the materials, each set (and reloaded) only when its glow or map changes. (By
 -- day a map stays: the glow is off, and the evening's comes back at dusk with the glow.)
-local function apply(night, step, scale)
+local function apply(night, step, scale, elapsed, budgetMs)
+  local timer = elapsed or makeFrameTimer()
+  local budget = budgetMs or M.FRAME_BUDGET_MS
   local effScale = night and (scale or 1.0) or 0.0
+  local updated = 0
+  local hitBudget = false
   local function updateMat(name, glow, useScale)
+    if hitBudget then return end
     local nits = glow[2]
     if night and useScale and effScale > 0 and effScale < 1 then
       nits = math.max(1, math.floor(nits * effScale + 0.5))
@@ -203,6 +230,10 @@ local function apply(night, step, scale)
     local map = night and maps and maps[step] or nil
     if map == (shownMap[name] or (maps and maps[1])) then map = nil end
     if shown[name] ~= want or map then
+      if updated > 0 and timer() >= budget then
+        hitBudget = true
+        return
+      end
       local m = scenetree.findObject(name)
       if m then
         local ok = pcall(function()
@@ -215,9 +246,11 @@ local function apply(night, step, scale)
         if ok then
           shown[name] = want
           if map then shownMap[name] = map end
+          updated = updated + 1
         else
           M.errors = M.errors + 1
         end
+        if timer() >= budget then hitBudget = true end
       end
     end
   end
@@ -226,10 +259,23 @@ local function apply(night, step, scale)
     deEnhMod = (okd and type(deEnh) == 'table') and deEnh or false
   end
   if deEnhMod and type(deEnhMod.syncDuskGlow) == 'function' then
-    deEnhMod.syncDuskGlow(night)
+    deEnhMod.syncDuskGlow(night, nil, budget)
   end
-  for name, glow in pairs(M.MATERIALS) do updateMat(name, glow, false) end
-  for name, glow in pairs(M.DYNAMIC) do updateMat(name, glow, true) end
+  for name, glow in pairs(M.MATERIALS) do
+    if hitBudget then break end
+    updateMat(name, glow, false)
+  end
+  for name, glow in pairs(M.DYNAMIC) do
+    if hitBudget then break end
+    updateMat(name, glow, true)
+  end
+  if hitBudget then
+    applyPending = true
+    pendingApplyArgs = { night = night, step = step, scale = scale }
+    return false
+  end
+  applyPending = false
+  pendingApplyArgs = nil
   if night ~= M.night then
     -- the lamps' far glow (trees.lua's lampglow group, off by day)
     local okt, trees = pcall(require, 'beamngEarth/trees')
@@ -237,6 +283,7 @@ local function apply(night, step, scale)
   end
   M.night = night
   M.nightStep = night and step or nil
+  return true
 end
 
 -- A road tile's furniture rows (roads.lua: { group index, x, y, z, yaw, ... } with its groups): its lenses.
@@ -394,9 +441,20 @@ local function place(e, l)
   e.at = l
 end
 
-local function stepLights(streetOn, tunnelOn)
+local function stepLights(streetOn, tunnelOn, elapsed, budgetMs)
+  local timer = elapsed or makeFrameTimer()
+  local budget = budgetMs or M.FRAME_BUDGET_MS
+  local work = 0
   if not streetOn and not tunnelOn then
-    for _, e in ipairs(pool) do if e.at then place(e, nil) end end
+    for _, e in ipairs(pool) do
+      if e.at then
+        if work > 0 and timer() >= budget then lightsPending = true; return end
+        place(e, nil)
+        work = work + 1
+        if timer() >= budget then lightsPending = true; return end
+      end
+    end
+    lightsPending = false
     return
   end
   local cx, cy, fx, fy = 0, 0, nil, nil
@@ -413,10 +471,13 @@ local function stepLights(streetOn, tunnelOn)
   local want = M.nearest(cx, cy, reach, cap, fx, fy, around, streetOn, tunnelOn)
   local made = 0
   while #pool < #want and made < M.MAKE_PER_STEP do
+    if (work > 0 or made > 0) and timer() >= budget then lightsPending = true; break end
     local id = newLight()
     if not id then M.errors = M.errors + 1; break end
     pool[#pool + 1] = { id = id }
     made = made + 1
+    work = work + 1
+    if timer() >= budget then lightsPending = true; break end
   end
   -- the lights already on a wanted lens stay; the others take the rest
   local keep, free = {}, {}
@@ -427,18 +488,31 @@ local function stepLights(streetOn, tunnelOn)
   end
   for _, l in ipairs(want) do
     if not keep[l] then
+      if work > 0 and timer() >= budget then lightsPending = true; return end
       local e = table.remove(free)
       if not e then break end
       place(e, l)
+      work = work + 1
+      if timer() >= budget then lightsPending = true; return end
     end
   end
-  for _, e in ipairs(free) do if e.at then place(e, nil) end end
+  for _, e in ipairs(free) do
+    if e.at then
+      if work > 0 and timer() >= budget then lightsPending = true; return end
+      place(e, nil)
+      work = work + 1
+      if timer() >= budget then lightsPending = true; return end
+    end
+  end
+  lightsPending = false
 end
 
 -- Every frame (core.lua; cheap: day / night and the night's step looked at every CHECK_S, a material set only when its
 -- glow or map changes, or when it is first found (a material file loaded after a check); the lights every LIGHTS_S).
-function M.update()
-  local now = os.clockhp()
+function M.update(budgetMs)
+  local now = (os and type(os.clockhp) == 'function') and os.clockhp() or os.clock()
+  local timer = makeFrameTimer()
+  local budget = budgetMs or M.FRAME_BUDGET_MS
   if now - lastCheck >= M.CHECK_S then
     lastCheck = now
     local night = M.isNight()
@@ -446,23 +520,30 @@ function M.update()
     M.duskOrNight = duskOrNight
     local scale = M.emissiveScale(M.sunElevationDeg(), night)
     if night ~= nil then
-      apply(night, night and M.step(M.hour()) or nil, scale)
+      apply(night, night and M.step(M.hour()) or nil, scale, timer, budget)
     elseif duskOrNight ~= nil then
-      apply(false, nil, scale)
+      apply(false, nil, scale, timer, budget)
     end
+  elseif applyPending and pendingApplyArgs then
+    apply(pendingApplyArgs.night, pendingApplyArgs.step, pendingApplyArgs.scale, timer, budget)
   end
   local streetOn = (M.duskOrNight == true or M.night == true)
   local tunnelOn = next(tunnelLights) ~= nil
-  if now - lastLights >= M.LIGHTS_S and (streetOn or tunnelOn or #pool > 0) then
-    lastLights = now
-    local ok = pcall(stepLights, streetOn, tunnelOn)
-    if not ok then M.errors = M.errors + 1 end
+  if (now - lastLights >= M.LIGHTS_S or lightsPending) and (streetOn or tunnelOn or #pool > 0) then
+    if applyPending and timer() >= budget then
+      lightsPending = true
+    else
+      lastLights = now
+      local ok = pcall(stepLights, streetOn, tunnelOn, timer, budget)
+      if not ok then M.errors = M.errors + 1 end
+    end
   end
 end
 
 -- A new level or session: the materials are new (applied again at the next check), the lights gone.
 function M.reset()
   M.night, M.duskOrNight, M.nightStep, lastCheck, lastLights, shown, shownMap, M.DYNAMIC = nil, nil, nil, -1e9, -1e9, {}, {}, {}
+  applyPending, pendingApplyArgs, lightsPending = false, nil, false
   for _, e in ipairs(pool) do
     local o = scenetree.findObjectById(e.id)
     if o then o:delete() end

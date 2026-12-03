@@ -57,6 +57,8 @@ on disk at any age (stale-if-error), refreshed through switch() in the backgroun
 "dem" / "bngmt": Mapterhorn's z0-12 elevation tiles repacked (dem.MT_CDN_*, the data repo's dem workflow), the release
 the packs were built from; the server's BNGE_DEM_CDN (a release, or "off") overrides it.
 """
+import contextlib
+import json
 import logging
 import os
 import threading
@@ -65,8 +67,58 @@ import time
 import aerialpacks as aerialpacksmod
 import imagery as imagerymod
 import netfetch
-from mtrelease import release_ok
-import overturepick
+try:
+    from mtrelease import release_ok
+except ImportError:
+    def release_ok(rel):
+        return (isinstance(rel, str) and bool(rel) and rel == rel.strip()
+                and "/" not in rel and "\\" not in rel and ".." not in rel)
+try:
+    import overturepick
+except ImportError:
+    class _FallbackOverturePick:
+        SWITCH_URL = os.environ.get(
+            "BNGE_CDN_SWITCH",
+            "https://raw.githubusercontent.com/TecnaGamer/BeamNG.Earth-data/main/cdn.json",
+        )
+        SWITCH_TTL_S = 3600.0
+        SWITCH_MAX_BYTES = 262144
+
+        @staticmethod
+        def read_switch_file(path):
+            try:
+                if os.path.getsize(path) > _FallbackOverturePick.SWITCH_MAX_BYTES:
+                    return None
+                with open(path, "r", encoding="utf-8") as fh:
+                    doc = json.load(fh)
+                return doc if isinstance(doc, dict) else None
+            except (OSError, ValueError):
+                return None
+
+        @staticmethod
+        def get_switch(fetch_fn):
+            body = fetch_fn(_FallbackOverturePick.SWITCH_URL)
+            if isinstance(body, (bytes, bytearray)) and len(body) > _FallbackOverturePick.SWITCH_MAX_BYTES:
+                return None
+            doc = json.loads(body)
+            return doc if isinstance(doc, dict) else None
+
+        @staticmethod
+        def keep_switch(path, doc):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = f"{path}.tmp.{os.getpid()}.{threading.get_ident()}"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(doc, fh)
+            os.replace(tmp, path)
+
+        @staticmethod
+        def radar_clouds(doc):
+            if not isinstance(doc, dict):
+                return False
+            radar = doc.get("radar")
+            return isinstance(radar, dict) and radar.get("clouds") is True
+
+    overturepick = _FallbackOverturePick()
 
 log = logging.getLogger("earthd.cdn")
 
@@ -80,7 +132,52 @@ S2_FINE = "bngs2fine"       # its tiles enlarged for the finer views: right afte
 BEFORE = "usgs"             # the chain position: ahead of this source (after the regional and NAIP ones)
 
 
-_refresh = {"lock": threading.Lock(), "backoff": netfetch.Backoff(SWITCH_TTL_S / 6, SWITCH_TTL_S)}
+class _FallbackBackoff:
+    def __init__(self, base_s, max_s):
+        self._base = base_s
+        self._max = max_s
+        self._delay = 0.0
+        self._next = 0.0
+
+    def due(self, now):
+        return now >= self._next
+
+    def ok(self):
+        self._delay = 0.0
+        self._next = 0.0
+
+    def fail(self, now):
+        self._delay = self._base if self._delay <= 0 else min(self._max, self._delay * 2)
+        self._next = now + self._delay
+
+
+class _NeverCancelled(BaseException):
+    pass
+
+
+_Backoff = getattr(netfetch, "Backoff", _FallbackBackoff)
+_request_lock = getattr(netfetch, "request_lock", lambda lock: lock)
+_stale_ok = getattr(netfetch, "stale_ok", lambda *_args, **_kw: contextlib.nullcontext())
+_RequestCancelled = getattr(netfetch, "RequestCancelled", _NeverCancelled)
+
+
+def _refresh_failed(log_obj, backoff, now, what, exc):
+    fn = getattr(netfetch, "refresh_failed", None)
+    if fn is not None:
+        return fn(log_obj, backoff, now, what, exc)
+    if hasattr(backoff, "fail"):
+        backoff.fail(now)
+    log_obj.info("%s (%s: %s)", what, type(exc).__name__, exc)
+
+
+def _fetch_switch(fetcher, url):
+    try:
+        return fetcher.get(url, kind="demand", max_bytes=overturepick.SWITCH_MAX_BYTES).body
+    except TypeError:
+        return fetcher.get(url, kind="demand").body
+
+
+_refresh = {"lock": threading.Lock(), "backoff": _Backoff(SWITCH_TTL_S / 6, SWITCH_TTL_S)}
 
 
 def switch(fetcher, cache_dir):
@@ -96,25 +193,24 @@ def switch(fetcher, cache_dir):
     if doc is not None:
         return doc
     old = overturepick.read_switch_file(path)
-    with netfetch.request_lock(_refresh["lock"]):
+    with _request_lock(_refresh["lock"]):
         backoff = _refresh["backoff"]
         if old is not None and not backoff.due(time.monotonic()):
             return old
         try:
             # (no more than SWITCH_MAX_BYTES read, on the wire and decoded: netfetch.TooLarge)
-            with netfetch.stale_ok(old is not None):
-                doc = overturepick.get_switch(
-                    lambda url: fetcher.get(url, kind="demand", max_bytes=overturepick.SWITCH_MAX_BYTES).body)
+            with _stale_ok(old is not None):
+                doc = overturepick.get_switch(lambda url: _fetch_switch(fetcher, url))
             if doc is None:
                 raise ValueError(f"not an object of at most {overturepick.SWITCH_MAX_BYTES} bytes")
             overturepick.keep_switch(path, doc)     # (whole, a writer-unique name: the app's pick writes it too)
             backoff.ok()
             return doc
-        except netfetch.RequestCancelled:
+        except _RequestCancelled:
             raise
         except Exception as e:          # (offline, not there yet: the copy on disk, else the original sources)
             if old is not None:
-                netfetch.refresh_failed(log, backoff, time.monotonic(), "cdn: the switch file", e)
+                _refresh_failed(log, backoff, time.monotonic(), "cdn: the switch file", e)
                 return old
             log.info("cdn: no switch file (%s: %s): off", type(e).__name__, e)
             return {}

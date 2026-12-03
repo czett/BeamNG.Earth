@@ -613,6 +613,7 @@ end
 M.MAX_MICRO_PROP_M = 420
 M.MAX_SKYLINE_M = 2500
 M.MICRO_GRID_M = 128
+M.MICRO_ACTIVATE_BUDGET_MS = 1.5
 
 M.MICRO_PROP_GROUPS = {
   fence = true, chainlink = true, sub_fence = true,
@@ -711,7 +712,21 @@ local MATERIALS = {
 }
 
 local stopwatch = require('beamngEarth/stopwatch')
-M.clock = stopwatch.new      -- the tree frame's clock (FRAME_MS; tests: their own)
+M.clock = function()          -- the tree frame's clock (FRAME_MS; tests: their own)
+  local hpt = rawget(_G, 'HighPerfTimer')
+  if type(hpt) == 'function' then
+    local ok, t = pcall(hpt)
+    if ok and t and type(t.stopAndReset) == 'function' then
+      local acc = 0
+      t:stopAndReset()
+      return function()
+        acc = acc + (tonumber(t:stopAndReset()) or 0)
+        return acc
+      end
+    end
+  end
+  return stopwatch.new()
+end
 local tiles = {}        -- key "a:tx_ty" -> { anchor, cx, cy, f (flat items), s (stride), n, made = { i -> item }, shown }
 -- ... their keys in an array too (key -> its index in tileAt), for the tree passes' loops over every tile: a numeric
 -- loop is compiled, pairs() runs in LuaJIT's interpreter (5,500 tiles: most of a pass, 2026-11-02). setTile keeps both.
@@ -1849,13 +1864,17 @@ end
 -- Spatial-hash eviction/reactivation for micro-prop-only tiles beyond MAX_MICRO_PROP_M (420 m).
 -- Evicted tiles are removed from tileList immediately so leaving a town drops all micro-prop
 -- per-frame iteration overhead while retaining tile data in the spatial hash if the player returns.
-local function evictAndActivateMicroGrid(px, py, vx, vy)
+local function evictAndActivateMicroGrid(px, py, vx, vy, elapsed, budgetMs)
   if not px or not py then return 0, 0 end
   local maxR = M.MAX_MICRO_PROP_M
   local evicted, activated = 0, 0
   -- 1) Evict any active microOnly tile that moved beyond MAX_MICRO_PROP_M
   for key, _ in pairs(microTileSet) do
     if not evictedMicroTiles[key] then
+      if evicted > 0 and elapsed and budgetMs and elapsed() > budgetMs then
+        dirty = true
+        return evicted, activated
+      end
       local t = tiles[key]
       if t and not t.drop then
         local d = tileBoxDistXY(px, py, t)
@@ -1891,6 +1910,10 @@ local function evictAndActivateMicroGrid(px, py, vx, vy)
         if bucket then
           for key, _ in pairs(bucket) do
             if evictedMicroTiles[key] then
+              if activated > 0 and elapsed and budgetMs and elapsed() > budgetMs then
+                dirty = true
+                return true
+              end
               local t = tiles[key]
               if t and not t.drop then
                 local d = tileBoxDistXY(px, py, t)
@@ -1908,8 +1931,9 @@ local function evictAndActivateMicroGrid(px, py, vx, vy)
         end
       end
     end
+    return false
   end
-  scanAround(px, py)
+  if scanAround(px, py) then return evicted, activated end
   if vx and vy then scanAround(vx, vy) end
   return evicted, activated
 end
@@ -1977,7 +2001,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
   if not barrierOnly then
     releaseGhosts(anchorId, player)
     if player and next(microTileSet) ~= nil then
-      evictAndActivateMicroGrid(player.x, player.y, view and view.x, view and view.y)
+      evictAndActivateMicroGrid(player.x, player.y, view and view.x, view and view.y, elapsed, math.min(limit, M.MICRO_ACTIVATE_BUDGET_MS))
     end
   end
   bandCapsUpdate()
@@ -2166,6 +2190,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
       goto nexttile
     end
     if want ~= t.shown or band ~= t.band or near ~= t.near or t.pending then
+      if elapsed() > tileLimit then dirty = true; finish(); return end
       if not isBar and rowsScanned > treeRowCap then dirty = true; finish(); return end   -- (its pass in a later frame: pending kept)
       t.pending = false
       local scan = t.scan
