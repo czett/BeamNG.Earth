@@ -1365,3 +1365,183 @@ def place_residential_yards(
     else:
         zs = zs_all[:n_cleared]
     return fences._forest_rows(cleared, zs)
+
+
+URBAN_DRAIN_CLASSES = frozenset({
+    "residential", "tertiary", "secondary", "living_street", "unclassified", "primary",
+})
+CURB_GULLY_SPACING_M = 36.0
+MANHOLE_SPACING_M = 55.0
+DRAIN_MATERIAL = "m_metal_grid_drain"
+GULLY_WIDTH_M = 0.45
+GULLY_LENGTH_M = 0.55
+GULLY_HEIGHT_M = 0.024
+MANHOLE_RADIUS_M = 0.32
+MANHOLE_HEIGHT_M = 0.020
+
+
+def plan_curb_drains_and_manholes(
+    near_roads: list,
+    box: tuple[float, float, float, float],
+    frame=None,
+    ground=None,
+    level: str = "medium",
+    fast_pass: bool = False,
+) -> dict[str, list[dict]]:
+    """Plan JSON-serializable urban curb gully grates and road manhole covers for `TileDiskCache`.
+
+    Places instanced curb storm drains along both curb gutters and manhole covers along the
+    carriageway of urban built roads (`residential`, `tertiary`, `secondary`, `living_street`, etc.).
+    """
+    out: dict[str, list[dict]] = {"gullies": [], "manholes": []}
+    if fast_pass or not near_roads:
+        return out
+
+    x0, y0, x1, y1 = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
+    cand_gullies: list[dict] = []
+    cand_manholes: list[dict] = []
+
+    for item in near_roads:
+        fid, sp, pts_raw = item[0], item[1], item[2]
+        cls = str(getattr(sp, "cls", "") or "").lower()
+        kind = str(getattr(sp, "kind", "paved") or "paved").lower()
+        if cls not in URBAN_DRAIN_CLASSES or kind not in ("paved", "cobble"):
+            continue
+        pts = _finite_2d(pts_raw)
+        if pts is None:
+            continue
+        seg = np.diff(pts, axis=0)
+        seg_l = np.hypot(seg[:, 0], seg[:, 1])
+        keep = seg_l > 1e-6
+        if not keep.any():
+            continue
+        cum = np.r_[0.0, np.cumsum(seg_l)]
+        total = float(cum[-1])
+        if total < 10.0:
+            continue
+
+        hw = max(1.8, float(getattr(sp, "width", 6.0) or 6.0) * 0.5)
+        curb_off = max(0.8, hw - 0.28)
+        gully_step = CURB_GULLY_SPACING_M if level != "low" else CURB_GULLY_SPACING_M * 1.5
+
+        def _sample_s(s_val: float) -> tuple[float, float, float, float]:
+            k = int(np.clip(np.searchsorted(cum, s_val, side="right") - 1, 0, len(seg) - 1))
+            sl = max(float(seg_l[k]), 1e-9)
+            f = float(np.clip((s_val - float(cum[k])) / sl, 0.0, 1.0))
+            p = pts[k] + f * seg[k]
+            t = seg[k] / sl
+            return float(p[0]), float(p[1]), float(t[0]), float(t[1])
+
+        s_pos = 6.0
+        while s_pos <= total - 4.0:
+            cx, cy, tx, ty = _sample_s(s_pos)
+            rx, ry = ty, -tx
+            for side, sign in (("right", 1.0), ("left", -1.0)):
+                gx = cx + rx * (sign * curb_off)
+                gy = cy + ry * (sign * curb_off)
+                if x0 <= gx < x1 and y0 <= gy < y1:
+                    cand_gullies.append({
+                        "kind": "curb_gully",
+                        "fid": str(fid),
+                        "cls": cls,
+                        "side": side,
+                        "x": round(gx, 3),
+                        "y": round(gy, 3),
+                        "tx": round(tx, 5),
+                        "ty": round(ty, 5),
+                        "w": GULLY_WIDTH_M,
+                        "l": GULLY_LENGTH_M,
+                    })
+            s_pos += gully_step
+
+        if level != "low":
+            lat_bias = 0.0 if _hash01("mh", str(fid)) < 0.5 else (0.25 * hw if _hash01("mhs", str(fid)) < 0.5 else -0.25 * hw)
+            s_mh = 14.0
+            while s_mh <= total - 8.0:
+                cx, cy, tx, ty = _sample_s(s_mh)
+                rx, ry = ty, -tx
+                mx = cx + rx * lat_bias
+                my = cy + ry * lat_bias
+                if x0 <= mx < x1 and y0 <= my < y1:
+                    cand_manholes.append({
+                        "kind": "manhole_cover",
+                        "fid": str(fid),
+                        "cls": cls,
+                        "x": round(mx, 3),
+                        "y": round(my, 3),
+                        "tx": round(tx, 5),
+                        "ty": round(ty, 5),
+                        "r": MANHOLE_RADIUS_M,
+                    })
+                s_mh += MANHOLE_SPACING_M
+
+    all_items = cand_gullies + cand_manholes
+    if not all_items:
+        return out
+    xs = np.array([it["x"] for it in all_items], dtype=np.float64)
+    ys = np.array([it["y"] for it in all_items], dtype=np.float64)
+    zs = _sample_ground(ground, xs, ys, fallback=0.0)
+    for idx, it in enumerate(all_items):
+        it["z"] = round(float(zs[idx]), 3)
+    out["gullies"] = cand_gullies
+    out["manholes"] = cand_manholes
+    return out
+
+
+def bake_curb_drains_and_manholes(
+    mb: _MeshBuilder,
+    drain_plan: dict[str, list[dict]] | None,
+    gully_mat_idx: int = 0,
+    manhole_mat_idx: int = 0,
+) -> int:
+    """Bake planned curb gullies and manhole covers into `_MeshBuilder` `mb`."""
+    if not drain_plan:
+        return 0
+    count = 0
+    axis_z = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    for g in drain_plan.get("gullies") or ():
+        tx, ty = float(g.get("tx", 1.0)), float(g.get("ty", 0.0))
+        axis_x = np.array([tx, ty, 0.0], dtype=np.float64)
+        axis_y = np.array([ty, -tx, 0.0], dtype=np.float64)
+        center = np.array([float(g["x"]), float(g["y"]), float(g.get("z", 0.0)) + 0.004], dtype=np.float64)
+        mb.add_box(
+            center=center,
+            axis_x=axis_x,
+            axis_y=axis_y,
+            axis_z=axis_z,
+            hx=float(g.get("l", GULLY_LENGTH_M)) * 0.5,
+            hy=float(g.get("w", GULLY_WIDTH_M)) * 0.5,
+            hz=GULLY_HEIGHT_M * 0.5,
+            front_uv=(0.0, 0.0, 1.0, 1.0),
+            back_uv=(0.0, 0.0, 1.0, 1.0),
+            body_mat=gully_mat_idx,
+            face_mat=gully_mat_idx,
+        )
+        count += 1
+    for m in drain_plan.get("manholes") or ():
+        z0 = float(m.get("z", 0.0)) - 0.004
+        mb.add_post(
+            xy=(float(m["x"]), float(m["y"])),
+            z0=z0,
+            z1=z0 + MANHOLE_HEIGHT_M,
+            radius=float(m.get("r", MANHOLE_RADIUS_M)),
+            mat_idx=manhole_mat_idx,
+            sides=10,
+        )
+        count += 1
+    return count
+
+
+def encode_curb_drains_mesh(
+    drain_plan: dict[str, list[dict]] | None,
+    origin: tuple[float, float, float],
+) -> bytes | None:
+    """Encode instanced curb gullies and manhole covers into a batched CDAE mesh."""
+    if not drain_plan or (not drain_plan.get("gullies") and not drain_plan.get("manholes")):
+        return None
+    mb = _MeshBuilder([DRAIN_MATERIAL, METAL_MATERIAL], origin=origin)
+    if bake_curb_drains_and_manholes(mb, drain_plan, gully_mat_idx=0, manhole_mat_idx=1) == 0 or mb.empty():
+        return None
+    r_all = mb.bounding_radius()
+    min_visible_px = max(25.0, min(3000.0, 3500.0 * r_all / 160.0))
+    return mb.encode(min_visible_px=min_visible_px)

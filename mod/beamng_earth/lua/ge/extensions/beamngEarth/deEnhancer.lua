@@ -34,11 +34,11 @@ local DUSK_CANOPY_NITS_STR = tostring(M.DUSK_CANOPY_NITS)
 local DUSK_WIN_NITS_STR = tostring(M.DUSK_WIN_NITS)
 M.CHECK_S = 1.0
 
-M.NO_SHADOW_WHATS = { destreets = true, deshops = true }
+M.NO_SHADOW_WHATS = { destreets = true, deshops = true, curb_drains = true }
 M.CULL_DIST = {
-  low = { deshops = 85, destreets = 135, hedge = 0 },
-  medium = { deshops = 95, destreets = 160, hedge = 160 },
-  high = { deshops = 120, destreets = 185, hedge = 180 },
+  low = { deshops = 85, destreets = 135, hedge = 0, curb_drains = 120 },
+  medium = { deshops = 95, destreets = 160, hedge = 160, curb_drains = 160 },
+  high = { deshops = 120, destreets = 185, hedge = 180, curb_drains = 200 },
 }
 
 local mats = {}          -- matName -> { refs, texture, emissive, glowColor, nits }

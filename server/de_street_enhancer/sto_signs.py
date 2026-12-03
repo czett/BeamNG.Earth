@@ -228,6 +228,72 @@ def _collect_existing_osm(md, frame, box: tuple[float, float, float, float]):
     return existing_signs, noexit_fids, noexit_pts, crossings, zebra_pts
 
 
+def _collect_stop_and_signal_nodes(
+    md, frame, box: tuple[float, float, float, float]
+) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Collect `(e, n)` positions of `highway=traffic_signals` and `highway=stop` / `DE:206` nodes around `box`."""
+    signal_pts: list[np.ndarray] = []
+    stop_pts: list[np.ndarray] = []
+    seen_sig: set[tuple[int, int]] = set()
+    seen_stop: set[tuple[int, int]] = set()
+    if md is None or frame is None:
+        return signal_pts, stop_pts
+
+    def _classify(tags: dict, cls_v: str = "") -> tuple[bool, bool]:
+        hw = str((tags or {}).get("highway", "")).lower()
+        ts = str((tags or {}).get("traffic_sign", "")).upper()
+        is_sig = hw == "traffic_signals" or cls_v == "traffic_signals"
+        is_stop = hw == "stop" or cls_v == "stop" or "DE:206" in ts or "STOP" in ts.split(",")
+        return is_sig, is_stop
+
+    for cell_key in _bbox_cells(frame, box):
+        r_feats = _cell_layer(md, cell_key, "roads")
+        if r_feats is not None and len(r_feats):
+            for lo, la, tags in list(railtags.sign_nodes(r_feats)) + list(r_feats.__dict__.get("_rail_nodes", ()) or ()):
+                is_sig, is_stop = _classify(tags or {})
+                if not (is_sig or is_stop):
+                    continue
+                e, n, _ = frame.geodetic_to_enu(float(la), float(lo), 0.0)
+                px, py = float(e), float(n)
+                k = (round(px), round(py))
+                if is_sig and k not in seen_sig:
+                    seen_sig.add(k)
+                    signal_pts.append(np.array([px, py], dtype=np.float64))
+                if is_stop and k not in seen_stop:
+                    seen_stop.add(k)
+                    stop_pts.append(np.array([px, py], dtype=np.float64))
+
+        i_feats = _cell_layer(md, cell_key, "infrastructure")
+        if i_feats is not None and len(i_feats):
+            attrs = getattr(i_feats, "attrs", {}) or {}
+            cls_col = attrs.get("class")
+            tags_col = attrs.get("tags")
+            for i in range(len(i_feats)):
+                cls_v = str(cls_col[i] or "").lower() if cls_col is not None else ""
+                tags = _parse_tags(tags_col[i] if tags_col is not None else None)
+                is_sig, is_stop = _classify(tags, cls_v)
+                if not (is_sig or is_stop):
+                    continue
+                parts = i_feats.parts(i)
+                if not parts or not parts[0] or len(parts[0][0]) < 1:
+                    continue
+                e, n = mapgeom.enu_xy(i_feats, frame, np.asarray(parts[0][0], dtype=np.float64))
+                if len(e) == 0:
+                    continue
+                px, py = float(np.mean(e)), float(np.mean(n))
+                if not (math.isfinite(px) and math.isfinite(py)):
+                    continue
+                k = (round(px), round(py))
+                if is_sig and k not in seen_sig:
+                    seen_sig.add(k)
+                    signal_pts.append(np.array([px, py], dtype=np.float64))
+                if is_stop and k not in seen_stop:
+                    seen_stop.add(k)
+                    stop_pts.append(np.array([px, py], dtype=np.float64))
+
+    return signal_pts, stop_pts
+
+
 def _has_nearby_osm(existing_signs: list[tuple[float, float, set[str]]], x: float, y: float, code: str) -> bool:
     base = code.split("-")[0]
     for ex, ey, codes in existing_signs:
@@ -877,11 +943,16 @@ def _turn_arrow_polyline(cx: float, cy: float, cz: float, tx: float, ty: float, 
     right = np.array([ty, -tx], dtype=np.float64)
     p0 = np.array([cx - fwd[0] * 1.4, cy - fwd[1] * 1.4], dtype=np.float64)
     p1 = np.array([cx + fwd[0] * 0.4, cy + fwd[1] * 0.4], dtype=np.float64)
-    if "left" in turn_tok:
-        tip = p1 + fwd * 0.7 - right * (0.9 if "slight" not in turn_tok else 0.5)
-    elif "right" in turn_tok:
-        tip = p1 + fwd * 0.7 + right * (0.9 if "slight" not in turn_tok else 0.5)
-    elif "reverse" in turn_tok:
+    tok = str(turn_tok).strip().lower()
+    if "merge_to_left" in tok:
+        tip = p1 + fwd * 0.45 - right * 1.1
+    elif "merge_to_right" in tok:
+        tip = p1 + fwd * 0.45 + right * 1.1
+    elif "left" in tok:
+        tip = p1 + fwd * (0.5 if "sharp" in tok else 0.7) - right * (0.5 if "slight" in tok else 1.1 if "sharp" in tok else 0.9)
+    elif "right" in tok:
+        tip = p1 + fwd * (0.5 if "sharp" in tok else 0.7) + right * (0.5 if "slight" in tok else 1.1 if "sharp" in tok else 0.9)
+    elif "reverse" in tok:
         tip = p1 - fwd * 0.8 - right * 0.7
     else:
         tip = p1 + fwd * 1.1
@@ -900,10 +971,12 @@ def plan_road_markings(
     ground=None,
     zebra_pts: list[np.ndarray] | None = None,
     turn_lanes: dict[str, str] | None = None,
+    signal_pts: list[np.ndarray] | None = None,
+    stop_pts: list[np.ndarray] | None = None,
     level: str = "medium",
     fast_pass: bool = False,
 ) -> list[dict]:
-    """Plan painted zebra crosswalk stripes (`crossing=zebra`) and `turn:lanes=*` bay markings."""
+    """Plan painted zebra crosswalk stripes (`crossing=zebra`), `turn:lanes=*` bay markings, and `Haltelinie` stop lines."""
     if fast_pass or not near_roads or frame is None:
         return []
     if not _box_in_germany(frame, box):
@@ -961,11 +1034,23 @@ def plan_road_markings(
                 "n": [[float(p0[0]), float(p0[1]), cz], [float(p1[0]), float(p1[1]), cz]],
             })
 
-    # 2. Turn-lane bay markings (`turn:lanes=*`)
-    tl_map: dict[str, tuple[str, str]] = {}
+    # 2. Turn-lane bay markings (`turn:lanes=*`, `turn:lanes:forward=*`, `turn:lanes:backward=*`)
+    tl_map: dict[str, list[tuple[str, str, bool]]] = {}
     if turn_lanes:
         for fid, val in turn_lanes.items():
-            tl_map[str(fid)] = (str(val), "fwd")
+            key = str(fid)
+            if isinstance(val, dict):
+                lst = []
+                if val.get("forward"):
+                    lst.append((str(val["forward"]), "fwd", True))
+                if val.get("backward"):
+                    lst.append((str(val["backward"]), "rev", True))
+                if val.get("both"):
+                    lst.append((str(val["both"]), "fwd", False))
+                if lst:
+                    tl_map[key] = lst
+            else:
+                tl_map[key] = [(str(val), "fwd", False)]
     if md is not None:
         for cell_key in _bbox_cells(frame, box, margin_m=40.0):
             r_feats = _cell_layer(md, cell_key, "roads")
@@ -978,54 +1063,125 @@ def plan_road_markings(
                 continue
             for i in range(len(r_feats)):
                 tags = _parse_tags(tags_col[i])
-                tl = tags.get("turn:lanes:forward") or tags.get("turn:lanes")
-                if tl:
-                    tl_map[str(ids[i])] = (str(tl), "fwd")
-                elif tags.get("turn:lanes:backward"):
-                    tl_map[str(ids[i])] = (str(tags["turn:lanes:backward"]), "rev")
+                entries_for_id: list[tuple[str, str, bool]] = []
+                if tags.get("turn:lanes:forward"):
+                    entries_for_id.append((str(tags["turn:lanes:forward"]), "fwd", True))
+                if tags.get("turn:lanes:backward"):
+                    entries_for_id.append((str(tags["turn:lanes:backward"]), "rev", True))
+                if not entries_for_id and tags.get("turn:lanes"):
+                    entries_for_id.append((str(tags["turn:lanes"]), "fwd", False))
+                if entries_for_id:
+                    tl_map[str(ids[i])] = entries_for_id
 
     for fid, sp, pts, seg, seg_l, cum, total in entries:
-        entry = tl_map.get(fid)
-        if entry is None:
+        dir_entries = tl_map.get(fid)
+        if not dir_entries:
             raw_tl = getattr(sp, "turn_lanes", None)
             if not raw_tl:
                 continue
-            entry = (str(raw_tl), "fwd")
-        tl_str, direction = entry
-        lanes = [ln.strip().lower() for ln in tl_str.split("|")]
-        n_lanes = len(lanes)
-        if n_lanes == 0 or total < 12.0:
+            dir_entries = [(str(raw_tl), "fwd", False)]
+        if total < 12.0:
             continue
         hw = float(getattr(sp, "width", 6.5) or 6.5) * 0.5
-        lane_w = (2.0 * hw) / n_lanes
-        s_at = max(6.0, total - 18.0) if direction == "fwd" else min(total - 6.0, 18.0)
-        pos, tang = _sample_along(pts, seg, seg_l, cum, s_at)
-        travel = tang if direction == "fwd" else -tang
-        right_n = np.array([travel[1], -travel[0]], dtype=np.float64)
-        for li, tok in enumerate(lanes):
-            if not tok or tok == "none":
+        is_oneway = bool(getattr(sp, "oneway", False))
+        for tl_str, direction, split_dir in dir_entries:
+            lanes = [ln.strip().lower() for ln in tl_str.split("|")]
+            n_lanes = len(lanes)
+            if n_lanes == 0:
                 continue
-            lat_o = -hw + (li + 0.5) * lane_w
-            apos = pos + right_n * lat_o
-            ax, ay = float(apos[0]), float(apos[1])
-            if not _in_box(box, ax, ay) or not germany.de_at(frame, ax, ay)[0]:
+            use_half = split_dir and not is_oneway
+            span_w = hw if use_half else (2.0 * hw)
+            lane_w = span_w / n_lanes
+            lat_start = 0.0 if use_half else -hw
+            s_at = max(6.0, total - 18.0) if direction == "fwd" else min(total - 6.0, 18.0)
+            pos, tang = _sample_along(pts, seg, seg_l, cum, s_at)
+            travel = tang if direction == "fwd" else -tang
+            right_n = np.array([travel[1], -travel[0]], dtype=np.float64)
+            for li, tok in enumerate(lanes):
+                if not tok or tok == "none":
+                    continue
+                lat_o = lat_start + (li + 0.5) * lane_w
+                apos = pos + right_n * lat_o
+                ax, ay = float(apos[0]), float(apos[1])
+                if not _in_box(box, ax, ay) or not germany.de_at(frame, ax, ay)[0]:
+                    continue
+                az = _sample_z(ground, ax, ay)
+                markings.append({
+                    "kind": "turn_arrow",
+                    "color": "white",
+                    "turn": tok,
+                    "direction": direction,
+                    "lane_idx": li,
+                    "n_lanes": n_lanes,
+                    "x": ax,
+                    "y": ay,
+                    "z": az,
+                    "tx": float(travel[0]),
+                    "ty": float(travel[1]),
+                    "yaw_deg": _bearing_deg(float(travel[0]), float(travel[1])),
+                    "w": 0.25,
+                    "n": _turn_arrow_polyline(ax, ay, az, float(travel[0]), float(travel[1]), tok),
+                })
+
+    # 3. Stop lines (`Haltelinie`, StVO Z 294) ahead of traffic signals & DE:206 stop signs
+    if signal_pts is None or stop_pts is None:
+        osm_sig, osm_stop = _collect_stop_and_signal_nodes(md, frame, box)
+        if signal_pts is None:
+            signal_pts = osm_sig
+        if stop_pts is None:
+            stop_pts = osm_stop
+
+    stop_cands = [(pt, "traffic_signals") for pt in (signal_pts or ())] + [(pt, "stop") for pt in (stop_pts or ())]
+    placed_stops: list[tuple[float, float]] = []
+    for spt, reason in stop_cands:
+        px, py = float(spt[0]), float(spt[1])
+        best = None
+        best_d = 12.0
+        for fid, sp, pts, seg, seg_l, cum, total in entries:
+            if getattr(sp, "cls", "") in ("motorway", "motorway_link", "trunk", "trunk_link"):
                 continue
-            az = _sample_z(ground, ax, ay)
-            markings.append({
-                "kind": "turn_arrow",
-                "color": "white",
-                "turn": tok,
-                "lane_idx": li,
-                "n_lanes": n_lanes,
-                "x": ax,
-                "y": ay,
-                "z": az,
-                "tx": float(travel[0]),
-                "ty": float(travel[1]),
-                "yaw_deg": _bearing_deg(float(travel[0]), float(travel[1])),
-                "w": 0.25,
-                "n": _turn_arrow_polyline(ax, ay, az, float(travel[0]), float(travel[1]), tok),
-            })
+            a = pts[:-1]
+            l2 = np.maximum((seg * seg).sum(1), 1e-12)
+            t = np.clip(((px - a[:, 0]) * seg[:, 0] + (py - a[:, 1]) * seg[:, 1]) / l2, 0.0, 1.0)
+            q = a + t[:, None] * seg
+            dist = np.hypot(px - q[:, 0], py - q[:, 1])
+            k = int(np.argmin(dist))
+            if float(dist[k]) < best_d:
+                best_d = float(dist[k])
+                s_hit = float(cum[k]) + float(t[k]) * float(seg_l[k])
+                best = (sp, pts, seg, seg_l, cum, total, s_hit)
+        if best is None:
+            continue
+        sp, pts, seg, seg_l, cum, total, s_hit = best
+        s_stop = max(0.5, s_hit - 1.5)
+        pos, tang = _sample_along(pts, seg, seg_l, cum, s_stop)
+        sx, sy = float(pos[0]), float(pos[1])
+        if not _in_box(box, sx, sy) or not germany.de_at(frame, sx, sy)[0]:
+            continue
+        if any((sx - ox) ** 2 + (sy - oy) ** 2 < 9.0 for ox, oy in placed_stops):
+            continue
+        placed_stops.append((sx, sy))
+        hw = float(getattr(sp, "width", 6.0) or 6.0) * 0.5
+        right_n = np.array([tang[1], -tang[0]], dtype=np.float64)
+        is_oneway = bool(getattr(sp, "oneway", False))
+        lo = -(hw - 0.25) if is_oneway else 0.10
+        hi = max(lo + 0.8, hw - 0.25)
+        p0 = pos + right_n * lo
+        p1 = pos + right_n * hi
+        mid = 0.5 * (p0 + p1)
+        cz = _sample_z(ground, float(mid[0]), float(mid[1]))
+        markings.append({
+            "kind": "stop_line",
+            "reason": reason,
+            "color": "white",
+            "w": 0.50,
+            "x": float(mid[0]),
+            "y": float(mid[1]),
+            "z": cz,
+            "tx": float(tang[0]),
+            "ty": float(tang[1]),
+            "n": [[float(p0[0]), float(p0[1]), cz], [float(p1[0]), float(p1[1]), cz]],
+        })
 
     return markings
 

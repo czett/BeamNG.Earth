@@ -352,6 +352,26 @@ function M.evictMicroTiles(px, py)
   local evicted, activated = 0, 0
 
   -- 1) Evict active micro-tiles beyond MAX_MICRO_PROP_M + halfTile
+  local MICRO_PROP_WHATS = { 'destreets', 'deshops', 'curb_drains' }
+
+local function updateMicroVisibility(t, d2, halfTile, deEnh, forceHide)
+  for _, w in ipairs(MICRO_PROP_WHATS) do
+    local id = t[w]
+    if id then
+      local hide = forceHide
+      if not hide then
+        local lim = math.min(deEnh.cullDistance(w) or 160, M.MAX_MICRO_PROP_M) + halfTile
+        hide = d2 > lim * lim
+      end
+      local hk = '_' .. w .. 'Hidden'
+      if t[hk] ~= hide then
+        local o = scenetree.findObjectById(id)
+        if o then o:setHidden(hide) end
+        t[hk] = hide
+      end
+    end
+  end
+end
   local toEvict = nil
   for key in pairs(activeMicroTiles) do
     local t = tiles[key]
@@ -362,33 +382,11 @@ function M.evictMicroTiles(px, py)
       local dx, dy = px - t.cx, py - t.cy
       local d2 = dx * dx + dy * dy
       if d2 > maxR2 then
-        for _, w in ipairs({ 'destreets', 'deshops' }) do
-          local id = t[w]
-          if id then
-            local hk = '_' .. w .. 'Hidden'
-            if t[hk] ~= true then
-              local o = scenetree.findObjectById(id)
-              if o then o:setHidden(true) end
-              t[hk] = true
-            end
-          end
-        end
+        updateMicroVisibility(t, d2, halfTile, deEnh, true)
         toEvict = toEvict or {}
         toEvict[#toEvict + 1] = key
       elseif deOn then
-        for _, w in ipairs({ 'destreets', 'deshops' }) do
-          local id = t[w]
-          if id then
-            local lim = math.min(deEnh.cullDistance(w) or 160, M.MAX_MICRO_PROP_M) + halfTile
-            local hide = d2 > lim * lim
-            local hk = '_' .. w .. 'Hidden'
-            if t[hk] ~= hide then
-              local o = scenetree.findObjectById(id)
-              if o then o:setHidden(hide) end
-              t[hk] = hide
-            end
-          end
-        end
+        updateMicroVisibility(t, d2, halfTile, deEnh, false)
       end
     end
   end
@@ -421,19 +419,7 @@ function M.evictMicroTiles(px, py)
                   activeMicroTiles[key] = true
                   activated = activated + 1
                   if deOn then
-                    for _, w in ipairs({ 'destreets', 'deshops' }) do
-                      local id = t[w]
-                      if id then
-                        local lim = math.min(deEnh.cullDistance(w) or 160, M.MAX_MICRO_PROP_M) + halfTile
-                        local hide = d2 > lim * lim
-                        local hk = '_' .. w .. 'Hidden'
-                        if t[hk] ~= hide then
-                          local o = scenetree.findObjectById(id)
-                          if o then o:setHidden(hide) end
-                          t[hk] = hide
-                        end
-                      end
-                    end
+                    updateMicroVisibility(t, d2, halfTile, deEnh, false)
                   end
                 end
               else
@@ -485,6 +471,57 @@ M.OPAQUE = { 'road_asphalt_2lane', 'italy_cobblestone' }
 -- itself. The decks' slabs, the curbs and the sidewalks keep theirs.
 M.NO_SHADOW = { 'road_asphalt_2lane', 'italy_cobblestone', 'm_gm_concrete_plain' }
 
+M.SURFACE_PROFILES = {
+  autobahn_asphalt  = { groundType = 'ASPHALT',     friction = 1.00, roughness = 0.14, baseColorFactor = '0.96 0.96 0.98 1' },
+  weathered_asphalt = { groundType = 'ASPHALT_OLD', friction = 0.90, roughness = 0.42, baseColorFactor = '0.84 0.84 0.86 1' },
+  concrete          = { groundType = 'CONCRETE',    friction = 0.96, roughness = 0.22, baseColorFactor = '0.92 0.92 0.90 1' },
+  paving_stones     = { groundType = 'COBBLESTONE', friction = 0.85, roughness = 0.45, baseColorFactor = '0.92 0.90 0.88 1' },
+  cobble            = { groundType = 'COBBLESTONE', friction = 0.78, roughness = 0.58, baseColorFactor = '0.90 0.88 0.85 1' },
+  gravel            = { groundType = 'GRAVEL',      friction = 0.72, roughness = 0.68, baseColorFactor = '0.90 0.88 0.84 1' },
+  dirt              = { groundType = 'DIRT',        friction = 0.60, roughness = 0.82, baseColorFactor = '0.82 0.78 0.72 1' },
+  mud               = { groundType = 'MUD',         friction = 0.45, roughness = 0.88, baseColorFactor = '0.70 0.64 0.58 1' },
+  sand              = { groundType = 'SAND',        friction = 0.52, roughness = 0.75, baseColorFactor = '0.95 0.90 0.78 1' },
+  rock              = { groundType = 'ROCK',        friction = 0.78, roughness = 0.85, baseColorFactor = '0.85 0.85 0.85 1' },
+  grass             = { groundType = 'GRASS',       friction = 0.55, roughness = 0.75, baseColorFactor = '0.75 0.85 0.68 1' },
+}
+
+M.MATERIAL_SURFACE_MAP = {
+  road_asphalt_2lane   = 'autobahn_asphalt',
+  italy_cobblestone    = 'cobble',
+  m_gm_concrete_plain  = 'concrete',
+  bne_dirt_gravel      = 'gravel',
+  bne_dirt_variation_01 = 'dirt',
+  bne_dirt_variation_02 = 'dirt',
+  bne_dirt_variation_03 = 'dirt',
+  bne_dirt_variation_04 = 'dirt',
+  m_dirt_road          = 'dirt',
+}
+
+M.MATERIAL_GROUND_TYPES = {
+  road_asphalt_2lane    = 'ASPHALT',
+  italy_cobblestone     = 'COBBLESTONE',
+  m_gm_concrete_plain   = 'CONCRETE',
+  bne_dirt_gravel       = 'GRAVEL',
+  bne_dirt_variation_01 = 'DIRT',
+  bne_dirt_variation_02 = 'DIRT',
+  bne_dirt_variation_03 = 'DIRT',
+  bne_dirt_variation_04 = 'DIRT',
+  m_dirt_road           = 'DIRT',
+}
+
+function M.surfaceProfileFor(chunk)
+  if type(chunk) ~= 'table' then return nil end
+  local pkey = chunk.surf_profile or M.MATERIAL_SURFACE_MAP[chunk.m]
+  local base = pkey and M.SURFACE_PROFILES[pkey] or nil
+  if not base and not chunk.gt then return nil end
+  return {
+    profile = pkey or 'custom',
+    groundType = chunk.gt or (base and base.groundType) or 'ASPHALT',
+    friction = tonumber(chunk.friction) or (base and base.friction) or 1.0,
+    roughness = tonumber(chunk.roughness) or (base and base.roughness) or 0.14,
+  }
+end
+
 local function loadMaterials()
   if loadedMaterials then return end
   for _, f in ipairs(M.MATERIAL_FILES) do loadJsonMaterialsFile(f) end
@@ -497,6 +534,10 @@ local function loadMaterials()
   for _, name in ipairs(M.NO_SHADOW) do
     if not fields[name] then fields[name] = {}; order[#order + 1] = name end
     fields[name].castShadows = '0'
+  end
+  for name, gt in pairs(M.MATERIAL_GROUND_TYPES) do
+    if not fields[name] then fields[name] = {}; order[#order + 1] = name end
+    fields[name].groundType = gt
   end
   for _, name in ipairs(order) do       -- (one reload a material)
     local m = scenetree.findObject(name)
@@ -802,11 +843,18 @@ end
 
 -- Pure: the DecalRoad fields of a chunk (name, value), in order.
 function M.fieldsFor(chunk)
-  return {
+  local out = {
     { 'material', chunk.m }, { 'textureLength', tostring(chunk.tl or 10) },
     { 'renderPriority', tostring(chunk.p or 20) }, { 'drivability', '-1' }, { 'improvedSpline', 'true' },
     { 'overObjects', 'false' }, { 'distanceFade', M.FADE }, { 'decalBias', '0.1' },
   }
+  if chunk.gt or chunk.surf_profile then
+    local prof = M.surfaceProfileFor(chunk)
+    if prof and prof.groundType then
+      out[#out + 1] = { 'groundType', prof.groundType }
+    end
+  end
+  return out
 end
 
 -- The collision radius around the player (m): COLLIDE_LEAD_S of driving at its speed, within COLLIDE_M.

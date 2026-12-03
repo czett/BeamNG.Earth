@@ -185,9 +185,119 @@ def look_of(spec, fid=None):
         n = 0 if fid is None else int.from_bytes(hashlib.blake2s(str(fid).encode(), digest_size=2).digest(), "little")
         look = {**look, "m": vary[n % len(vary)]}
     return {**look, "tl": round(float(look["aspect"]) * float(spec.width), 2)}
+
+
+AUTOBAHN_CLASSES = frozenset({"motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "raceway"})
+WEATHERED_CLASSES = frozenset({
+    "secondary", "secondary_link", "tertiary", "tertiary_link",
+    "unclassified", "residential", "living_street", "service", "unknown",
+})
+SMOOTH_EXCELLENT = frozenset({"excellent", "good"})
+SMOOTH_WEATHERED = frozenset({"intermediate", "bad", "very_bad", "horrible", "very_horrible", "impassable"})
+SMOOTH_POOR = frozenset({"bad", "very_bad", "horrible", "very_horrible", "impassable"})
+PAVING_STONE_SURFACES = frozenset({
+    "paving_stones", "paving_stone", "interlocking", "interlocking_pavers",
+    "interlocking_stones", "pavers", "block_pavers", "paver", "paver_blocks",
+    "bricks", "flagstone", "flagstones", "tiles",
+})
+
+SURFACE_PROFILES = {
+    "autobahn_asphalt": {
+        "profile": "autobahn_asphalt", "groundType": "ASPHALT",
+        "friction": 1.00, "roughness": 0.14, "wear": 0.10, "m": "road_asphalt_2lane",
+    },
+    "weathered_asphalt": {
+        "profile": "weathered_asphalt", "groundType": "ASPHALT_OLD",
+        "friction": 0.90, "roughness": 0.42, "wear": 0.55, "m": "road_asphalt_2lane",
+    },
+    "poor_asphalt": {
+        "profile": "weathered_asphalt", "groundType": "ASPHALT_OLD",
+        "friction": 0.84, "roughness": 0.60, "wear": 0.80, "m": "road_asphalt_2lane",
+    },
+    "concrete": {
+        "profile": "concrete", "groundType": "CONCRETE",
+        "friction": 0.96, "roughness": 0.22, "wear": 0.20, "m": "m_gm_concrete_plain",
+    },
+    "paving_stones": {
+        "profile": "paving_stones", "groundType": "COBBLESTONE",
+        "friction": 0.85, "roughness": 0.45, "wear": 0.35, "m": "italy_cobblestone",
+    },
+    "cobble": {
+        "profile": "cobble", "groundType": "COBBLESTONE",
+        "friction": 0.78, "roughness": 0.58, "wear": 0.45, "m": "italy_cobblestone",
+    },
+    "gravel": {
+        "profile": "gravel", "groundType": "GRAVEL",
+        "friction": 0.72, "roughness": 0.68, "wear": 0.65, "m": "bne_dirt_gravel",
+    },
+    "dirt": {
+        "profile": "dirt", "groundType": "DIRT",
+        "friction": 0.60, "roughness": 0.82, "wear": 0.90, "m": "bne_dirt_variation_01",
+    },
+    "mud": {
+        "profile": "mud", "groundType": "MUD",
+        "friction": 0.45, "roughness": 0.88, "wear": 0.95, "m": "bne_dirt_variation_01",
+    },
+    "sand": {
+        "profile": "sand", "groundType": "SAND",
+        "friction": 0.52, "roughness": 0.75, "wear": 0.85, "m": "bne_dirt_variation_01",
+    },
+    "rock": {
+        "profile": "rock", "groundType": "ROCK",
+        "friction": 0.78, "roughness": 0.85, "wear": 0.80, "m": "m_dirt_road",
+    },
+    "grass": {
+        "profile": "grass", "groundType": "GRASS",
+        "friction": 0.55, "roughness": 0.75, "wear": 0.80, "m": "m_dirt_road",
+    },
+}
+
+
+def surface_profile(spec, smoothness=None):
+    """Surface grip, roughness, wear and BeamNG groundType profile for `spec` and optional `smoothness` tag.
+
+    Differentiates:
+      - rural gravel / compacted / dirt / mud / sand farm tracks
+      - cobblestone / sett / paving_stones village centers
+      - weathered secondary asphalt (secondary/tertiary/unclassified/residential or intermediate/bad smoothness)
+      - smooth Autobahn / primary asphalt (motorway/trunk/primary or excellent/good smoothness)
+    """
+    surf = surface_token(getattr(spec, "surf", None))
+    sm = smoothness if smoothness is not None else getattr(spec, "smoothness", None)
+    sm_tok = surface_token(sm)
+    terr = terrain_surface(spec)
+    if terr is not None:
+        return dict(SURFACE_PROFILES[terr])
+    kind = getattr(spec, "kind", "paved")
+    if kind == "gravel":
+        return dict(SURFACE_PROFILES["gravel"])
+    if kind == "dirt":
+        if surf == "mud":
+            return dict(SURFACE_PROFILES["mud"])
+        if surf == "sand":
+            return dict(SURFACE_PROFILES["sand"])
+        return dict(SURFACE_PROFILES["dirt"])
+    if kind == "cobble":
+        if surf in PAVING_STONE_SURFACES:
+            return dict(SURFACE_PROFILES["paving_stones"])
+        return dict(SURFACE_PROFILES["cobble"])
+    if surf == "concrete":
+        return dict(SURFACE_PROFILES["concrete"])
+    cls = str(getattr(spec, "cls", "") or "").lower()
+    if sm_tok in SMOOTH_POOR:
+        return dict(SURFACE_PROFILES["poor_asphalt"])
+    if sm_tok in SMOOTH_WEATHERED:
+        return dict(SURFACE_PROFILES["weathered_asphalt"])
+    if sm_tok in SMOOTH_EXCELLENT:
+        return dict(SURFACE_PROFILES["autobahn_asphalt"])
+    if cls in AUTOBAHN_CLASSES:
+        return dict(SURFACE_PROFILES["autobahn_asphalt"])
+    return dict(SURFACE_PROFILES["weathered_asphalt"])
+
+
 Spec = namedtuple("Spec", "width kind urban cls oneway walk dir kmh gap median lanes surf link sides parking mountain france state "
-                  "street", defaults=(False, 2.5, 0, None, None, None, None, None, False, None, True, False, False, None,
-                                      None))   # median: m to the other carriageway's centre line
+                  "street smoothness", defaults=(False, 2.5, 0, None, None, None, None, None, False, None, True, False, False, None,
+                                                 None, None))   # median: m to the other carriageway's centre line
 # (state: the US state / region whose marking profile the road takes, roadmarkings.profile; PR #843)
 # (parking: whether a town street's carriageway holds parking lanes: _swedish_specs; mountain: a mountain pass road,
 # _mountain_roads; france: PR #505's French road scenery, BNE_FR_ROADS)
@@ -3244,7 +3354,7 @@ def _spec_json(sp):
     for f, v in zip(sp._fields, sp):
         t = type(v)
         if t in _PLAIN:
-            if f != "street" or v is not None:
+            if (f != "street" and f != "smoothness") or v is not None:
                 out[f] = v
         else:
             out[f] = v.item() if hasattr(v, "item") else list(v) if isinstance(v, tuple) else v
@@ -3760,8 +3870,11 @@ def _spec_inputs(feats):
             "skind": skind, "stok": stok, "reg_pre": reg_pre, "name": name, "eu_country": eu, "sides": sides,
             "sweden": se, "se_tag": se_tag, "se_kind": se_kind, "se_tok": se_tok, "aisle": aisle,
             "region": _width_regions(feats)}
+    smooth_vals = None
+    if sm is not None:
+        smooth_vals = [surface_token(v) if v not in (None, "", "None", "nan") else None for v in sm.tolist()]
     got = {"geo": (ll, co, ro, po), "cols": cols, "built": [k in BUILT for k in _KINDS], "names": names, "pos": pos,
-           "tokens": tokens}
+           "tokens": tokens, "smooth_vals": smooth_vals}
     if not photosurface.ON:
         st["_spec_inputs"] = got
     return got
@@ -3770,21 +3883,23 @@ def _spec_inputs(feats):
 def _specs_of(d, inp, states):
     """The Spec of each feature from the kernels' columns (d) and the layer's states (_marking_states)."""
     names, tokens = inp["names"], inp["tokens"]
+    smooth_vals = inp.get("smooth_vals")
     w32 = d["w32"]
     widths = [np.float32(w) if f else w for w, f in zip(d["width"].tolist(), w32.tolist())] if w32.any() else \
         d["width"].tolist()
     out = []
-    for (pres, w, k, u, c, ow, dr, kmh, gap, med, ln, sf, lk, sd, pk, mt, stt) in zip(
+    for idx, (pres, w, k, u, c, ow, dr, kmh, gap, med, ln, sf, lk, sd, pk, mt, stt) in enumerate(zip(
             d["present"].tolist(), widths, d["kind"].tolist(), d["urban"].tolist(), d["cls"].tolist(),
             d["oneway"].tolist(), d["dir"].tolist(), d["kmh"].tolist(), list(d["gap"]), d["median"].tolist(),
             d["lanes"].tolist(), d["surf"].tolist(), d["link"].tolist(), d["sides"].tolist(), d["parking"].tolist(),
-            d["mountain"].tolist(), states.tolist()):
+            d["mountain"].tolist(), states.tolist())):
         if not pres:
             out.append(None)
             continue
+        sm_v = smooth_vals[idx] if smooth_vals is not None else None
         out.append(Spec(w, _KINDS[k], u, names[c], ow, 2.5, dr, None if kmh != kmh else kmh, None if gap != gap else gap,
                         None if med != med else med, None if ln < 0 else ln, None if sf < 0 else tokens[sf], lk,
-                        None if sd < 0 else _SIDES_OF[sd], pk, mt, False, stt))
+                        None if sd < 0 else _SIDES_OF[sd], pk, mt, False, stt, None, sm_v))
     return out
 
 
@@ -11597,12 +11712,21 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         if rough(spec):
             continue
         look = look_of(spec, fid)
+        prof = surface_profile(spec)
+        surf_meta = {
+            "gt": prof["groundType"],
+            "surf_profile": prof["profile"],
+            "friction": prof["friction"],
+            "roughness": prof["roughness"],
+        }
         if look.get("aspect"):                  # (a strip: whole, its distance along the road, its open ends)
             ends = strip_ends.get(k_road, (True, True))
             for run, (cut0, cut1), s_off, s_len in strip_runs(pts, paved_segs):
                 # (cut at a paved carriageway: the strip ends there, not fading over the asphalt)
-                chunks.extend(_surface_pieces(look, spec.width, run, box,
-                                              (ends[0] and not cut0, ends[1] and not cut1), s_off, s_len))
+                for ch in _surface_pieces(look, spec.width, run, box,
+                                          (ends[0] and not cut0, ends[1] and not cut1), s_off, s_len):
+                    ch.update(surf_meta)
+                    chunks.append(ch)
             continue
         lanes = [(0.0, spec.width)]
         if look.get("strip"):                   # parallel strips across the width (see LOOK)
@@ -11614,7 +11738,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             for piece in clip_polyline(line, *box):
                 for c in split(densify(simplify(piece))):
                     if len(c) >= 2:
-                        chunks.append(_chunk(look, lw, c))
+                        ch = _chunk(look, lw, c)
+                        ch.update(surf_meta)
+                        chunks.append(ch)
     decks_near = []                             # (retaining_walls: none under a bridge)
     traffic_decks = []                          # genuine bridge geometry only, never the tunnel vaults below
     deck_walk = {}                              # the bridges that carry sidewalks (deck_walks)
