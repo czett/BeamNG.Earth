@@ -302,6 +302,62 @@ def _tile_lines(frame, tx, ty, md, elev, props, wires, clearance):
         if len(got):
             ends = np.vstack([ends, got])
     _yards(frame, elev, subs, ends, (x0, y0, x1, y1), props)
+    _standalone_towers(frame, md, elev, subs, layers, (x0, y0, x1, y1), props, clearance)
+
+
+def _standalone_towers(frame, md, elev, subs, layers, box, props, clearance):
+    """Place `pylon` Forest prop rows for standalone `power=tower` nodes not already covered by a `power_line` way."""
+    from polygon import Path
+    x0, y0, x1, y1 = box
+    placed_xy = np.array([[r[1], r[2]] for r in props if r[0] == G_PYLON], np.float64).reshape(-1, 2)
+    pts_ll = []
+    seen_k = set()
+    for f in layers:
+        cls = f.attrs["class"].astype(str)
+        tags = f.attrs.get("tags")
+        for i in np.flatnonzero(f.kind == 1):
+            c = str(cls[i])
+            t = str(tags[i]) if tags is not None else ""
+            if c != "power_tower" and '"power":"tower"' not in t and '"power": "tower"' not in t:
+                continue
+            if any(u in t for u in UNDERGROUND):
+                continue
+            p = f.parts(int(i))[0][0][0]
+            k = int(_coord_keys(np.asarray([p], np.float64))[0])
+            if k in seen_k:
+                continue
+            seen_k.add(k)
+            pts_ll.append((float(p[0]), float(p[1])))
+    if not pts_ll:
+        return
+    ll = np.asarray(pts_ll, np.float64)
+    e, n, _ = frame.geodetic_to_enu(ll[:, 1], ll[:, 0], np.zeros(len(ll)))
+    e, n = np.asarray(e, np.float64), np.asarray(n, np.float64)
+    inside = (e >= x0) & (e <= x1) & (n >= y0) & (n <= y1)
+    if not inside.any():
+        return
+    e, n, ll = e[inside], n[inside], ll[inside]
+    e, n = _off_roads(frame, md, e, n, ll, TOWER_ROAD_CLEAR_M)
+    in_sub = np.zeros(len(e), bool)
+    for _, rings in subs:
+        here = np.zeros(len(e), bool)
+        for ring in rings:
+            here ^= Path(ring).contains_points(np.column_stack([e, n]))
+        in_sub |= here
+    keep = ~in_sub
+    if not keep.any():
+        return
+    e, n = e[keep], n[keep]
+    la2, lo2, _ = frame.enu_to_geodetic(e, n, np.zeros(len(e)))
+    la2, lo2 = np.asarray(la2, np.float64), np.asarray(lo2, np.float64)
+    _, _, z = frame.geodetic_to_enu(la2, lo2, np.asarray(elev(la2, lo2), np.float64))
+    for x, y, zz in zip(e, n, np.asarray(z, np.float64)):
+        if len(placed_xy) and np.hypot(placed_xy[:, 0] - x, placed_xy[:, 1] - y).min() < DEDUPE_M:
+            continue
+        row = [G_PYLON, round(float(x), 2), round(float(y), 2), round(float(zz), 2), 0.0, 1.0, PYLON_H, 0.0]
+        if clearance is None or clearance.clear(row):
+            props.append(row)
+            placed_xy = np.vstack([placed_xy, [[float(x), float(y)]]]) if len(placed_xy) else np.array([[float(x), float(y)]], np.float64)
 
 
 def _lay(frame, md, elev, subs, lines, group, h, arms, clear_m, wire_r, box, props, wires, clearance):
@@ -338,14 +394,19 @@ def _lay(frame, md, elev, subs, lines, group, h, arms, clear_m, wire_r, box, pro
             pts, off, stop, arms, SAG, SEG_M, MIN_SPAN_M, MAX_SPAN_M,
             DEDUPE_M, END_MERGE_M, GANTRY_FRONT, [x0, y0, x1, y1],
             yp, yo, yi, [0.0, 0.0], [])
-        for x, y, zz, yaw in towers:
+        for row_t in towers:
+            x, y, zz, yaw = row_t[:4]
+            scale = float(row_t[4]) if len(row_t) > 4 and np.isfinite(row_t[4]) and row_t[4] > 0.0 else 1.0
             row = [group, round(float(x), 2), round(float(y), 2), round(float(zz), 2), round(float(yaw), 1),
-                   1.0, h, 0.0]
+                   1.0, round(h * scale, 2), 0.0]
             if clearance is None or clearance.clear(row):
                 props.append(row)
         for a, b in zip(wo[:-1], wo[1:]):
             wires.append((np.asarray(wp[a:b]), wire_r))
-    return np.asarray(ends, np.float64).reshape(-1, 4)
+    ends_arr = np.asarray(ends, np.float64)
+    if ends_arr.ndim == 2 and len(ends_arr):
+        return np.ascontiguousarray(ends_arr[:, :4], np.float64)
+    return np.zeros((0, 4), np.float64)
 
 
 def _yards(frame, elev, subs, ends, box, props):
@@ -369,7 +430,7 @@ def _yards(frame, elev, subs, ends, box, props):
         anchors = np.ascontiguousarray(ends[here][:, [0, 1, 3]], np.float64).reshape(-1, 3)
         got, fence = fast._ef.substation_yard(rp, ro, kits, parts, YARD_GAP, anchors, 0, list(ANCHOR_AT),
                                               YARD_MAX_KITS, FENCE_LEN, [x0, y0, x1, y1])
-        rows += [(groups[int(g)], x, y, yaw, PARTS[groups[int(g)]]) for g, x, y, yaw in got]
+        rows += [(groups[int(r[0])], r[1], r[2], r[3], PARTS[groups[int(r[0])]]) for r in got]
         rows += [("sub_fence", x, y, yaw, 1.76) for x, y, yaw in fence]
     if not rows:
         return

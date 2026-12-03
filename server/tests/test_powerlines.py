@@ -23,9 +23,18 @@ def layout(lines, stop=None):
     pts = np.ascontiguousarray(np.concatenate(lines), np.float64)
     off = np.cumsum([0] + [len(r) for r in lines]).astype(np.int64)
     stop = np.zeros(len(pts), bool) if stop is None else np.asarray(stop, bool)
-    return fast._ef.power_line_layout(pts, off, stop, powerlines.ARMS, powerlines.SAG, powerlines.SEG_M,
-                                      powerlines.MIN_SPAN_M, powerlines.MAX_SPAN_M, powerlines.DEDUPE_M,
-                                      powerlines.END_MERGE_M, powerlines.GANTRY_FRONT, BOX)
+    yp = np.zeros((0, 2), np.float64)
+    yo = np.zeros(1, np.int64)
+    yi = np.zeros(0, np.int64)
+    towers, gantries, wp, wo, _sup = fast._ef.power_line_layout(
+        pts, off, stop, powerlines.ARMS, powerlines.SAG, powerlines.SEG_M,
+        powerlines.MIN_SPAN_M, powerlines.MAX_SPAN_M, powerlines.DEDUPE_M,
+        powerlines.END_MERGE_M, powerlines.GANTRY_FRONT, BOX,
+        yp, yo, yi, [0.0, 0.0], [])
+    g_arr = np.asarray(gantries, np.float64)
+    if g_arr.ndim == 2 and len(g_arr):
+        g_arr = g_arr[:, :4]
+    return towers, g_arr, wp, wo
 
 
 def yard(rings, anchors=np.zeros((0, 3))):
@@ -38,7 +47,7 @@ def yard(rings, anchors=np.zeros((0, 3))):
                                           np.asarray(anchors, np.float64).reshape(-1, 3), 0,
                                           list(powerlines.ANCHOR_AT), powerlines.YARD_MAX_KITS, powerlines.FENCE_LEN,
                                           BOX)
-    return [(groups[int(g)], x, y, yaw) for g, x, y, yaw in got], fence
+    return [(groups[int(r[0])], r[1], r[2], r[3]) for r in got], fence
 
 
 def square(x0, y0, w, h):
