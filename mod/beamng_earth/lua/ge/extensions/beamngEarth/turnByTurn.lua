@@ -1238,7 +1238,7 @@ local function readTelemetry(player, dtReal)
   end
 
   if TSR and type(TSR.update) == 'function' then
-    local inTown = type(TSR.townFromClass) == 'function' and TSR.townFromClass(state.roadClass) or false
+    local inTown = type(TSR.townFromClass) == 'function' and TSR.townFromClass(state.currentHighway or state.roadClass) or false
     local okTsr, tsrState = pcall(TSR.update, dt, {
       posted = state.speedLimitKph,
       unlimited = state.speedLimitUnlimited == true,

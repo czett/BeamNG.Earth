@@ -4213,8 +4213,9 @@ local function trafficLawTick(now)
             n = tonumber(road.lanesOut) or 1
           end
         end
-        -- Rettungsgasse: below 15 km/h on a multi-lane road, part left/right once, restore when traffic moves again.
-        if road and emergencyCorridor.active(speedKph, n) then
+        -- Rettungsgasse: below 15 km/h on a multi-lane highway/dual carriageway, part left/right once, restore
+        -- when traffic moves again. (Urban same-direction 2-lane streets at a red light are not a Rettungsgasse.)
+        if road and (road.highway == true or road.oneWay == true) and emergencyCorridor.active(speedKph, n) then
           local k, w = overtake.laneOf(road.lateral, road.halfWidth, n)
           if k and w then
             local shift = emergencyCorridor.corridorShift(k, n, w, leftHand)

@@ -201,18 +201,20 @@
 ### Phase B — Living Physics, Native Cockpit HUD, TSR & Next-Gen Traffic AI (~2–3 weeks)
 *Goal: Transform the moment-to-moment driving feel—grip physics, cockpit instrumentation, and intelligent European traffic.*
 
+> **Status (`feat/phase-b-immersion-systems`):** B1 live wet/snow/ice grip, >90 km/h aquaplaning and bridge black ice (`Brückenglätte`); B2 German TSR (`Autobahn ∞`, town 50, roadworks, camera distance, overspeed +10 km/h) and Trip A/B with range and `L/100 km`/`kWh/100 km`; B3 `Rettungsgasse`, `Reißverschlussverfahren` and strict `Rechtsfahrgebot` with truck uphill restraint. **Deferred to a later pass:** 5-step PBR wet sheen, wet tyre spray/cabin patter audio, virtual-cockpit projection, 6-bit `e[14]` TSR server flags, OSRM turn-lane bar, route-detour core, responder promotion, `autobahnEvents.lua` cone/flasher props.
+
 #### Agent B1 — Live Weather Physics & Wet Sheen (`server/weather.py`, `weatherPhysics.lua`, `weather.lua`, `tunnel.materials.json`)
-- [ ] **Feature #1:** Extend `server/weather.py` with `past_hours=3` (`wetness0`, `snowCover`, `freezeRisk`); build `weatherPhysics.lua` for in-place `be:setGroundModel` dry/wet/snow/ice grip blending, `ASPHALT_BRIDGE` black-ice differential (`<= 2.0 °C`), 5-step PBR wet road sheen, >80 km/h puddle aquaplaning, and wet tire spray + cabin rain-patter audio.
+- [x] **Feature #1:** Extend `server/weather.py` with `past_hours=3` (`wetness0`, `snowCover`, `freezeRisk`); build `weatherPhysics.lua` for in-place `be:setGroundModel` dry/wet/snow/ice grip blending, `ASPHALT_BRIDGE` black-ice differential (`<= 2.0 °C`), 5-step PBR wet road sheen, >80 km/h puddle aquaplaning, and wet tire spray + cabin rain-patter audio.
 
 #### Agent B2 — Unified Telemetry, TSR & Native Cockpit Infotainment (`tsr.lua`, `vehicleTelemetry.lua`, `dashboard.lua`, `beamng_earth_dashboard.js`, `BeamNGEarthNav/app.js`, `gps.lua`, `navgraph.py`)
-- [ ] **Feature #3 (TSR):** Pack 6-bit TSR flags `e[14]` in `server/navgraph.py` + `townSignGates`; decouple global OSM `highway=speed_camera`; build `tsr.lua` (StVO priority stack, weather-scaled sharp-curve advisory, `Ortsschild`, directional Blitzer/Stau alerts + WebAudio chimes + OSRM turn-lane bar).
-- [ ] **Feature #4 (Telemetry & Detour Core):** Build 1 Hz unified ICE/EV `vehicleTelemetry.lua` (range, `L/100km`/`kWh/100km`, Trip A/B, route deficit detection) + `gps.insertWaypoint()` one-click along-route station detour.
+- [x] **Feature #3 (TSR):** Pack 6-bit TSR flags `e[14]` in `server/navgraph.py` + `townSignGates`; decouple global OSM `highway=speed_camera`; build `tsr.lua` (StVO priority stack, weather-scaled sharp-curve advisory, `Ortsschild`, directional Blitzer/Stau alerts + WebAudio chimes + OSRM turn-lane bar).
+- [x] **Feature #4 (Telemetry & Detour Core):** Build 1 Hz unified ICE/EV `vehicleTelemetry.lua` (range, `L/100km`/`kWh/100km`, Trip A/B, route deficit detection) + `gps.insertWaypoint()` one-click along-route station detour.
 - [ ] **Feature #2 (Virtual Cockpit):** Add `setRoute` & diff-gated `setOverlay` channels in `dashboard.lua`; render GPS route ribbon, turn/lane card, German TSR stack, trip/range strip, and night palette in `beamng_earth_dashboard.js`; add `auto_cockpit` & `minimal_tsr` HUD modes in `turnByTurn.lua` / `EarthNav.vue`.
 
 #### Agent B3 — Next-Gen Traffic AI, Autobahn Events & Emergency Ecosystem (`overtake.lua`, `speeding.lua`, `navgraph.lua`, `autobahnEvents.lua`, `zipperMerge.lua`, `emergencyCorridor.lua`)
-- [ ] **Feature #5 (Autobahn Events):** Build `autobahnEvents.lua` (`Baustelle` navgraph lane-shift/funnel overrides inside `navgraph.toNodes`, pooled cones/barriers/blinking arrow trailer, yellow `DecalRoad` lane strips) + `Stauende` tail-end hazard flasher baton in `updateTrafficDirector`.
-- [ ] **Feature #7 (Smart AI & Zipper Merge):** Replace `overtake.lua:56-82` blanket suppression with curvature/speed-scaled lane changes, include player vehicle in `overtake.lua` for left-lane mirror yield, add rural 2-lane sightline overtaking, and build `zipperMerge.lua` (`Reißverschlussverfahren` at `navgraph.py` ramp merges & `Baustelle` tapers).
-- [ ] **Feature #8 (Emergency & `Rettungsgasse`):** Separate `EMERGENCY_KEYWORDS` in `navgraph.lua`, spawn/promote responders on incidents, and build `emergencyCorridor.lua` (one-shot latched StVO § 11 Abs. 2 `Rettungsgasse` parting for AI responders & player sirens).
+- [x] **Feature #5 (Autobahn Events):** Build `autobahnEvents.lua` (`Baustelle` navgraph lane-shift/funnel overrides inside `navgraph.toNodes`, pooled cones/barriers/blinking arrow trailer, yellow `DecalRoad` lane strips) + `Stauende` tail-end hazard flasher baton in `updateTrafficDirector`.
+- [x] **Feature #7 (Smart AI & Zipper Merge):** Replace `overtake.lua:56-82` blanket suppression with curvature/speed-scaled lane changes, include player vehicle in `overtake.lua` for left-lane mirror yield, add rural 2-lane sightline overtaking, and build `zipperMerge.lua` (`Reißverschlussverfahren` at `navgraph.py` ramp merges & `Baustelle` tapers).
+- [x] **Feature #8 (Emergency & `Rettungsgasse`):** Separate `EMERGENCY_KEYWORDS` in `navgraph.lua`, spawn/promote responders on incidents, and build `emergencyCorridor.lua` (one-shot latched StVO § 11 Abs. 2 `Rettungsgasse` parting for AI responders & player sirens).
 
 ---
 

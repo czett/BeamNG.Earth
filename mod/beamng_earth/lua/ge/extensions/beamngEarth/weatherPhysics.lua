@@ -201,7 +201,7 @@ function M.applyGroundModels(state)
     return false
   end
   state = state or S
-  local model = { frictionCoef = 0.95 * (tonumber(state.grip) or 1) }
+  local grip = tonumber(state.grip) or 1
   if not M._prev then
     M._prev = {}
     if type(be.getGroundModel) == 'function' then
@@ -213,6 +213,14 @@ function M.applyGroundModels(state)
   end
   local any = false
   for _, name in ipairs(M.GROUND_NAMES) do
+    -- Scale the engine's own coefficient (wet asphalt is the asphalt's friction times the weather's grip), so
+    -- cobblestone/dirt/grass keep their material differences instead of all becoming one absolute value.
+    local prev = M._prev and M._prev[name]
+    local model = {}
+    if type(prev) == 'table' then
+      for k, v in pairs(prev) do model[k] = v end
+    end
+    model.frictionCoef = (tonumber(prev and prev.frictionCoef) or 0.95) * grip
     local ok, err = pcall(be.setGroundModel, be, name, model)
     if ok then
       any = true

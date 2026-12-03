@@ -480,6 +480,8 @@ local function clearThunderEmitters()
 end
 
 local function resetState()
+  local WP = physics()
+  if WP and type(WP.restore) == 'function' then pcall(WP.restore) end   -- level change: put the ground models back
   clearThunderEmitters()
   M.surfaceNow, M.gripNow, M._surface = nil, nil, nil
   S = {
