@@ -1,0 +1,24 @@
+/*
+  Bridge-deck asphalt ground model (levels/beamng_earth/groundModels/*.json, loaded by
+  core/environment.lua reloadGroundModels). The bridge material bne_bridge_asphalt uses
+  groundType ASPHALT_BRIDGE (art/shapes/beamngEarth/tunnel.materials.json), and
+  weatherPhysics.lua modulates its static/sliding friction live: bridge decks reach black
+  ice at <= +2.5 C while ground-supported asphalt only freezes at <= 0 C.
+
+  Base values clone the stock ASPHALT_OLD model (gameengine.zip art/groundmodels.json,
+  0.39.4) so the deck grips like asphalt in the dry; the wet/ice differential is the
+  weather layer's, not a permanently lower coefficient.
+*/
+{
+  "ASPHALT_BRIDGE": {
+    "staticFrictionCoefficient": 0.96,
+    "slidingFrictionCoefficient": 0.67,
+    "hydrodynamicFriction": 0,
+    "stribeckVelocity": 4.5,
+    "strength": 1,
+    "roughnessCoefficient": 0,
+    "defaultDepth": 0,
+    "collisiontype": "ASPHALT",
+    "skidMarks": true
+  }
+}

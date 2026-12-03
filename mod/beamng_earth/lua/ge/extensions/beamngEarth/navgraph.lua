@@ -4197,7 +4197,19 @@ local function trafficLawTick(now)
           corridorSent[id], roadworkSent[id] = nil, nil
           return
         end
-        if M.isBusDwelling(id) or M.isCourierDwelling(id) then return end
+        if M.isBusDwelling(id) or M.isCourierDwelling(id) then
+          -- a car that starts dwelling mid-corridor/taper must get its offset back, not be left stranded
+          if o.queueLuaCommand then
+            if corridorSent[id] then
+              pcall(o.queueLuaCommand, o, string.format('ai.laneChange(nil, 12.0, %.2f)', -corridorSent[id]))
+            end
+            if roadworkSent[id] then
+              pcall(o.queueLuaCommand, o, string.format('ai.laneChange(nil, 12.0, %.2f)', -roadworkSent[id]))
+            end
+          end
+          corridorSent[id], roadworkSent[id] = nil, nil
+          return
+        end
         if not (o.getPosition and o.getVelocity) then return end
         local p = o:getPosition()
         local vel = o:getVelocity()
@@ -4278,7 +4290,8 @@ local function overtakeScan(now)
   local auto = st and st.autodrive and me >= 0 and me or nil
   if auto then ids[auto] = nil end
   localplayers.snapshot(controlled)
-  local ctx = nil
+  -- corridorSent/roadworkSent are navgraph's per-car latches: overtake must not fight a car we are already shaping.
+  local ctx = { corridorIds = corridorSent, roadworkIds = roadworkSent }
   if auto then
     local po = getObjectByID(auto)
     if po and po.getPosition then

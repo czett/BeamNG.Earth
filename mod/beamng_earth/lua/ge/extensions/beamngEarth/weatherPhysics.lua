@@ -15,7 +15,38 @@ M.AQUAPLANE_KPH = 90
 M.PUDDLE_START = 0.25
 M.DRY_RATE = 0.020
 M.MIN_GRIP = 0.15
-M.GROUND_NAMES = { 'ASPHALT_OLD', 'ASPHALT', 'COBBLESTONE', 'DIRT', 'GRASS' }
+M.GROUND_NAMES = { 'ASPHALT_OLD', 'ASPHALT', 'ASPHALT_BRIDGE', 'COBBLESTONE', 'DIRT', 'GRASS' }
+
+local function copyTable(t)
+  local out = {}
+  if type(t) == 'table' then for k, v in pairs(t) do out[k] = v end end
+  return out
+end
+
+-- Snapshot every ground model we own: by ID (the engine's authoritative data, hydrated with the
+-- level's groundModels/*.json), with be.getGroundModel as a fallback for tests/older builds.
+local function snapshotGroundModels(be)
+  local prev = {}
+  if type(be.getGroundModelCount) == 'function' and type(be.getGroundModelByID) == 'function' then
+    local okc, count = pcall(be.getGroundModelCount, be)
+    local n = tonumber(count) or -1
+    for i = 0, n do
+      local ok, gm = pcall(be.getGroundModelByID, be, i)
+      local data = ok and type(gm) == 'table' and (gm.data or gm) or nil
+      local name = type(data) == 'table' and data.name or nil
+      if type(name) == 'string' then prev[name:upper()] = copyTable(data) end
+    end
+  end
+  if type(be.getGroundModel) == 'function' then
+    for _, name in ipairs(M.GROUND_NAMES) do
+      if not prev[name] then
+        local ok, data = pcall(be.getGroundModel, be, name)
+        if ok and type(data) == 'table' then prev[name] = copyTable(data) end
+      end
+    end
+  end
+  return prev
+end
 
 local function clamp(v, lo, hi)
   if v < lo then return lo elseif v > hi then return hi end
@@ -136,6 +167,11 @@ function M.step(state, dt, env)
   local curSnow = tonumber(state.snow) or 0
   local tgtWet = M.wetnessStep(curWet, dt, env.rainMmH, env.tempC, env.windMs)
   local tgtSnow = M.snowCover(env.snowCmH)
+  -- Seed from the server's 3-hour history (wetness0/snowCover): joining mid-storm starts wet, not dry.
+  local seedWet = tonumber(env.wetness)
+  if seedWet then tgtWet = math.max(tgtWet, clamp(seedWet, 0, 1)) end
+  local seedSnow = tonumber(env.snowCover)
+  if seedSnow then tgtSnow = math.max(tgtSnow, clamp(seedSnow, 0, 1)) end
   local newWet = curWet + (tgtWet - curWet) * k
   local newSnow = curSnow + (tgtSnow - curSnow) * k
   local ev = evaluate(env, newWet, newSnow)
@@ -186,6 +222,7 @@ end
 function M.available()
   local be = rawget(_G, 'be')
   return type(be) == 'table' and type(be.setGroundModel) == 'function'
+    and (type(be.getGroundModelByID) == 'function' or type(be.getGroundModel) == 'function')
 end
 
 -- Push the live grip onto every ground type we own. On the first call, snapshot the engine's
@@ -202,25 +239,23 @@ function M.applyGroundModels(state)
   end
   state = state or S
   local grip = tonumber(state.grip) or 1
-  if not M._prev then
-    M._prev = {}
-    if type(be.getGroundModel) == 'function' then
-      for _, name in ipairs(M.GROUND_NAMES) do
-        local ok, prev = pcall(be.getGroundModel, be, name)
-        if ok and prev ~= nil then M._prev[name] = prev end
-      end
-    end
-  end
+  if not M._prev then M._prev = snapshotGroundModels(be) end
   local any = false
   for _, name in ipairs(M.GROUND_NAMES) do
-    -- Scale the engine's own coefficient (wet asphalt is the asphalt's friction times the weather's grip), so
+    -- Scale the engine's own coefficients (wet asphalt is the asphalt's friction times the weather's grip), so
     -- cobblestone/dirt/grass keep their material differences instead of all becoming one absolute value.
     local prev = M._prev and M._prev[name]
-    local model = {}
-    if type(prev) == 'table' then
-      for k, v in pairs(prev) do model[k] = v end
+    local model = copyTable(prev)
+    if tonumber(model.staticFrictionCoefficient) and tonumber(model.slidingFrictionCoefficient) then
+      model.staticFrictionCoefficient = tonumber(model.staticFrictionCoefficient) * grip
+      model.slidingFrictionCoefficient = tonumber(model.slidingFrictionCoefficient) * grip
+    elseif tonumber(model.frictionCoef) then
+      model.frictionCoef = tonumber(model.frictionCoef) * grip      -- test/legacy schema
+    else
+      model.staticFrictionCoefficient = 0.96 * grip                 -- no snapshot: ASPHALT_OLD's values
+      model.slidingFrictionCoefficient = 0.67 * grip
     end
-    model.frictionCoef = (tonumber(prev and prev.frictionCoef) or 0.95) * grip
+    model.name = model.name or name
     local ok, err = pcall(be.setGroundModel, be, name, model)
     if ok then
       any = true

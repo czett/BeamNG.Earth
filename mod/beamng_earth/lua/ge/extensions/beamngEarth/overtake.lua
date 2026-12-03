@@ -222,7 +222,11 @@ end
 function M.update(now, carIds, playerAuto, nearJunction, leftHand, controlledFn, personaFn, dwellingFn, ctx)
   if not M.enabled then return end
   ctx = type(ctx) == 'table' and ctx or {}
-  local external = ctx.corridor == true or ctx.roadwork ~= nil
+  local function shaped(id)
+    return ctx.corridor == true or ctx.roadwork ~= nil
+      or (type(ctx.corridorIds) == 'table' and ctx.corridorIds[id] ~= nil)
+      or (type(ctx.roadworkIds) == 'table' and ctx.roadworkIds[id] ~= nil)
+  end
   if simTimeAuthority and simTimeAuthority.getPause and simTimeAuthority.getPause() then return end
   for id, sig in pairs(signalOffAt) do
     if now >= sig.at then
@@ -264,6 +268,7 @@ function M.update(now, carIds, playerAuto, nearJunction, leftHand, controlledFn,
       local road = onRoad(m, c.o, c.p, c.f)
       if not road then held[c.id], passing[c.id], campSince[c.id] = nil, nil, nil return end
       local suppressed = M.shouldSuppressLaneChange(c.v, road.limit, road)
+      local external = shaped(c.id)
       if external then suppressed = false end   -- (corridor/roadwork shaping is navgraph's; legal merge-right still runs)
       if suppressed then
         held[c.id], passing[c.id], campSince[c.id] = nil, nil, nil

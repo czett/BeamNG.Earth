@@ -6,7 +6,7 @@ local WP = require('beamngEarth/weatherPhysics')
 -- constants
 T.check(WP.TICK_S == 0.5 and WP.APPLY_S == 2.0 and WP.BRIDGE_ICE_C == 2.5 and WP.GROUND_ICE_C == 0.0
   and WP.AQUAPLANE_KPH == 90 and WP.PUDDLE_START == 0.25, 'the documented constants')
-T.check(type(WP.GROUND_NAMES) == 'table' and #WP.GROUND_NAMES == 5, 'five ground names')
+T.check(type(WP.GROUND_NAMES) == 'table' and #WP.GROUND_NAMES == 6, 'six ground names (incl. ASPHALT_BRIDGE)')
 
 -- humidity (Magnus)
 T.near(WP.humidity(20, 20), 1, 1e-9, 'saturated air at the dew point')
@@ -78,18 +78,26 @@ T.check(st1.wetness > 0 and st1.wetness < 1, 'step approaches the wetness target
 
 -- update / apply: the engine ground models
 local calls, getCalls = 0, 0
+local sent = {}
 be = {
-  setGroundModel = function(_, name, model) calls = calls + 1 end,
-  getGroundModel = function(_, name) getCalls = getCalls + 1; return { frictionCoef = 1 } end,
+  setGroundModel = function(_, name, model) calls = calls + 1; sent[#sent + 1] = { name = name, model = model } end,
+  getGroundModel = function(_, name) getCalls = getCalls + 1; return { staticFrictionCoefficient = 0.96, slidingFrictionCoefficient = 0.67 } end,
 }
 WP.reset()
 WP.setApplyEnabled(true)
 T.check(WP.available() == true, 'available with be.setGroundModel')
+T.check(#WP.GROUND_NAMES == 6, 'the bridge deck ground model is in the apply set')
+local bridgeSeen = false
+for _, n in ipairs(WP.GROUND_NAMES) do if n == 'ASPHALT_BRIDGE' then bridgeSeen = true end end
+T.check(bridgeSeen, 'ASPHALT_BRIDGE is applied, or bridge black ice never reaches the deck')
 local total = 0
 for _ = 1, 20 do WP.update(0.5, { tempC = 15, rainMmH = 4, wetness = 0.2, speedKph = 60 }); total = total + 0.5 end
 T.check(WP.stats.applies > 0, 'grip applied when available (' .. WP.stats.applies .. ')')
 T.check(WP.stats.applies <= math.floor(total / WP.APPLY_S) + 1, 'throttled to at most one apply per APPLY_S')
 T.check(getCalls == #WP.GROUND_NAMES, 'the engine models were snapshotted once')
+local scaled = sent[#sent]
+T.check(scaled and scaled.model.staticFrictionCoefficient <= 0.96 and scaled.model.slidingFrictionCoefficient <= 0.67,
+  'the engine coefficients are scaled by grip, not replaced by an absolute value')
 local before = calls
 T.check(WP.restore() == true and calls - before >= #WP.GROUND_NAMES, 'restore re-applies the snapshots')
 

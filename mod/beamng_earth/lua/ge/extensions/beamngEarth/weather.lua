@@ -1042,6 +1042,8 @@ local function update(dt)
         envp.rainMmH = tonumber(msg.rainMmH)
         envp.snowCmH = tonumber(msg.snowCmH)
         envp.windMs = type(msg.wind) == 'table' and tonumber(msg.wind.ms) or nil
+        envp.wetness = tonumber(msg.wetness0)      -- 3-hour road-wetness memory (server/weather.py)
+        envp.snowCover = tonumber(msg.snowCover)
       end
       envp.speedKph = 0
       local veh = getPlayerVehicle and getPlayerVehicle(0)

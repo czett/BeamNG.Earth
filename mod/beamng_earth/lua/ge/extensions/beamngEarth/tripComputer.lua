@@ -122,6 +122,12 @@ function M.reset(which)
     -- volume carried over from before the reset cannot read as phantom consumption.
     st.lastFuelL, st.lastEnergyKwh = nil, nil
   end
+  -- The smoothed instantaneous value belongs to the pre-reset distance; the average is
+  -- recomputed over what is left so a partial reset cannot mix a zeroed trip with the other.
+  st.instant = 0
+  local totalDist = st.a.distKm + st.b.distKm
+  local totalUse = (st.kind == 'ev') and (st.a.energyKwh + st.b.energyKwh) or (st.a.fuelL + st.b.fuelL)
+  st.avg = totalDist > 0 and (totalUse / totalDist * 100) or 0
   return M.state()
 end
 

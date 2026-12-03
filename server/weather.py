@@ -144,14 +144,14 @@ def _derived_surface(past, temp_c, dew_c):
     if past and len(past) == PAST_HOURS:
         acc = 0.0
         for decay, row in zip(PAST_DECAY, past):
-            acc += decay * (row.get("rain", 0.0) + 0.7 * row.get("snow", 0.0))
+            acc += decay * (row.get("rain", 0.0) + 0.7 * row.get("snowfall", 0.0))
         wetness0 = min(1.0, max(0.0, acc / 30.0))
         last = past[-1]
         depth = last.get("snow_depth")
         if not depth:
-            depth = last.get("snow", 0.0)
+            depth = last.get("snowfall", 0.0)
         snow_cover = min(1.0, max(0.0, depth / 10.0))
-        min_temp = min(row.get("temp", temp_c) for row in past)
+        min_temp = min(row.get("temperature_2m", temp_c) for row in past)
         freeze_risk = (min(1.0, max(0.0, (2.5 - min_temp) / 5.0))
                        * min(1.0, max(0.0, _humidity(temp_c, dew_c))))
     return wetness0, snow_cover, freeze_risk
@@ -203,8 +203,10 @@ def derive(om, lat=None, lon=None, past=None):
     msg["freezeRisk"] = round(freeze_risk, 3)
     hourly = om.get("hourly") or {}
     sp, dr = hourly.get("wind_speed_700hPa"), hourly.get("wind_direction_700hPa")
-    if sp and dr and isinstance(sp[0], (int, float)) and isinstance(dr[0], (int, float)):
-        msg["aloft"] = {"ms": float(sp[0]), "fromDeg": float(dr[0])}
+    # With past_hours=3 + forecast_hours=1 the hourly arrays end at the current hour: the last
+    # element is "now" (index 0 was the oldest past hour and made the drift 3 h stale).
+    if sp and dr and isinstance(sp[-1], (int, float)) and isinstance(dr[-1], (int, float)):
+        msg["aloft"] = {"ms": float(sp[-1]), "fromDeg": float(dr[-1])}
     if isinstance(om.get("utc_offset_seconds"), int):
         msg["utcOffsetS"] = om["utc_offset_seconds"]
     if isinstance(om.get("timezone"), str):
