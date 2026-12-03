@@ -60,6 +60,8 @@ function M.onTile(anchorId, key, data)
       gx = math.floor(cx / TILE), gy = math.floor(cy / TILE) }
     dirty = true
     if type(data.deChurches) == 'table' then M.onChurches('g:' .. tostring(key), data.deChurches) end
+    if type(data.deRailCrossings) == 'table' then M.onCrossings('g:' .. tostring(key), data.deRailCrossings) end
+    if type(data.deMaxHeightUnderpasses) == 'table' then M.onUnderpasses('g:' .. tostring(key), data.deMaxHeightUnderpasses) end
     return
   end
   local tx, ty = tostring(key):match('(%-?%d+)_(%-?%d+)$')
@@ -69,6 +71,8 @@ function M.onTile(anchorId, key, data)
     cx = tx * TILE + TILE / 2, cy = ty * TILE + TILE / 2, gx = tx, gy = ty }
   dirty = true
   if type(data.deChurches) == 'table' then M.onChurches(k, data.deChurches) end
+  if type(data.deRailCrossings) == 'table' then M.onCrossings(k, data.deRailCrossings) end
+  if type(data.deMaxHeightUnderpasses) == 'table' then M.onUnderpasses(k, data.deMaxHeightUnderpasses) end
 end
 
 function M.onDrop(anchorId, key)
@@ -78,11 +82,13 @@ function M.onDrop(anchorId, key)
     dirty = true
   end
   M.dropChurches(k)
+  M.dropCrossings(k)
+  M.dropUnderpasses(k)
 end
 
 -- Origin rebase (core.lua finishRebase): the tiles' nodes move with the world (p_new = R*p + t) and stay as ghosts
 -- until the new anchor's tiles cover them (as trees.lua's).
-local moveChurches
+local moveChurches, moveCrossings, moveUnderpasses
 function M.transform(xf)
   for _, t in pairs(tiles) do
     local a = t.nodes
@@ -99,6 +105,8 @@ function M.transform(xf)
   dirty = true
   moveSpaces(xf)            -- (the road tiles' sound spaces: their tiles stay as ghosts the same way, roads.lua)
   moveChurches(xf)
+  moveCrossings(xf)
+  moveUnderpasses(xf)
 end
 
 local function covered()
@@ -432,6 +440,8 @@ function M.dropSpaces(key)
   end
   spaces[key] = nil
   M.dropChurches(key)
+  M.dropCrossings(key)
+  M.dropUnderpasses(key)
 end
 
 moveSpaces = function(xf)
@@ -900,6 +910,357 @@ local function updateCobbleRoll(now, speed)
   end
 end
 
+-- Phase D3 Environmental Audio:
+-- 1. Level-crossing warning bell (`level_crossing_bell.wav`) on approaching active `railway=level_crossing` nodes.
+-- 2. Subtle village/garden ambient soundscape (`village_garden_loop.wav`) at low speeds (< 55 km/h) inside towns.
+-- 3. Acoustic underpass reverb/echo (`underpass_reverb.wav` + `SFXSpace`) on `maxheight` railway underpasses.
+M.CROSSING_BELL_FILE = '/levels/beamng_earth/art/sound/level_crossing_bell.wav'
+M.CROSSING_TRIGGER_M = 85.0
+M.CROSSING_COOLDOWN_S = 5.0
+M.CROSSING_MAX_VOL = 0.70
+M.CROSSING_LENGTH_S = 2.0
+
+M.VILLAGE_FILE = '/levels/beamng_earth/art/sound/village_garden_loop.wav'
+M.VILLAGE_MAX_SPEED_MS = 55.0 / 3.6
+M.VILLAGE_FULL_SPEED_MS = 30.0 / 3.6
+M.VILLAGE_GAIN = 0.22
+M.VILLAGE_FADE_S = 0.8
+
+M.UNDERPASS_REVERB_FILE = '/levels/beamng_earth/art/sound/underpass_reverb.wav'
+M.UNDERPASS_REVERB_GAIN = 0.55
+M.UNDERPASS_REVERB_MIN_SPEED_MS = 3.0
+M.UNDERPASS_REVERB_FULL_SPEED_MS = 25.0
+M.UNDERPASS_REVERB_COOLDOWN_S = 1.5
+M.UNDERPASS_REVERB_LENGTH_S = 1.2
+
+local crossings = {}          -- tile key -> { { x, y, z, radius, active, prevDist, lastAt }, ... }
+local crossingBellEmitters = {}
+M.crossingBellCount = 0
+
+local villageEm = nil
+local villageVol = 0
+local villageAt = nil
+M.villageVol = 0
+
+local underpasses = {}        -- tile key -> { { x, y, z, l, w, h, yaw, maxh, spaceId }, ... }
+local underpassEmitters = {}
+local wasInMaxHeightUnderpass = false
+local lastUnderpassReverbAt = -math.huge
+M.underpassReverbCount = 0
+
+function M.onCrossings(key, list)
+  if type(list) ~= 'table' or #list == 0 then
+    crossings[key] = nil
+    return
+  end
+  local out = {}
+  for _, c in ipairs(list) do
+    if type(c) == 'table' and tonumber(c[1]) and tonumber(c[2]) then
+      out[#out + 1] = {
+        tonumber(c[1]),
+        tonumber(c[2]),
+        tonumber(c[3]) or 0,
+        math.max(10.0, tonumber(c[4]) or M.CROSSING_TRIGGER_M),
+        c[5] ~= false,
+        prevDist = nil,
+        lastAt = -math.huge,
+      }
+    end
+  end
+  crossings[key] = #out > 0 and out or nil
+end
+
+function M.dropCrossings(key)
+  crossings[key] = nil
+end
+
+moveCrossings = function(xf)
+  for _, list in pairs(crossings) do
+    for _, c in ipairs(list) do
+      c[1], c[2], c[3] = xf:apply(c[1], c[2], c[3])
+    end
+  end
+end
+
+function M.crossingBellVolume(dist, radius)
+  local r = tonumber(radius) or M.CROSSING_TRIGGER_M
+  local d = tonumber(dist) or math.huge
+  if r <= 0 or d > r or d < 0 then return 0 end
+  local t = math.max(0, 1 - d / r)
+  return M.CROSSING_MAX_VOL * t * t
+end
+
+function M.shouldTriggerCrossingBell(prevDist, curDist, radius, now, lastAt)
+  local r = tonumber(radius) or M.CROSSING_TRIGGER_M
+  local d = tonumber(curDist) or math.huge
+  if r <= 0 or d > r then return false end
+  if prevDist ~= nil and d > prevDist + 0.5 then return false end
+  if lastAt ~= nil and now ~= nil and (now - lastAt) < M.CROSSING_COOLDOWN_S then return false end
+  return true
+end
+
+local function playCrossingBellAt(cx, cy, cz, vol, now)
+  if not (createObject and Sim and FS and FS.fileExists and FS:fileExists(M.CROSSING_BELL_FILE)) then return false end
+  local ok, emitter = pcall(function()
+    local e = Sim.upcast(createObject('SFXEmitter'))
+    if not e then return nil end
+    local m = MatrixF(true)
+    m:setPosition(vec3(cx, cy, cz))
+    e:setTransform(m)
+    e:setField('fileName', 0, M.CROSSING_BELL_FILE)
+    e:setField('playOnAdd', 0, '1')
+    e:setField('is3D', 0, '1')
+    e:setField('isLooping', 0, '0')
+    e:setField('volume', 0, tostring(vol))
+    e.canSave = false
+    e:registerObject('bngEarthCrossingBell_' .. (Engine and Engine.generateUUID and Engine.generateUUID() or tostring(now)))
+    e:play()
+    if e.setVolumePitchCT then pcall(e.setVolumePitchCT, e, vol, 1, 0, 0) end
+    return e
+  end)
+  if ok and emitter then
+    crossingBellEmitters[#crossingBellEmitters + 1] = { object = emitter, expires = now + M.CROSSING_LENGTH_S }
+    M.crossingBellCount = M.crossingBellCount + 1
+    return true
+  end
+  return false
+end
+
+local function updateCrossingBells(now)
+  for i = #crossingBellEmitters, 1, -1 do
+    local item = crossingBellEmitters[i]
+    if now >= item.expires then
+      if item.object and simObjectExists and simObjectExists(item.object) then pcall(item.object.delete, item.object) end
+      table.remove(crossingBellEmitters, i)
+    end
+  end
+  if not next(crossings) then return end
+  local muted = isMuted()
+  for _, list in pairs(crossings) do
+    for _, c in ipairs(list) do
+      local d = math.sqrt((listener.x - c[1]) ^ 2 + (listener.y - c[2]) ^ 2)
+      if c[5] and not muted and M.shouldTriggerCrossingBell(c.prevDist, d, c[4], now, c.lastAt) then
+        local vol = M.crossingBellVolume(d, c[4])
+        if vol > 0.01 and playCrossingBellAt(c[1], c[2], c[3], vol, now) then
+          c.lastAt = now
+        end
+      end
+      c.prevDist = d
+    end
+  end
+end
+
+local TOWN_CLASSES = {
+  residential = true, living_street = true, pedestrian = true,
+}
+
+function M.isInTown(x, y, z)
+  local ng = extensions and extensions.beamngEarth_navgraph
+  if ng and type(ng.speedProfileAt) == 'function' then
+    local ok, prof = pcall(ng.speedProfileAt, x, y, z)
+    if ok and type(prof) == 'table' and (prof.distance or math.huge) <= 35 then
+      if prof.urban == true or prof.town == true or prof.inTown == true then return true end
+      if prof.urban == false then return false end
+      if prof.roadClass and TOWN_CLASSES[tostring(prof.roadClass):lower()] then return true end
+    end
+  end
+  for _, list in pairs(churches) do
+    for _, c in ipairs(list) do
+      local d = math.sqrt((x - c[1]) ^ 2 + (y - c[2]) ^ 2)
+      if d <= c[4] then return true end
+    end
+  end
+  return false
+end
+
+function M.villageAmbienceVolume(speedMs, inTown)
+  if not inTown then return 0 end
+  local s = math.max(0, tonumber(speedMs) or 0)
+  if s >= M.VILLAGE_MAX_SPEED_MS then return 0 end
+  if s <= M.VILLAGE_FULL_SPEED_MS then return M.VILLAGE_GAIN end
+  local t = (M.VILLAGE_MAX_SPEED_MS - s) / math.max(1e-6, M.VILLAGE_MAX_SPEED_MS - M.VILLAGE_FULL_SPEED_MS)
+  return M.VILLAGE_GAIN * math.max(0, math.min(1, t))
+end
+
+local function updateVillageGarden(now, speed)
+  local dt = villageAt and math.min(math.max(0, now - villageAt), 0.5) or 0
+  villageAt = now
+  local inTown = (not isMuted()) and (not inTunnel(listener.x, listener.y, listener.z)) and M.isInTown(listener.x, listener.y, listener.z)
+  local wantVol = M.villageAmbienceVolume(speed, inTown)
+  local step = math.max(M.VILLAGE_GAIN, villageVol) * dt / math.max(0.05, M.VILLAGE_FADE_S)
+  if villageVol < wantVol then
+    villageVol = math.min(wantVol, villageVol + step)
+  else
+    villageVol = math.max(wantVol, villageVol - step)
+  end
+  M.villageVol = villageVol
+  if villageEm and simObjectExists and not simObjectExists(villageEm) then villageEm = nil end
+  if villageVol > 0.001 and not villageEm then
+    if createObject and Sim and FS and FS.fileExists and FS:fileExists(M.VILLAGE_FILE) then
+      local ok, emitter = pcall(function()
+        local e = Sim.upcast(createObject('SFXEmitter'))
+        if not e then return nil end
+        e:setTransform(MatrixF(true))
+        e:setField('fileName', 0, M.VILLAGE_FILE)
+        e:setField('playOnAdd', 0, '1')
+        e:setField('is3D', 0, '0')
+        e:setField('isLooping', 0, '1')
+        e:setField('volume', 0, tostring(villageVol))
+        e.canSave = false
+        e:registerObject('bngEarthVillageGarden')
+        e:play()
+        if e.setVolumePitchCT then pcall(e.setVolumePitchCT, e, villageVol, 1, 0, 0) end
+        return e
+      end)
+      if ok and emitter then villageEm = emitter end
+    end
+  end
+  if villageEm then
+    if villageVol <= 0.001 and wantVol <= 0 then
+      pcall(villageEm.delete, villageEm)
+      villageEm = nil
+    else
+      if villageEm.setVolumePitchCT then pcall(villageEm.setVolumePitchCT, villageEm, villageVol, 1, 0, 0) end
+    end
+  end
+end
+
+function M.onUnderpasses(key, list)
+  M.dropUnderpasses(key)
+  if type(list) ~= 'table' or #list == 0 then return end
+  local out = {}
+  for _, u in ipairs(list) do
+    if type(u) == 'table' and tonumber(u[1]) and tonumber(u[2]) then
+      local x, y, z = tonumber(u[1]), tonumber(u[2]), tonumber(u[3]) or 0
+      local l = tonumber(u[4]) or 18.0
+      local w = tonumber(u[5]) or 12.0
+      local h = tonumber(u[6]) or 6.0
+      local yaw = tonumber(u[7]) or 0.0
+      local maxh = tonumber(u[8]) or 3.8
+      local spaceId = nil
+      if createObject and Sim and scenetree then
+        local ambName = 'Level_Tunnel_Open'
+        local o
+        local pool = parked[ambName]
+        while pool and #pool > 0 and not o do
+          o = scenetree.findObjectById(table.remove(pool))
+          if o then M.spacesParked = M.spacesParked - 1 end
+        end
+        if not o then
+          o = Sim.upcast(createObject('SFXSpace'))
+          if o then
+            o:setField('soundAmbience', 0, ambName)
+            o.canSave = false
+            o:registerObject('bngEarthMaxHeightSpace_' .. (M.spacesMade + 1))
+            M.spacesMade = M.spacesMade + 1
+          end
+        end
+        if o then
+          placeSpace(o, { 2, x, y, z, l, w, h, yaw })
+          spaceId = o:getId()
+        end
+      end
+      out[#out + 1] = { x, y, z, l, w, h, yaw, maxh, spaceId = spaceId }
+    end
+  end
+  underpasses[key] = #out > 0 and out or nil
+end
+
+function M.dropUnderpasses(key)
+  for _, u in ipairs(underpasses[key] or {}) do
+    if u.spaceId and scenetree then
+      local o = scenetree.findObjectById(u.spaceId)
+      if o then
+        o:setPosition(vec3(0, 0, M.PARK_Z))
+        o:setScale(vec3(1, 1, 1))
+        parked['Level_Tunnel_Open'] = parked['Level_Tunnel_Open'] or {}
+        table.insert(parked['Level_Tunnel_Open'], u.spaceId)
+        M.spacesParked = M.spacesParked + 1
+      end
+    end
+  end
+  underpasses[key] = nil
+end
+
+moveUnderpasses = function(xf)
+  for _, list in pairs(underpasses) do
+    for _, u in ipairs(list) do
+      local x, y, z = xf:apply(u[1], u[2], u[3])
+      local ax, ay = xf:apply(u[1] + math.cos(u[7]), u[2] + math.sin(u[7]), u[3])
+      u[1], u[2], u[3], u[7] = x, y, z, math.atan2(ay - y, ax - x)
+      if u.spaceId and scenetree then
+        local o = scenetree.findObjectById(u.spaceId)
+        if o then placeSpace(o, { 2, u[1], u[2], u[3], u[4], u[5], u[6], u[7] }) end
+      end
+    end
+  end
+end
+
+function M.inMaxHeightUnderpass(x, y, z)
+  for _, list in pairs(underpasses) do
+    for _, u in ipairs(list) do
+      local dx, dy = x - u[1], y - u[2]
+      local c, s = math.cos(u[7]), math.sin(u[7])
+      if math.abs(dx * c + dy * s) <= u[4] / 2 and math.abs(-dx * s + dy * c) <= u[5] / 2
+          and math.abs(z - u[3]) <= u[6] / 2 then
+        return true, u[8]
+      end
+    end
+  end
+  return false, nil
+end
+
+function M.underpassReverbVolume(speedMs)
+  local s = math.max(0, tonumber(speedMs) or 0)
+  if s < M.UNDERPASS_REVERB_MIN_SPEED_MS then return 0, 0.9 end
+  local t = math.max(0, math.min(1, (s - M.UNDERPASS_REVERB_MIN_SPEED_MS) / (M.UNDERPASS_REVERB_FULL_SPEED_MS - M.UNDERPASS_REVERB_MIN_SPEED_MS)))
+  return M.UNDERPASS_REVERB_GAIN * (0.4 + 0.6 * t), 0.9 + 0.25 * t
+end
+
+local function playUnderpassReverb(speed, now)
+  if not (createObject and Sim and FS and FS.fileExists and FS:fileExists(M.UNDERPASS_REVERB_FILE)) then return false end
+  local vol, pitch = M.underpassReverbVolume(speed)
+  if vol <= 0.01 then return false end
+  local ok, emitter = pcall(function()
+    local e = Sim.upcast(createObject('SFXEmitter'))
+    if not e then return nil end
+    e:setTransform(MatrixF(true))
+    e:setField('fileName', 0, M.UNDERPASS_REVERB_FILE)
+    e:setField('playOnAdd', 0, '1')
+    e:setField('is3D', 0, '0')
+    e:setField('isLooping', 0, '0')
+    e:setField('volume', 0, tostring(vol))
+    e.canSave = false
+    e:registerObject('bngEarthUnderpassReverb_' .. (Engine and Engine.generateUUID and Engine.generateUUID() or tostring(now)))
+    e:play()
+    if e.setVolumePitchCT then pcall(e.setVolumePitchCT, e, vol, pitch, 0, 0) end
+    return e
+  end)
+  if ok and emitter then
+    underpassEmitters[#underpassEmitters + 1] = { object = emitter, expires = now + M.UNDERPASS_REVERB_LENGTH_S }
+    M.underpassReverbCount = M.underpassReverbCount + 1
+    return true
+  end
+  return false
+end
+
+local function updateUnderpassReverb(now, speed)
+  for i = #underpassEmitters, 1, -1 do
+    local item = underpassEmitters[i]
+    if now >= item.expires then
+      if item.object and simObjectExists and simObjectExists(item.object) then pcall(item.object.delete, item.object) end
+      table.remove(underpassEmitters, i)
+    end
+  end
+  local inUp = M.inMaxHeightUnderpass(listener.x, listener.y, listener.z)
+  if inUp and not wasInMaxHeightUnderpass and not isMuted()
+      and speed >= M.UNDERPASS_REVERB_MIN_SPEED_MS
+      and (now - lastUnderpassReverbAt) >= M.UNDERPASS_REVERB_COOLDOWN_S then
+    if playUnderpassReverb(speed, now) then lastUnderpassReverbAt = now end
+  end
+  wasInMaxHeightUnderpass = inUp
+end
+
 -- Every frame (core.lua): the cloud made again when the listener has moved or the tiles near it changed; the room
 -- tone follows the listener. Another anchor's tiles go (a teleport), but a rebase's ghosts. sea: sea.lua (the rivers).
 function M.update(anchorId, sea)
@@ -911,6 +1272,9 @@ function M.update(anchorId, sea)
   updateWhoosh(now, speed)
   updateVillageBells(now)
   updateCobbleRoll(now, speed)
+  updateCrossingBells(now)
+  updateVillageGarden(now, speed)
+  updateUnderpassReverb(now, speed)
   if not next(tiles) and not current then return end
   for k, t in pairs(tiles) do
     if (t.ghost and now - t.ghost > M.GHOST_MAX_S) or (not t.ghost and not t.geo and t.anchor ~= anchorId) then
@@ -945,6 +1309,17 @@ function M.clear()
   M.bellCount = 0
   if cobbleEm and simObjectExists and simObjectExists(cobbleEm) then pcall(cobbleEm.delete, cobbleEm) end
   cobbleEm, cobbleVol, cobbleAt, M.cobbleVol = nil, 0, nil, 0
+  for _, item in ipairs(crossingBellEmitters) do
+    if item.object and simObjectExists and simObjectExists(item.object) then pcall(item.object.delete, item.object) end
+  end
+  crossingBellEmitters, crossings, M.crossingBellCount = {}, {}, 0
+  if villageEm and simObjectExists and simObjectExists(villageEm) then pcall(villageEm.delete, villageEm) end
+  villageEm, villageVol, villageAt, M.villageVol = nil, 0, nil, 0
+  for key in pairs(underpasses) do M.dropUnderpasses(key) end
+  for _, item in ipairs(underpassEmitters) do
+    if item.object and simObjectExists and simObjectExists(item.object) then pcall(item.object.delete, item.object) end
+  end
+  underpassEmitters, underpasses, wasInMaxHeightUnderpass, lastUnderpassReverbAt, M.underpassReverbCount = {}, {}, false, -math.huge, 0
   tiles, dirty, builtAt, biome, current = {}, false, nil, nil, nil
   setRoomtone(nil)
   local af = forest()
@@ -966,7 +1341,8 @@ function M.status()
   return { tiles = n, nodes = M.nodes, builds = M.builds, buildMs = M.buildMs, wind = current and current[1],
     roomtone = current and current[2], ribbons = M.ribbons,
     ribbonMs = M.ribbonMs, ribbonBuilds = M.ribbonBuilds, spacesMade = M.spacesMade, shoreRibbons = M.shoreRibbons,
-    rain = M.rainVol, whooshes = M.whooshCount, bells = M.bellCount, cobble = M.cobbleVol }
+    rain = M.rainVol, whooshes = M.whooshCount, bells = M.bellCount, cobble = M.cobbleVol,
+    crossingBells = M.crossingBellCount, village = M.villageVol, underpassReverbs = M.underpassReverbCount }
 end
 
 return M

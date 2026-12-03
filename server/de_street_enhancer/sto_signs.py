@@ -1056,6 +1056,298 @@ def _box_in_germany(frame, box: tuple[float, float, float, float]) -> bool:
     return germany.touches(lo, la)
 
 
+def _collect_calming_and_turning(
+    md,
+    frame,
+    box: tuple[float, float, float, float],
+    cells=None,
+) -> tuple[list[tuple[float, float, str]], list[tuple[float, float]]]:
+    """Collect `traffic_calming=island`/`choker` and `highway=turning_circle` points in ENU."""
+    calming_pts: list[tuple[float, float, str]] = []
+    turning_pts: list[tuple[float, float]] = []
+    seen_calm: set[tuple[int, int, str]] = set()
+    seen_turn: set[tuple[int, int]] = set()
+
+    def _add_calm(e: float, n: float, kind: str):
+        if not (math.isfinite(e) and math.isfinite(n)):
+            return
+        k = (round(e), round(n), kind)
+        if k not in seen_calm:
+            seen_calm.add(k)
+            calming_pts.append((float(e), float(n), kind))
+
+    def _add_turn(e: float, n: float):
+        if not (math.isfinite(e) and math.isfinite(n)):
+            return
+        k = (round(e), round(n))
+        if k not in seen_turn:
+            seen_turn.add(k)
+            turning_pts.append((float(e), float(n)))
+
+    def _scan_roads_feats(r_feats):
+        if r_feats is None or not len(r_feats):
+            return
+        for lo, la, tags in list(railtags.sign_nodes(r_feats) or ()) + list(r_feats.__dict__.get("_rail_nodes", ()) or ()):
+            if not isinstance(tags, dict):
+                continue
+            tc = str(tags.get("traffic_calming", "")).strip().lower()
+            hw = str(tags.get("highway", "")).strip().lower()
+            if tc in ("island", "choker") or hw == "turning_circle":
+                e, n, _ = frame.geodetic_to_enu(float(la), float(lo), 0.0)
+                if tc in ("island", "choker"):
+                    _add_calm(float(e), float(n), tc)
+                if hw == "turning_circle":
+                    _add_turn(float(e), float(n))
+        attrs = getattr(r_feats, "attrs", {}) or {}
+        tags_col = attrs.get("tags")
+        tc_col = attrs.get("traffic_calming")
+        if tags_col is not None or tc_col is not None:
+            for i in range(len(r_feats)):
+                tc = str(tc_col[i] or "").strip().lower() if tc_col is not None else ""
+                tags = _parse_tags(tags_col[i]) if tags_col is not None else {}
+                if tc not in ("island", "choker"):
+                    tc = str(tags.get("traffic_calming", "")).strip().lower()
+                hw = str(tags.get("highway", "")).strip().lower()
+                if tc not in ("island", "choker") and hw != "turning_circle":
+                    continue
+                parts = r_feats.parts(i) if hasattr(r_feats, "parts") else None
+                if not parts or not parts[0] or len(parts[0][0]) < 1:
+                    continue
+                e, n = mapgeom.enu_xy(r_feats, frame, np.asarray(parts[0][0], dtype=np.float64))
+                if len(e) == 0:
+                    continue
+                px, py = float(np.mean(e)), float(np.mean(n))
+                if tc in ("island", "choker"):
+                    _add_calm(px, py, tc)
+                if hw == "turning_circle":
+                    _add_turn(px, py)
+
+    if cells is not None:
+        for r_feats in cells:
+            _scan_roads_feats(r_feats)
+
+    if md is not None:
+        for cell_key in _bbox_cells(frame, box):
+            _scan_roads_feats(_cell_layer(md, cell_key, "roads"))
+            i_feats = _cell_layer(md, cell_key, "infrastructure")
+            if i_feats is None or not len(i_feats):
+                continue
+            attrs = getattr(i_feats, "attrs", {}) or {}
+            cls_col = attrs.get("class")
+            tags_col = attrs.get("tags")
+            for i in range(len(i_feats)):
+                cls_v = str(cls_col[i] or "").strip().lower() if cls_col is not None else ""
+                tags = _parse_tags(tags_col[i] if tags_col is not None else None)
+                tc = str(tags.get("traffic_calming", "")).strip().lower()
+                if tc not in ("island", "choker") and cls_v in ("island", "choker"):
+                    tc = cls_v
+                hw = str(tags.get("highway", "")).strip().lower()
+                is_turn = hw == "turning_circle" or cls_v == "turning_circle"
+                if tc not in ("island", "choker") and not is_turn:
+                    continue
+                parts = i_feats.parts(i)
+                if not parts or not parts[0] or len(parts[0][0]) < 1:
+                    continue
+                e, n = mapgeom.enu_xy(i_feats, frame, np.asarray(parts[0][0], dtype=np.float64))
+                if len(e) == 0:
+                    continue
+                px, py = float(np.mean(e)), float(np.mean(n))
+                if tc in ("island", "choker"):
+                    _add_calm(px, py, tc)
+                if is_turn:
+                    _add_turn(px, py)
+
+    return calming_pts, turning_pts
+
+
+def _snap_point_to_road(
+    px: float,
+    py: float,
+    entries: list,
+    max_dist_m: float = 15.0,
+    skip_motorway: bool = True,
+):
+    """Return `(fid, sp, pts, seg, seg_l, cum, total, s_hit, pos, tang, dist)` for nearest road."""
+    best = None
+    best_d = float(max_dist_m)
+    for fid, sp, pts, seg, seg_l, cum, total in entries:
+        if skip_motorway and getattr(sp, "cls", "") in ("motorway", "motorway_link", "trunk", "trunk_link"):
+            continue
+        a = pts[:-1]
+        l2 = np.maximum((seg * seg).sum(1), 1e-12)
+        t = np.clip(((px - a[:, 0]) * seg[:, 0] + (py - a[:, 1]) * seg[:, 1]) / l2, 0.0, 1.0)
+        q = a + t[:, None] * seg
+        dist = np.hypot(px - q[:, 0], py - q[:, 1])
+        k = int(np.argmin(dist))
+        d_k = float(dist[k])
+        if d_k < best_d:
+            best_d = d_k
+            s_hit = float(cum[k]) + float(t[k]) * float(seg_l[k])
+            pos, tang = _sample_along(pts, seg, seg_l, cum, s_hit)
+            best = (fid, sp, pts, seg, seg_l, cum, total, s_hit, pos, tang, d_k)
+    return best
+
+
+def _plan_traffic_calming_signs(
+    entries: list,
+    box: tuple[float, float, float, float],
+    frame,
+    existing_signs: list[tuple[float, float, set[str]]],
+    calming_pts: list[tuple[float, float, str]],
+) -> list[tuple[float, float, float, float, dict]]:
+    """Plan `DE:222` keep-right signs on `traffic_calming=island`/`choker` splitter heads."""
+    out: list[tuple[float, float, float, float, dict]] = []
+    for px, py, tc_kind in calming_pts:
+        hit = _snap_point_to_road(px, py, entries, max_dist_m=15.0, skip_motorway=True)
+        if hit is None:
+            continue
+        _fid, sp, _pts, _seg, _seg_l, _cum, _total, _s_hit, pos, tang, _d = hit
+        if not _in_box(box, float(pos[0]), float(pos[1])) or not germany.de_at(frame, float(pos[0]), float(pos[1]))[0]:
+            continue
+        is_oneway = bool(getattr(sp, "oneway", False))
+        # Place DE:222 at the splitter island head(s) facing approaching drivers.
+        head_off = 3.2 if tc_kind == "island" else 1.8
+        approaches = [(-tang, -head_off)] if is_oneway else [(-tang, -head_off), (tang, head_off)]
+        for face_dir, along_off in approaches:
+            sx = float(pos[0] + tang[0] * along_off)
+            sy = float(pos[1] + tang[1] * along_off)
+            if not _in_box(box, sx, sy):
+                continue
+            if _has_nearby_osm(existing_signs, sx, sy, "DE:222"):
+                continue
+            out.append((
+                sx,
+                sy,
+                float(face_dir[0]),
+                float(face_dir[1]),
+                {"traffic_sign": "DE:222", "bne:calming": tc_kind},
+            ))
+    return out
+
+
+def plan_calming_islands(
+    md,
+    frame,
+    box: tuple[float, float, float, float],
+    near_roads: list,
+    ground=None,
+    calming_pts: list[tuple[float, float, str]] | None = None,
+    cells=None,
+    level: str = "medium",
+    fast_pass: bool = False,
+) -> list[dict]:
+    """Plan paved median splitter islands for `traffic_calming=island` and `traffic_calming=choker`."""
+    if fast_pass or not near_roads or frame is None:
+        return []
+    if not _box_in_germany(frame, box):
+        return []
+    entries = _road_entries(near_roads)
+    if not entries:
+        return []
+
+    if calming_pts is None:
+        cpts, _ = _collect_calming_and_turning(md, frame, box, cells=cells)
+    else:
+        cpts = list(calming_pts)
+
+    islands_out: list[dict] = []
+    for px, py, tc_kind in cpts:
+        hit = _snap_point_to_road(px, py, entries, max_dist_m=15.0, skip_motorway=True)
+        if hit is None:
+            continue
+        fid, sp, _pts, _seg, _seg_l, _cum, _total, _s_hit, pos, tang, _d = hit
+        if not _in_box(box, float(pos[0]), float(pos[1])) or not germany.de_at(frame, float(pos[0]), float(pos[1]))[0]:
+            continue
+        rw = float(getattr(sp, "width", 6.5) or 6.5)
+        hw = rw * 0.5
+        right_n = np.array([tang[1], -tang[0]], dtype=np.float64)
+        half_len = 3.5 if tc_kind == "island" else 2.0
+        isl_hw = min(0.85, max(0.42, hw * 0.22)) if tc_kind == "island" else min(0.65, max(0.35, hw * 0.16))
+        cz = _sample_z(ground, float(pos[0]), float(pos[1]))
+
+        # Elongated tapered splitter island polygon (counter-clockwise).
+        st = np.linspace(-half_len, half_len, 9)
+        taper = 1.0 - 0.55 * (np.abs(st) / half_len) ** 2
+        w_prof = isl_hw * taper
+        spine = pos[None, :] + st[:, None] * tang[None, :]
+        left_pts = spine - right_n[None, :] * w_prof[:, None]
+        right_pts = spine + right_n[None, :] * w_prof[:, None]
+        outline_xy = np.vstack([right_pts, left_pts[::-1]])
+        area = 0.5 * float(
+            np.dot(outline_xy[:, 0], np.roll(outline_xy[:, 1], -1))
+            - np.dot(outline_xy[:, 1], np.roll(outline_xy[:, 0], -1))
+        )
+        if area < 0:
+            outline_xy = outline_xy[::-1]
+        outline = [[float(q[0]), float(q[1]), cz] for q in outline_xy]
+        nose = pos - tang * (half_len - 0.3)
+        islands_out.append({
+            "kind": tc_kind,
+            "fid": fid,
+            "x": float(pos[0]),
+            "y": float(pos[1]),
+            "z": cz,
+            "tx": float(tang[0]),
+            "ty": float(tang[1]),
+            "length_m": float(2.0 * half_len),
+            "half_width_m": float(isl_hw),
+            "outline": outline,
+            "sign_xy": [float(nose[0]), float(nose[1]), cz],
+        })
+    return islands_out
+
+
+def plan_turning_circles(
+    md,
+    frame,
+    box: tuple[float, float, float, float],
+    near_roads: list,
+    ground=None,
+    turning_pts: list[tuple[float, float]] | None = None,
+    cells=None,
+    level: str = "medium",
+    fast_pass: bool = False,
+) -> list[dict]:
+    """Plan paved cul-de-sac turning circles on `highway=turning_circle` nodes."""
+    if fast_pass or not near_roads or frame is None:
+        return []
+    if not _box_in_germany(frame, box):
+        return []
+    entries = _road_entries(near_roads)
+    if not entries:
+        return []
+
+    if turning_pts is None:
+        _, tpts = _collect_calming_and_turning(md, frame, box, cells=cells)
+    else:
+        tpts = list(turning_pts)
+
+    circles_out: list[dict] = []
+    for px, py in tpts:
+        hit = _snap_point_to_road(px, py, entries, max_dist_m=15.0, skip_motorway=True)
+        if hit is None:
+            continue
+        fid, sp, _pts, _seg, _seg_l, _cum, _total, _s_hit, pos, _tang, _d = hit
+        if not _in_box(box, float(px), float(py)) or not germany.de_at(frame, float(px), float(py))[0]:
+            continue
+        rw = float(getattr(sp, "width", 5.5) or 5.5)
+        radius = max(6.5, min(11.0, rw * 0.5 + 4.0))
+        cx, cy = float(px), float(py)
+        cz = _sample_z(ground, cx, cy)
+        angles = np.linspace(0.0, 2.0 * math.pi, 18, endpoint=False)
+        poly = [[float(cx + radius * math.cos(a)), float(cy + radius * math.sin(a)), cz] for a in angles]
+        circles_out.append({
+            "kind": "turning_circle",
+            "fid": fid,
+            "x": cx,
+            "y": cy,
+            "z": cz,
+            "radius": float(radius),
+            "poly": poly,
+        })
+    return circles_out
+
+
 def synthetic_sign_nodes(
     md,
     frame,
@@ -1066,6 +1358,7 @@ def synthetic_sign_nodes(
     ty: int = 0,
     level: str = "medium",
     fast_pass: bool = False,
+    calming_pts: list[tuple[float, float, str]] | None = None,
 ) -> list[tuple[float, float, dict]]:
     """Return synthetic `(lon, lat, tags_dict)` sign nodes for roadsigns atlas injection.
 
@@ -1074,6 +1367,7 @@ def synthetic_sign_nodes(
       - `DE:357` dead-end signs on `noexit=yes` streets
       - `DE:325.1` living street signs on both ends of `highway=living_street`
       - `DE:156` countdown beacons (3/2/1 stripes) 150/100/50 m before `railway=level_crossing`
+      - `DE:222` keep-right signs on `traffic_calming=island`/`choker` splitter heads
     """
     if fast_pass or not near_roads or frame is None:
         return []
@@ -1085,12 +1379,15 @@ def synthetic_sign_nodes(
         return []
 
     existing_signs, noexit_fids, noexit_pts, crossings, zebra_pts = _collect_existing_osm(md, frame, box)
+    if calming_pts is None:
+        calming_pts, _ = _collect_calming_and_turning(md, frame, box)
     raw: list[tuple[float, float, float, float, dict]] = []
     raw.extend(_plan_chevrons(entries, box, frame, existing_signs))
     raw.extend(_plan_dead_ends(entries, box, frame, existing_signs, noexit_fids, noexit_pts))
     raw.extend(_plan_living_streets(entries, box, frame, existing_signs))
     raw.extend(_plan_level_crossing_beacons(entries, box, frame, existing_signs, crossings))
     raw.extend(_plan_zebra_crossings(entries, box, frame, existing_signs, zebra_pts))
+    raw.extend(_plan_traffic_calming_signs(entries, box, frame, existing_signs, calming_pts))
     kept = _dedup_candidates(raw)
 
     out: list[tuple[float, float, dict]] = []

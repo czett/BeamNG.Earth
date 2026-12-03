@@ -7,6 +7,7 @@
       "codes": {"205": "prio.give_way", "206": "prio.stop", "208": "prio.oncoming", "301": "prio.priority_next", "306": "prio.main_road", "307": "prio.main_road_end",
                 "267": "reg.no_entry", "250": "reg.no_vehicles", "260": "reg.no_motor_vehicles", "276": "reg.no_overtaking", "280": "reg.no_overtaking_end",
                 "283": "reg.no_stopping", "286": "reg.no_parking", "215": "mand.roundabout", "220": "info.oneway",
+                "222": "mand.keep_right", "222-10": "mand.keep_left", "222-20": "mand.keep_right",
                 "325.1": "info.living_street", "325.2": "info.living_street_end", "330.1": "info.motorway",
                 "330.2": "info.motorway_end", "350": "info.crossing_right", "357": "info.dead_end", "237": "mand.bicycle",
                 "239": "mand.pedestrian", "101": "warn.danger", "102": "warn.crossroads", "103-10": "warn.curve_right",
