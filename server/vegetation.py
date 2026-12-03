@@ -773,11 +773,16 @@ def clumps(tree, lcls, lat):
     table = [255] * len(GROUPS)
     for g, c in CLUMP_OF.items():
         table[g] = c
-    member, cx, cy, ch, cr, cg, cu = fast._ef.veg_clumps(
-        np.ascontiguousarray(x, np.float64), np.ascontiguousarray(y, np.float64),
+    x = np.ascontiguousarray(x, np.float64)
+    y = np.ascontiguousarray(y, np.float64)
+    member, cx, cy, ch, cr, cg, cu, _st = fast._ef.veg_clumps(
+        x, y,
         np.ascontiguousarray(tree.group, np.uint8), np.ascontiguousarray(tree.kind, np.uint8),
         np.ascontiguousarray(tree.height, np.float32), np.ascontiguousarray(tree.rank, np.float32),
-        np.ascontiguousarray(lcls, np.uint8), table, KIND_TREE, WC["built"], clump_cell(lat), CLUMP_MIN)
+        np.ascontiguousarray(lcls, np.uint8), table, KIND_TREE, WC["built"], clump_cell(lat), CLUMP_MIN,
+        np.zeros((0, 4), np.float64), np.zeros(0, np.float64), (0.0, 0.0, 1.0, 1.0), 1.0,
+        (0.0, 0.0), 0.0, (float(x.min()), float(y.min()), float(x.max()), float(y.max())),
+        np.zeros((0, 0), bool))
     if not len(cx):
         return tree
     member = np.asarray(member, bool)

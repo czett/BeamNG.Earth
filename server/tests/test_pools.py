@@ -606,3 +606,103 @@ class ThreeTierPoolTest(unittest.TestCase):
         p.inflight = 2
         p._mid_active = 2
         self.assertFalse(p._mid_can_run())
+
+
+class LocalSlotsTest(unittest.TestCase):
+    """pools.SlotPool without the v2 scheduler (ROAD_SLOTS=on): one process per slot, 3-tier priority lanes preserved."""
+
+    def test_jobs_in_order(self):
+        p = pools.SlotPool(None, "test", 1, mp_context=SPAWN)
+        try:
+            self.assertEqual([f.result(timeout=60) for f in [p.submit(abs, -i) for i in range(4)]], [0, 1, 2, 3])
+            with self.assertRaises(ZeroDivisionError):
+                p.submit(divmod, 1, 0).result(timeout=60)
+            got = []
+            with p._queue_cv:
+                low = p.submit_low(abs, -9)
+                gone = p.submit(abs, -7)
+                self.assertTrue(gone.cancel(), "queued: cancelled")
+                normal = p.submit(abs, -5)
+                normal.add_done_callback(lambda f: got.append("normal"))
+                low.add_done_callback(lambda f: got.append("low"))
+            self.assertEqual((normal.result(timeout=60), low.result(timeout=60)), (5, 9))
+            self.assertEqual(got, ["normal", "low"], "the low job after the normal one")
+            self.assertTrue(gone.cancelled())
+            self.assertEqual(p.inflight, 0)
+        finally:
+            p.shutdown()
+
+    def test_one_slot_replaced_alone(self):
+        import time
+        p = pools.SlotPool(None, "test", 2, mp_context=SPAWN)
+        try:
+            slots = pools.members(p)
+            self.assertEqual(len(slots), 2)
+            for sl in slots:
+                self.assertEqual(sl.submit(abs, -1).result(timeout=60), 1)
+            before = [set(sl.worker_mb()) for sl in slots]
+            self.assertTrue(all(before))
+            running = slots[0].submit(time.sleep, 0.3)
+            self.assertTrue(slots[0].rotate("test"))
+            self.assertIsNone(running.result(timeout=60), "a job given to the slot before its replacement finished")
+            self.assertEqual(slots[0].submit(abs, -2).result(timeout=60), 2)
+            self.assertEqual(slots[1].submit(abs, -3).result(timeout=60), 3)
+            after = [set(sl.worker_mb()) for sl in slots]
+            self.assertTrue(after[0] and after[0].isdisjoint(before[0]), "the replaced slot: a new process")
+            self.assertEqual(after[1], before[1], "the other slot: its own process still")
+            self.assertEqual([f.result(timeout=60) for f in [p.submit(abs, -i) for i in range(6)]], list(range(6)))
+            self.assertEqual(p.inflight, 0)
+        finally:
+            p.shutdown()
+
+    def test_slot_pool_three_tier_pause_and_mid(self):
+        import time
+        p = pools.SlotPool(None, "test-3tier", 2, mp_context=SPAWN)
+        try:
+            self.assertEqual(p.submit_high(abs, -1).result(timeout=30), 1)
+            p.pause_low("hw")
+            self.assertTrue(p.is_low_paused("hw"))
+            low_fut = p.submit_low(abs, -99)
+            mid_fut = p.submit_mid(abs, -42)
+            self.assertEqual(mid_fut.result(timeout=30), 42)
+            time.sleep(0.2)
+            self.assertFalse(low_fut.done(), "Tier 2 must stay paused under SlotPool.pause_low")
+            p.resume_low("hw")
+            self.assertFalse(p.is_low_paused())
+            self.assertEqual(low_fut.result(timeout=30), 99)
+        finally:
+            p.shutdown()
+
+
+class LocalSlotsShutdownTest(unittest.TestCase):
+    def test_queued_jobs_finish_then_the_slots_close(self):
+        import time
+        p = pools.SlotPool(None, "test", 2, mp_context=SPAWN)
+        p.submit(abs, -1).result(timeout=60)
+        futs = [p.submit(time.sleep, 0.05) for _ in range(12)] + [p.submit(abs, -3)]
+        p.shutdown(wait=True)
+        self.assertTrue(all(f.done() and f.exception() is None for f in futs), "every queued job ran")
+        self.assertEqual(futs[-1].result(), 3)
+        with self.assertRaises(RuntimeError):
+            p.submit(abs, -1)
+        self.assertFalse(any(t.is_alive() for t in p._loops))
+        self.assertEqual(p.inflight, 0)
+
+    def test_cancel_futures_and_no_wait(self):
+        import time
+        p = pools.SlotPool(None, "test", 1, mp_context=SPAWN)
+        p.submit(abs, -1).result(timeout=60)
+        running = p.submit(time.sleep, 0.5)
+        deadline = time.monotonic() + 30
+        while not (running.running() or running.done()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        with p._queue_cv:
+            queued = [p.submit(abs, -i) for i in range(5)]
+            p.shutdown(wait=False, cancel_futures=True)
+        self.assertTrue(all(f.cancelled() for f in queued), "the queued jobs cancelled")
+        self.assertIsNone(running.result(timeout=60), "the running one finished in its open slot")
+        deadline = time.monotonic() + 30
+        while any(t.is_alive() for t in p._loops) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(any(t.is_alive() for t in p._loops))
+        self.assertEqual(p.inflight, 0)

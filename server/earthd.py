@@ -85,6 +85,7 @@ from dataclasses import dataclass, field, replace  # noqa: E402
 import numpy as np  # noqa: E402
 import dmath
 import dnp
+import fast  # noqa: E402
 from PIL import Image  # noqa: E402
 
 import blockworker  # noqa: E402
@@ -120,6 +121,7 @@ import transport_modes as transportmod  # noqa: E402
 import runtimeprofiler
 import streamleases
 import pools as poolsmod  # noqa: E402
+import v2host  # noqa: E402
 import memwatch as memwatchmod  # noqa: E402
 import srvrestart as srvrestartmod  # noqa: E402
 import plancache as plancachemod  # noqa: E402
@@ -383,7 +385,10 @@ RECENT_FULL = 2                 # full ground photos kept for the stand-ins' ove
 QUICK_MIN_COVER = 0.8          # share of a stand-in's texels real imagery must cover (else no stand-in)
 QUICK_SHARE_WAIT_S = 30.0       # Server._quick_once: a caller waits this long for the stand-in being made
 QUICK_MADE_KEPT = 256           # blocks whose stand-in file names _quick_once remembers
-QUICK_BASE_PX = 512             # a block's stand-in photo (write_quick_base): the imagery alone, 2 m texels
+QUICK_BASE_PX = 256             # a block's stand-in photo (write_quick_base): the imagery alone, 4 m texels on a 1 km block
+# Past the overlap, the far tiles' textures on disk (far_standin_tiles): what the far field showed there.
+FAR_STANDIN = os.environ.get("BNE_FAR_STANDIN", "on") != "off"
+FAR_STANDIN_MIN_SHARE = 0.9     # _far_quick takes the far textures alone when they cover this much (the rest filled round)
 BASE_NO_STANDIN_MAX_S = 8.0     # a block with no stand-in possible waits this long at most for its photo
 # A teleport's provisional first block waits this long at most for its photo after its heights, then goes with its
 # stand-in (made beside it), the photo swapped in when done (_base_later): the car placed ~1-2 s sooner on a fresh place
@@ -465,6 +470,15 @@ WHERE_PLACE_RETRY_S, WHERE_PLACE_TRIES = 5.0, 60
 # the modding API's places (Connection.places): incomplete requests waiting for their cells at a time, and how long
 # each waits (tries x WHERE_PLACE_RETRY_S: 2 min, then its last answer says it is still incomplete)
 PLACES_FOLLOWUPS, PLACES_TRIES = 4, 24
+# the modding API's towns (Connection.towns): the radius and count when the request names none (placenames caps both)
+TOWNS_RADIUS_DEFAULT_M, TOWNS_LIMIT_DEFAULT = 20000.0, 50
+# The modding API's ground heights (api.groundHeight 1.13, the mod's ground.lua):
+# at most this many points a request; each read from the DEM at the zoom whose pixels are about its distance from the
+# origin / GROUND_FAR_PX_DIV (the far tiles' own scale), at least GROUND_FAR_PX_MIN m.
+GROUND_POINTS_MAX = 512
+GROUND_FAR_PX_DIV, GROUND_FAR_PX_MIN = 48.0, 16.0
+GROUND_COORD_MAX = 2.0e7        # m from the origin: past half the earth's circumference a coordinate is nonsense
+GROUND_TASKS = 4                # ground requests running at once per connection (the ui_pool is shared)
 
 HM_CACHE = 24               # heightmaps kept beyond the protected ones (6 before 2026-10-30: a fast player's prefetched
                             # chain (PREFETCH_CHAIN) was evicted before the mod asked for it and built again)
@@ -712,6 +726,23 @@ def prefetch_procs():
     import budget
     gb = budget.total_gb() or 0.0
     return 2 if (os.cpu_count() or 0) >= PREFETCH_PROCS_CPUS and gb >= PREFETCH_PROCS_GB and not budget.small() else 1
+
+
+# The road tiles' pool as one process a slot (pools.SlotPool without the v2 scheduler) while the v2 host is off:
+# the memory watchdog replaces its biggest process alone, its jobs never stranded behind a replaced executor.
+# BNGE_ROAD_SLOTS=off: one executor of n processes, as before.
+ROAD_SLOTS = os.environ.get("BNGE_ROAD_SLOTS", "on").lower() not in ("off", "0", "false", "no")
+
+
+def v2_pool(name, n, cls, lane=None, slots=False, **kwargs):
+    """A worker process pool of n processes: pools.RespawningPool (slots: a pools.SlotPool of n single-process pools,
+    its jobs in order), or with BNE_V2_HOST (v2host.py) a pools.SlotPool whose jobs the Rust scheduler starts by class
+    and deadline (cls: its lane's own class; lane: the lane's name)."""
+    if not v2host.ON:
+        if slots:
+            return poolsmod.SlotPool(None, name, n, **kwargs)
+        return poolsmod.RespawningPool(name, n, **kwargs)
+    return poolsmod.SlotPool(v2host.sched(), name, n, cls=cls, lane=lane or name, **kwargs)
 READY_SET_M = 3000.0        # m: the built blocks round the player the mod is told of (terrain_ready_set)
 # The mod's terrain-follow rule (mod follow.lua): it asks once the player is more than
 # FOLLOW_PREPARE (Chebyshev) from the block centre, for snap256(player + v * FOLLOW_LEAD),
@@ -992,7 +1023,7 @@ _RESUME_HYST_CACHE = {}
 def _resume_supports_hysteresis(resume_low):
     """Cached capability check for `resume_low(..., hysteresis_s=...)` without calling inspect.signature in hot loops."""
     fn_ref = getattr(resume_low, "__func__", resume_low)
-    if fn_ref is poolsmod.RespawningPool.resume_low:
+    if fn_ref in (poolsmod.RespawningPool.resume_low, poolsmod.SlotPool.resume_low):
         return True
     try:
         cached = _RESUME_HYST_CACHE.get(fn_ref)
@@ -3029,7 +3060,7 @@ class Server:
             Server.wear_arg(self)), ROAD_TILE_TIMEOUT_S, abandon=lambda: Server.is_abandoned(self, anchor.id))
         return bool(got and got.get("content") and got.get("skin"))
 
-    def build_roads_geo(self, aid, gx, gy, content=True, skin=True, exact=None, fast_lane=False, low_prio=False):
+    def build_roads_geo(self, aid, gx, gy, content=True, skin=True, exact=None):
         """blockworker.roads_geo in a road process: geotile (gx, gy)'s content (once: kept by the mod across
         rebases), anchor aid's skin and exact variants. Its gas station pads kept for the ground's painters. None
         when the anchor is gone. Worker threads (roads.GeoTracker)."""
@@ -3041,14 +3072,12 @@ class Server:
         st = Server.stale_of(self, anchor)
         job = revisitmod.StaleJob(blockworker.roads_geo, st, only=True) if st else blockworker.roads_geo
         lh, mph, buried, lamps, country, gzoom = self.geo_rules(gx, gy)
-        submit = getattr(self.road_pool, "submit_low", self.road_pool.submit) if low_prio else self.road_pool.submit
-        fut = submit(
+        fut = self.road_pool.submit(
             job, aid, anchor.lat, anchor.lon, anchor.zooms[0], gx, gy, gzoom, self.out_dir,
             self.vfs_dir, self.sidewalks, DETAIL_ROAD_LIFT if self.near_visual == "detail" else 0.0,
             self.buildings, lh, mph, self.anchor_q(anchor) if skin else None, self.gas_stations, buried, lamps,
             country, content, skin, exact, Server.pole_profile(self), designsmod.enabled(self.dej_on),
-            Server.towns_enabled(self), Server.wear_arg(self), Server.de_detail_arg(self),
-            fast_lane=fast_lane, scenery_delta=bool(low_prio and not fast_lane))
+            Server.towns_enabled(self), Server.wear_arg(self), Server.de_detail_arg(self))
         t0, waited = time.perf_counter(), []
         try:
             res = poolsmod.result_running(fut, ROAD_TILE_TIMEOUT_S, waited, abandon=lambda: Server.is_abandoned(self, aid)
@@ -5294,7 +5323,7 @@ class Server:
                 info["stages"]["baseQuick"] = time.perf_counter() - t1
             if not base.done() and not quick and early is None and getattr(self, "speed", 0.0) < QUICK_SYNC_MAX_V \
                     and self.imagery is not None:     # (an early one tried: not again here, _quick_later)
-                quick = self._quick_once(anchor, cx, cy, lambda: (
+                quick = self._quick_once(anchor, cx, cy, lambda: self._far_quick(anchor, cx, cy) or (
                     self._quick_elsewhere(anchor, cx, cy, lane) if lane == LANE_REQUEST else None)
                     or self.write_quick_base(anchor, cx, cy))
                 info["stages"]["baseQuick"] = time.perf_counter() - t1
@@ -5349,7 +5378,7 @@ class Server:
                 info.setdefault("stages", {})["standIn"] = time.perf_counter() - t1
             elif getattr(self, "speed", 0.0) < QUICK_SYNC_MAX_V:
                 # (in the block's own process when it can: just done with its heights; here it took 2-6 s, 2026-10-31)
-                info["base"] = self._quick_once(anchor, cx, cy, lambda: (
+                info["base"] = self._quick_once(anchor, cx, cy, lambda: self._far_quick(anchor, cx, cy) or (
                     self._quick_elsewhere(anchor, cx, cy, lane) if lane is not None else None)
                     or self.write_quick_base(anchor, cx, cy))
             else:
@@ -5374,7 +5403,8 @@ class Server:
         info = self.hm.get(key)
         if info is not None and info.get("base"):
             return                              # (its own photo came while this waited its turn)
-        name = self._quick_once(anchor, cx, cy, lambda: self._quick_elsewhere(anchor, cx, cy, LANE_PREFETCH)
+        name = self._quick_once(anchor, cx, cy, lambda: self._far_quick(anchor, cx, cy)
+                                or self._quick_elsewhere(anchor, cx, cy, LANE_PREFETCH)
                                 or self.write_quick_base(anchor, cx, cy))
         conns = [c for c in list(self.connections) if getattr(c, "loop", None) is not None]
         if not name or not conns:
@@ -5442,46 +5472,52 @@ class Server:
         return self.hm_stem(key) + "_base_q" + terraincache.PHOTO_EXT
 
     def _stand_in(self, anchor, cx, cy):
-        """A requested block's stand-in photo made beside its heights (fast): in the prefetch lane's process, else
-        here; its file name or None."""
-        return self._quick_once(anchor, cx, cy, lambda: self._quick_elsewhere(anchor, cx, cy, LANE_PREFETCH,
-                                                                              self.photo_pool)
+        """A requested block's stand-in photo made beside its heights (fast): from the far tiles' textures here when
+        they cover the block (_far_quick), else in the prefetch lane's process, else here; its file name or None."""
+        return self._quick_once(anchor, cx, cy, lambda: self._far_quick(anchor, cx, cy)
+                                or self._quick_elsewhere(anchor, cx, cy, LANE_PREFETCH, self.photo_pool)
                                 or self.write_quick_base(anchor, cx, cy))
+
+    def _far_quick(self, anchor, cx, cy):
+        """write_quick_base from the last photos' overlap and the far tiles' textures alone (no imagery tile read or
+        fetched: ~0.2-1 s here), or None when they cover less than FAR_STANDIN_MIN_SHARE of the block."""
+        if not FAR_STANDIN or self.near_visual != "detail" or self.imagery is None:
+            return None
+        return self.write_quick_base(anchor, cx, cy, far_only=True)
+
+    def far_standin_tiles(self, anchor, x0, y0, size):
+        """The far tiles' textures over the square [x0, x0 + size]² of anchor's frame, coarsest first (the finer drawn
+        over them): [(DDS path, footprint x0, y0, size)] for earthfast.far_standin. The anchor's own tiles (a global
+        tile's texture is a Mercator square of another frame)."""
+        x1, y1 = x0 + size, y0 + size
+        items, tiles = [], getattr(self, "tiles", None) or {}     # (a test's stand-in server may have none)
+        for _ in range(3):              # (the event loop adds and evicts tiles meanwhile)
+            try:
+                items = list(tiles.items())
+                break
+            except RuntimeError:
+                continue
+        rows = []
+        for ck, info in items:
+            t = getattr(info, "tile", None)
+            if ck[0] != anchor.id or not getattr(info, "texture", None) or t is None or isinstance(t, farfield.GTile):
+                continue
+            node = t.base if isinstance(t, farfield.Piece) else t
+            bx0, by0, bx1, by1 = node.bbox
+            if bx1 <= x0 or bx0 >= x1 or by1 <= y0 or by0 >= y1:
+                continue
+            rows.append((-node.size, str(ck[1]), os.path.join(self.out_dir, info.texture), float(bx0), float(by0),
+                         float(node.size)))
+        rows.sort()
+        return [r[2:] for r in rows]
 
     def _quick_once(self, anchor, cx, cy, make):
         """make() (a block's stand-in photo: its file name or None) once per block: a caller while it is being made
         waits for it (QUICK_SHARE_WAIT_S at most), one after takes the file made. The early stand-in, the provisional
         block's, the finished block's and _quick_later each made their own: up to 5 of one block, two at once, ~100
         stand-ins at 2-9 s for 26 blocks of a 6 min drive (nyc_speed.py --cold, 2026-11-02)."""
-        key = (anchor.id, cx, cy)
-        with self.quick_lock:
-            name = self.quick_made.get(key)
-            if name and os.path.exists(os.path.join(self.out_dir, name)):
-                return name
-            fut = self.quick_running.get(key)
-            mine = fut is None
-            if mine:
-                fut = self.quick_running[key] = concurrent.futures.Future()
-        if not mine:
-            try:
-                return fut.result(timeout=QUICK_SHARE_WAIT_S)
-            except Exception:
-                return None
-        try:
-            name = make()
-        except BaseException as e:
-            fut.set_exception(e)
-            raise
-        else:
-            fut.set_result(name)
-            return name
-        finally:
-            with self.quick_lock:
-                self.quick_running.pop(key, None)
-                if fut.done() and not fut.exception() and fut.result():
-                    if len(self.quick_made) >= QUICK_MADE_KEPT:
-                        self.quick_made.clear()
-                    self.quick_made[key] = fut.result()
+        fast.require(578, "shared stand-in photo")
+        return fast._ef.standin_once(self, (anchor.id, cx, cy), make, QUICK_SHARE_WAIT_S, QUICK_MADE_KEPT)
 
     def _quick_elsewhere(self, anchor, cx, cy, lane, pool=None):
         """write_quick_base in the block's own lane process (idle once its heights are built: blockworker.base_photo
@@ -5553,62 +5589,61 @@ class Server:
         log.info("ground stand-in photo %s in %.2f s (its imagery not on disk)", key, time.perf_counter() - t0)
         return name
 
-    def write_quick_base(self, anchor, cx, cy):
-        """A block's stand-in photo while its own is drawn: the aerial imagery alone at QUICK_BASE_PX (no roofs, painted
-        roads or rock), packed for the game like the photo. A block sent without its photo showed the level's flat
-        green base until the photo came (GitHub #548: at ~155 mph the outback flashed between red desert and green).
+    def write_quick_base(self, anchor, cx, cy, far_only=False):
+        """A block's stand-in photo while its own is drawn: the last full photos' overlap, then the far tiles' textures
+        on disk (far_standin_tiles: what the far field showed there, often sharper than the imagery pass), then the
+        aerial imagery alone at QUICK_BASE_PX (no roofs, painted roads or rock) where they have none, packed for the
+        game like the photo. far_only: no imagery pass; None unless overlap + far cover FAR_STANDIN_MIN_SHARE.
         The file name, or None."""
         size = self.layout.block * heightmap.SQUARE
         x0, y0 = cx - size / 2 - BASE_SHIFT_M, cy - size / 2 - BASE_SHIFT_M
         key = (anchor.id, cx, cy)
         try:
-            # the last full photos' overlap first: the block moves on every 128 m, and ground already shown with its
-            # photo turned to the stand-in (or the flat base) with each new block (the user, 2026-10-30: "it flashes
-            # already painted/loaded terrain instead of new terrain")
             n = self.base_px
             sc = n / size
             tq = [("start", time.perf_counter())]
             with self.base_lock:
                 recent = list(self.recent_full)
-            parts = []                  # (the oldest first: the newer is pasted over it)
-            have = np.zeros((n, n), bool)
-            for aid, ocx, ocy, orgb in recent:
-                if aid != anchor.id or orgb.shape[:2] != (n, n):
-                    continue
-                dx, dy = int(round((cx - ocx) * sc)), int(round((ocy - cy) * sc))
-                i0, i1, j0, j1 = max(0, -dy), min(n, n - dy), max(0, -dx), min(n, n - dx)
-                if i0 < i1 and j0 < j1:
-                    parts.append((i0, i1, j0, j1, dy, dx, orgb))
-                    have[i0:i1, j0:j1] = True
-            if have.all():
-                rgb = np.empty((n, n, 3), np.uint8)
-            else:                       # the rest (the new ground at the block's edge): the imagery alone
+            fast.require(564, "terrain base overlap")
+            overlap = fast._ef.BlockPhotoOverlap(recent, anchor.id, cx, cy, n, sc)
+            fill = None
+            if not overlap.complete:
                 tq.append(("overlap", time.perf_counter()))
-                with (self.deshadow.no_wait() if self.deshadow is not None else contextlib.nullcontext()):
-                    small, used = self.imagery.render(anchor.frame, x0, y0, size, QUICK_BASE_PX, set())
-                tq.append(("imagery", time.perf_counter()))
-                covered = sum(v for k, v in (used or {}).items() if k != "colormatch")
-                if covered < QUICK_MIN_COVER * QUICK_BASE_PX * QUICK_BASE_PX and have.mean() < 0.5:
-                    # its imagery not here yet and little of it shown before: the renderer's dirt-brown fill over the
-                    # block ("the entire ground now turns brown"); none then, as before
+                far, far_n, tiles = None, 0, []
+                if FAR_STANDIN:
+                    fast.require(597, "far tile stand-in")
+                    tiles = self.far_standin_tiles(anchor, x0, y0, size)
+                    if tiles:
+                        far, far_n = fast._ef.far_standin(tiles, x0, y0, size, n)
+                    tq.append((f"far({len(tiles)} tiles, {far_n / (n * n):.0%})", time.perf_counter()))
+                bare = (1.0 - overlap.share) * (1.0 - far_n / (n * n))
+                if far_n == n * n or (far_only and far_n and bare <= 1.0 - FAR_STANDIN_MIN_SHARE):
+                    fill = far
+                elif far_only:
                     return None
-                small = np.asarray(small, np.uint8)
-                if roadsmod.ROADS_IN_GROUND:
-                    if small.shape[0] < 1024 or small.shape[1] < 1024:
-                        small = np.asarray(surfacemod.enlarge(small, max(1024, n)), np.uint8)
-                    try:
-                        small = surfacemod.paint_square(small, anchor.frame, x0, y0, size, self.surface,
-                                                        self.road_widths, simple=True)
-                    except Exception as e:
-                        log.debug("quick base photo %s: roads: %s", key, e)
-                tq.append(("roads", time.perf_counter()))
-                # (at the photo's own size: the engine refuses another, "dont have required size of 4096-4096")
-                rgb = np.array(surfacemod.enlarge(small, n), np.uint8)
-                tq.append(("enlarge", time.perf_counter()))
-            # plain slices, not masks: masked copies took 0.9 s of a 4096² stand-in's 1.4 s, and at 230 mph (a block
-            # every 1.2 s) the stand-ins fell behind and the flat base showed between them (the user, 2026-10-30)
-            for i0, i1, j0, j1, dy, dx, orgb in parts:
-                rgb[i0:i1, j0:j1] = orgb[i0 + dy:i1 + dy, j0 + dx:j1 + dx]
+                else:
+                    with (self.deshadow.no_wait() if self.deshadow is not None else contextlib.nullcontext()):
+                        small, used = self.imagery.render(anchor.frame, x0, y0, size, QUICK_BASE_PX, set())
+                    tq.append(("imagery", time.perf_counter()))
+                    if not used or used.get("none"):
+                        if not far_n:
+                            return None
+                        fill = far
+                    else:
+                        small = np.asarray(small, np.uint8)
+                        if roadsmod.ROADS_IN_GROUND:
+                            if small.shape[0] < 1024 or small.shape[1] < 1024:
+                                small = np.asarray(surfacemod.enlarge(small, max(1024, n)), np.uint8)
+                            try:
+                                small = surfacemod.paint_square(
+                                    small, anchor.frame, x0, y0, size, self.surface, self.road_widths, simple=True)
+                            except Exception as e:
+                                log.debug("quick base photo %s: roads: %s", key, e)
+                        fill = np.asarray(surfacemod.enlarge(small, n), np.uint8)
+                        tq.append(("enlarge", time.perf_counter()))
+                        if far_n:
+                            fill, _ = fast._ef.far_standin(tiles, x0, y0, size, n, np.ascontiguousarray(fill, np.uint8))
+            rgb, _canopy = overlap.paste(fill)
             tq.append(("paste", time.perf_counter()))
             name = self.quick_base_name(key)
             path = os.path.join(self.out_dir, name)
@@ -5619,17 +5654,18 @@ class Server:
             tq.append(("png", time.perf_counter()))
             args = (self.user_dir, f"{self.vfs_dir}/{name}", base_ao_vfs(self.base_px), rgb, BASE_AO)
             pool = self.block_pools[LANE_PREFETCH][0] if (URGENT_ELSEWHERE and self.block_pools and
-                                                          not bc7.gpu_ok()) else None
-            if pool is not None:        # (the CPU's BC7 encode on a block process's core: ~1 s here beside the rest)
+                                                          not bc7.gpu_ok() and not far_only) else None
+            if pool is not None:
                 pool.submit(blockworker.base_entry, *args).result()
             else:
                 terraincache.base_entry(*args)
             tq.append(("cache", time.perf_counter()))
-            if tq[-1][1] - tq[0][1] > 1.0:
-                log.info("quick base photo %s in %.2f s: %s (%d px)", key, tq[-1][1] - tq[0][1],
-                         " ".join(f"{k} {b - a:.2f}" for (_, a), (k, b) in zip(tq, tq[1:])), n)
+            if tq[-1][1] - tq[0][1] > 1.0 or far_only:
+                log.info("quick base photo %s in %.2f s: %s (%d px)%s", key, tq[-1][1] - tq[0][1],
+                         " ".join(f"{k} {b - a:.2f}" for (_, a), (k, b) in zip(tq, tq[1:])), n,
+                         " from the far tiles" if far_only else "")
             return name
-        except Exception as e:      # the flat base then, as before
+        except Exception as e:
             log.info("quick base photo %s: %s", key, e)
             return None
 
@@ -8858,6 +8894,96 @@ class Connection:
         finally:
             self._places_followups = getattr(self, "_places_followups", 1) - 1
 
+    def _town_rows(self, lat, lon, radius, limit):
+        """api.towns' rows (worker thread): ([[name, lat, lon, class, population, dist m], ...] the largest first,
+        complete). Only the regions on disk or in memory."""
+        pn = self.s.place_names()
+        rows = pn.labels(lat, lon, radius, limit=limit)
+        complete = all(os.path.exists(pn.path(k)) for k in placenamesmod.cells_for(lat, lon, radius))
+        if not rows:
+            return [], complete
+        d = placenamesmod._dist_km(lat, lon, [r[1] for r in rows], [r[2] for r in rows]) * 1000.0
+        return [[r[0], round(r[1], 6), round(r[2], 6), r[3], int(r[4]) if math.isfinite(r[4]) else 0,
+                 round(float(m), 1)] for r, m in zip(rows, d)], complete
+
+    async def towns(self, msg):
+        """The modding API's towns {"id", "lat", "lon", "radius", "limit"} -> towns_result."""
+        rid = msg.get("id")
+        try:
+            lat, lon = float(msg["lat"]), float(msg["lon"])
+            radius = float(msg.get("radius") or TOWNS_RADIUS_DEFAULT_M)
+            limit = int(msg.get("limit") or TOWNS_LIMIT_DEFAULT)
+        except (KeyError, TypeError, ValueError):
+            self.send({"type": "towns_result", "id": rid, "towns": [], "complete": False, "error": "bad request"})
+            return
+        if not (math.isfinite(lat) and math.isfinite(lon) and math.isfinite(radius)
+                and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            self.send({"type": "towns_result", "id": rid, "towns": [], "complete": False, "error": "bad coordinates"})
+            return
+        radius = max(1000.0, min(radius, placenamesmod.LABELS_RADIUS_MAX_M))
+        limit = max(1, min(limit, placenamesmod.LABELS_MAX))
+        try:
+            rows, complete = await asyncio.get_running_loop().run_in_executor(
+                self.s.place_pool, self._town_rows, lat, lon, radius, limit)
+        except Exception as e:
+            log.info("towns: %s: %s", type(e).__name__, e)
+            self.send({"type": "towns_result", "id": rid, "towns": [], "complete": False, "error": type(e).__name__})
+            return
+        self.send({"type": "towns_result", "id": rid, "towns": rows, "complete": complete})
+
+    async def ground(self, msg):
+        """The modding API's ground heights {"id", "anchorId", "pts": [x, y, ...]} -> ground_result."""
+        rid, aid = msg.get("id"), msg.get("anchorId")
+        pts = msg.get("pts")
+        if not isinstance(pts, list) or len(pts) % 2 or len(pts) > 2 * GROUND_POINTS_MAX:
+            self.send({"type": "ground_result", "id": rid, "anchorId": aid, "z": [],
+                       "error": "bad request" if not isinstance(pts, list) else "bad points"})
+            return
+        anchor = self.s.anchors.get(aid) if isinstance(aid, int) else None
+        if anchor is None or self.s.dem is None:
+            self.send({"type": "ground_result", "id": rid, "anchorId": aid, "z": [],
+                       "error": "no such anchor" if anchor is None else "no elevation data"})
+            return
+        vals = []
+        for v in pts:
+            f = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else math.nan
+            vals.append(f if math.isfinite(f) and abs(f) < GROUND_COORD_MAX else math.nan)
+        sem = getattr(self, "_ground_sem", None)
+        if sem is None:
+            sem = self._ground_sem = asyncio.Semaphore(GROUND_TASKS)
+        async with sem:
+            try:
+                z = await asyncio.get_running_loop().run_in_executor(self.s.ui_pool, self._ground_heights, anchor,
+                                                                     vals[0::2], vals[1::2])
+            except Exception as e:
+                log.info("ground heights: %s: %s", type(e).__name__, e)
+                self.send({"type": "ground_result", "id": rid, "anchorId": aid, "z": [], "error": type(e).__name__})
+                return
+        self.send({"type": "ground_result", "id": rid, "anchorId": aid, "z": z})
+
+    def _ground_heights(self, anchor, xs, ys):
+        """z in anchor's frame at (xs, ys; NaN -> False): [m or False]. Blocking."""
+        xs, ys = np.asarray(xs, np.float64), np.asarray(ys, np.float64)
+        good = np.isfinite(xs) & np.isfinite(ys)
+        out = [False] * len(xs)
+        if not good.any():
+            return out
+        gx, gy = xs[good], ys[good]
+        lat, lon, _ = anchor.frame.enu_to_geodetic(gx, gy, 0.0)
+        lat, lon = np.atleast_1d(np.asarray(lat, np.float64)), np.atleast_1d(np.asarray(lon, np.float64))
+        zooms = np.array([min(anchor.hm_zoom, demmod.zoom_for(
+            float(la), max(GROUND_FAR_PX_MIN, math.hypot(x, y) / GROUND_FAR_PX_DIV))) for la, x, y in zip(lat, gx, gy)],
+            np.int64)
+        h = np.full(len(gx), np.nan)
+        for zoom in sorted(set(zooms.tolist())):
+            m = zooms == zoom
+            h[m] = np.asarray(self.s.dem.sample(lat[m], lon[m], int(zoom)), np.float64)
+        _, _, z = anchor.frame.geodetic_to_enu(lat, lon, np.where(np.isfinite(h), h, 0.0))
+        z = np.atleast_1d(np.asarray(z, np.float64))
+        for k, idx in enumerate(np.flatnonzero(good)):
+            out[int(idx)] = round(float(z[k]), 2) if math.isfinite(h[k]) else False
+        return out
+
     async def transport_job(self, msg):
         """Transport Modes job generation {"id", "mode", "tier", "lat", "lon", "heading"?, "seed"?} ->
         transport_job_result {"id", "ok", "mode", "tier", "title"?, "routeRef"?, "source"?, "estimatedKm"?,
@@ -9615,6 +9741,10 @@ class Connection:
             self.spawn(self.map_labels(msg))
         elif kind == "places":                  # the modding API's places round a point (places.py; api.places)
             self.spawn(self.places(msg))
+        elif kind == "towns":                   # the modding API's towns round a point (placenames.py; api.towns)
+            self.spawn(self.towns(msg))
+        elif kind == "ground":                  # the modding API's ground heights past the block (ground.lua)
+            self.spawn(self.ground(msg))
         elif kind == "transport_job":           # Transport Modes (Taxi / Bus / Logistics) job generation
             self.spawn(self.transport_job(msg))
         elif kind == "radio_stations_request":  # Location-aware live & local radio (location_radio.py)
@@ -12986,8 +13116,8 @@ async def main_async(args, restart=None):
             log.warning("airports: no runway grading (%s)", e)
     road_pool = None
     if ctx is not None and args.roads == "on" and args.road_processes > 0:
-        road_pool = poolsmod.RespawningPool(      # road tiles (blockworker.roads_tile)
-            "road tile", args.road_processes, mp_context=ctx, initializer=blockworker.init,
+        road_pool = v2_pool(      # road tiles (blockworker.roads_tile / blockworker.roads_geo)
+            "road tile", args.road_processes, v2host.P1, slots=ROAD_SLOTS, mp_context=ctx, initializer=blockworker.init,
             hung_s=ROAD_TILE_TIMEOUT_S + ROAD_HUNG_EXTRA_S,
             initargs=(args.cache_dir, args.offline, True, args.grading == "on", args.road_widths == "on",
                       args.surface == "on", None, logging.getLogger().level,
@@ -13091,7 +13221,8 @@ async def main_async(args, restart=None):
                         "server", server.root)
     server.photo_pool = photo_pool
     # the whole server held to its RAM limit (memwatch.py: caches dropped, a pool's processes replaced)
-    memwatchmod.register(*[p for p, _q in block_pools], photo_pool, far_pool, road_pool, far_bld_pool)
+    memwatchmod.register(*[m for p in [p for p, _q in block_pools] + [photo_pool, far_pool, road_pool, far_bld_pool]
+                           for m in (poolsmod.members(p) if isinstance(p, poolsmod.SlotPool) else [p])])
     memwatchmod.start()
     server.boost_cpus = (cpupin.boosted(server.server_cpus, server.game_cpus)
                          if getattr(args, "load_boost", "on") == "on" else None)

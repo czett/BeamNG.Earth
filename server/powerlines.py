@@ -331,8 +331,13 @@ def _lay(frame, md, elev, subs, lines, group, h, arms, clear_m, wire_r, box, pro
             for ring in rings:
                 here ^= Path(ring).contains_points(pts[:, :2])
             stop |= here
-        towers, ends, wp, wo = fast._ef.power_line_layout(pts, off, stop, arms, SAG, SEG_M, MIN_SPAN_M, MAX_SPAN_M,
-                                                          DEDUPE_M, END_MERGE_M, GANTRY_FRONT, [x0, y0, x1, y1])
+        yp = np.zeros((0, 2), np.float64)
+        yo = np.zeros(1, np.int64)
+        yi = np.zeros(0, np.int64)
+        towers, ends, wp, wo, _sup = fast._ef.power_line_layout(
+            pts, off, stop, arms, SAG, SEG_M, MIN_SPAN_M, MAX_SPAN_M,
+            DEDUPE_M, END_MERGE_M, GANTRY_FRONT, [x0, y0, x1, y1],
+            yp, yo, yi, [0.0, 0.0], [])
         for x, y, zz, yaw in towers:
             row = [group, round(float(x), 2), round(float(y), 2), round(float(zz), 2), round(float(yaw), 1),
                    1.0, h, 0.0]

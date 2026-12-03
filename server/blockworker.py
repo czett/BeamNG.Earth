@@ -2454,6 +2454,8 @@ def _geo_content(gx, gy, zoom, out_dir, vfs_dir, buildings, left_hand, mph, gas_
     mark("write")
     _geo_stats["content_built"] += 1
     keep, until = f0.kept_until()      # (keep: nothing it read failed or was missing; until: an answer it read expires)
+    if f0.n or f0.lidar:
+        info["complete"] = False
     if revisit.ON and not keep and revisit.SITES:
         log.info("revisit: road geotile %s not kept: %s", tile.key, f0.why_not())
     if revisit.ON and keep:
@@ -2674,7 +2676,10 @@ def _geo_skin(aid, lat, lon, zoom, gx, gy, out_dir, vfs_dir, sidewalks, lift, q,
         if f0.complete:
             revisit.store(_s.cache_dir, "rskin", k, blobs, {"h": res[1]["h"]})
     except Exception as ex:          # (not kept rather than no skin)
+        res[1]["complete"] = False
         log.debug("revisit: skin of geotile %s not kept: %s: %s", tile.key, type(ex).__name__, ex)
+    if f0.n or f0.lidar:
+        res[1]["complete"] = False
     return res
 
 
@@ -2909,7 +2914,11 @@ def roads_geo(aid, lat, lon, zoom, gx, gy, gzoom, out_dir, vfs_dir, sidewalks, l
             info = out["content"][2] if out["content"] is not None else {}
             exact = roadsmod.geo_exact_auto(geotiles.frame(gx, gy), geodesy.EnuFrame(lat, lon), info.get("parts"))
         if exact:
-            out["exact"] = _geo_exact(aid, lat, lon, gx, gy, out_dir, vfs_dir, exact)
+            import revisit
+            with revisit.scope() as exact_reads:
+                out["exact"] = _geo_exact(aid, lat, lon, gx, gy, out_dir, vfs_dir, exact)
+            if exact_reads.n or exact_reads.lidar:
+                out["exact_short"] = True
         out["time"] = {"content_s": t1 - t0, "content_cpu": c1 - c0, "skin_s": t2 - t1, "skin_cpu": c2 - c1,
                        "exact_s": time.perf_counter() - t2}
         return out

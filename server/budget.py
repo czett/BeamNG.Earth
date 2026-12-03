@@ -111,7 +111,9 @@ def tasks_per_child():
 # (apply()); 0 while the RAM is unknown and the setting Auto (no limit, the desktop sizes, as before).
 SETTING_ENV = "BNGE_MAX_RAM_GB"
 LIMIT_MB = 0.0
-OVER = False                # (memwatch.py: the server over 90 % of its limit; no far-tile burst processes start)
+OVER = False                # (memwatch.py: the server over its limit; no far-tile burst processes start)
+ROOM_MB = None
+POOL_MB = {}
 
 
 def setting_gb():
@@ -504,10 +506,56 @@ def register_shed(fn):
     _shedders.append(fn)
 
 
+SWAP_WEIGHT_S = 10.0         # s a swap weight read is used again (swap_weight)
+_swap_w = [None, -1e9]
+
+
+def swap_weight():
+    """The RAM one MB of swapped pages holds on this machine now (native ram_swap_weight: zram's compression ratio
+    for its share of the swap in use, a disk's pages whole), read every SWAP_WEIGHT_S at most; 1.0 off Linux or
+    when unknown."""
+    import time
+    now = time.monotonic()
+    if _swap_w[0] is not None and now - _swap_w[1] < SWAP_WEIGHT_S:
+        return _swap_w[0]
+    w = 1.0
+    try:
+        used_kb = 0
+        with open("/proc/swaps") as f:
+            for line in f.readlines()[1:]:
+                parts = line.split()
+                if len(parts) >= 4:
+                    used_kb += int(parts[3])
+        orig = ram = 0
+        if used_kb > 0:
+            import glob
+            for path in glob.glob("/sys/block/zram*/mm_stat"):
+                with open(path) as f:
+                    v = f.read().split()
+                if len(v) >= 3:
+                    orig += int(v[0])
+                    ram += int(v[2])
+        import fast
+        w = float(fast._ef.ram_swap_weight(used_kb / 1024.0, orig / 2 ** 20, ram / 2 ** 20))
+    except (OSError, ValueError, AttributeError):
+        w = 1.0
+    _swap_w[0], _swap_w[1] = w, now
+    return w
+
+
+def counted_mb(resident_mb, swapped_mb):
+    """MB of a process's memory as the ceilings count it: resident, and swapped at swap_weight (native ram_counted_mb)."""
+    try:
+        import fast
+        return float(fast._ef.ram_counted_mb(resident_mb, swapped_mb, swap_weight()))
+    except AttributeError:
+        return resident_mb + swapped_mb
+
+
 def memory_mb(private=False):
-    """This process's resident + swapped memory in MB (Linux /proc; Windows: private bytes), or None. private: its
-    own resident pages only (Linux RssAnon: not the shared libraries' pages every process maps; the whole server's
-    table, tree_publish)."""
+    """This process's memory in MB (Linux /proc: resident, and swapped at the RAM it holds, swap_weight; Windows:
+    private bytes), or None. private: its own resident pages only (Linux RssAnon: not the shared libraries' pages every
+    process maps; the whole server's table, tree_publish)."""
     try:
         rss = swap = 0
         key = "RssAnon:" if private else "VmRSS:"
@@ -517,7 +565,7 @@ def memory_mb(private=False):
                     rss = int(line.split()[1])
                 elif line.startswith("VmSwap:"):
                     swap = int(line.split()[1])
-        return (rss + swap) / 1024.0
+        return counted_mb(rss / 1024.0, swap / 1024.0)
     except (OSError, ValueError):
         pass
     win = _win_memory()

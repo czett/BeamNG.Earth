@@ -403,14 +403,24 @@ local function loadBlock(tr)
   local layers = (type(tr.layers) == 'table' and type(tr.materials) == 'table')
     and { masks = tr.layers, materials = tr.materials } or nil -- server --surface on (surface.py)
   if layers then groundcover.ensure() end
-  -- detail mode: the block's aerial photo as its base colour (server write_base); else the level's
-  -- (false: detail mode without a photo -> the level's flat base; nil: other modes, untouched)
+  -- detail mode: the block's aerial photo or its stand-in (far_standin / write_quick_base), else false
+  -- (nil kept the previous block's photo across moves)
   local base = nil
-  if nearVisual == 'detail' then base = type(tr.base) == 'string' and tr.base or false end
+  if nearVisual == 'detail' then
+    base = false
+    if type(tr.base) == 'string' and FS:fileExists(tr.base) then
+      base = tr.base
+    elseif st.block and st.block.cx == tr.cx and st.block.cy == tr.cy and not st.photoMissing then
+      base = terrain.base() or false
+      if base and not FS:fileExists(base) then base = false end
+    end
+  end
   local ter = M.TER_SWAP and type(tr.ter) == 'string'
   if ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, tonumber(tr.baseSize)) then
+    st.blockLoads = (st.blockLoads or 0) + 1      -- (M.groundSerial)
     roads.terrainSwapped()      -- its collision follows by itself next frame: no other rebuild meanwhile
     groundcover.afterBlockChange()
+    M._blockPhotoInstalled(base)
     st.blockMsg = tr            -- (the block in use, as it was sent: a generation swap's rollback installs it again)
     return true, nil, true
   end
@@ -420,7 +430,11 @@ local function loadBlock(tr)
   end
   -- every block import / move drops all the grass on it; rebuild it before this frame is drawn
   groundcover.afterBlockChange()
-  if ok then st.blockMsg = tr end   -- (as above: every terrain install leaves the snapshot a rollback needs)
+  if ok then
+    st.blockLoads = (st.blockLoads or 0) + 1
+    M._blockPhotoInstalled(base)
+    st.blockMsg = tr
+  end
   return ok, err
 end
 
@@ -554,8 +568,11 @@ end
 function M._apiRebased(old, purpose)
   local api = rawget(_G, 'beamngEarth_api')
   if not (api and api._event and st.anchor) then return end
+  if api._setFrames then pcall(api._setFrames, old, st.anchor) end
+  local a, dist = st.anchor, nil
+  if old and old.ox and a.ox then dist = math.sqrt((old.ox - a.ox) ^ 2 + (old.oy - a.oy) ^ 2 + (old.oz - a.oz) ^ 2) end
   pcall(api._event, 'rebased', { lat = st.anchor.lat, lon = st.anchor.lon, oldLat = old and old.lat or nil,
-    oldLon = old and old.lon or nil, anchorId = st.anchorId, purpose = purpose })
+    oldLon = old and old.lon or nil, anchorId = st.anchorId, purpose = purpose, distance = dist })
 end
 
 local function commitTeleport(msg)
@@ -1167,6 +1184,11 @@ M._netq = { q = {}, head = 1, rq = {}, rhead = 1, cost = {}, budgetMs = 4.0, bus
     block_base = true, terrain_patch = true, ground_ahead = true, deck_spans = true, status = true, load_progress = true, where_result = true, geocode_result = true, stations_result = true,
     route_result = true, random_place_result = true, runtime_profiler_pong = true, transport_job_result = true,
     radio_stations_result = true, fuel_stations_result = true } }
+-- In detail mode, hold taking a photoless block while the block in use shows one (until hard commit).
+function M.photoGateOpen(msg, shown, mode)
+  if mode ~= 'detail' or shown == nil or type(msg) ~= 'table' then return true end
+  return type(msg.base) == 'string'
+end
 -- A block's refreshed base photo (block_base) waits while the car is faster than BASE_LATER_MS, and is applied once it
 -- is slower than BASE_NOW_MS, if that block is still the one in use (a later block brings its own photo)
 M.BASE_LATER_MS, M.BASE_NOW_MS = 35, 30         -- m/s (78 / 67 mph; the server skips a block's photo wait over 89 mph)
@@ -1177,8 +1199,10 @@ function M.applyBaseLater()
   M._baseLater = nil
   local b = st.block
   if bl.anchorId ~= st.anchorId or not b or b.cx ~= bl.cx or b.cy ~= bl.cy or not FS:fileExists(bl.base) then return false end
-  terrain.setBase(bl.base, bl.size)
-  st.baseRefreshes = (st.baseRefreshes or 0) + 1
+  if terrain.setBase(bl.base, bl.size) then
+    M._blockPhotoInstalled(bl.base)
+    st.baseRefreshes = (st.baseRefreshes or 0) + 1
+  end
   return true
 end
 -- The loading cover after a teleport: the governor's loading mode (its 8 ms budget), every server message handled and
@@ -1622,13 +1646,15 @@ local function onMessage(msg)
         -- car slows: M.applyBaseLater)
         -- (only a photo replacing another: a block taken without one (the level's flat brown base, its photo not
         -- ready at speed) takes its first at once; deferred, the ground stayed brown until the car slowed down)
-        local pl = st.player
-        if pl and (pl.speed or 0) > M.BASE_LATER_MS and terrain.base() ~= nil then
+        local pl, shown = st.player, terrain.base()
+        if pl and (pl.speed or 0) > M.BASE_LATER_MS and not st.photoMissing and shown and not shown:match('_base_g%d+%.') then
           M._baseLater = { anchorId = msg.anchorId, cx = msg.cx, cy = msg.cy, base = msg.base, size = tonumber(msg.baseSize) }
         else
           M._baseLater = nil
-          terrain.setBase(msg.base, tonumber(msg.baseSize))
-          st.baseRefreshes = (st.baseRefreshes or 0) + 1
+          if terrain.setBase(msg.base, tonumber(msg.baseSize)) then
+            M._blockPhotoInstalled(msg.base)
+            st.baseRefreshes = (st.baseRefreshes or 0) + 1
+          end
         end
       end
       if tp and tp.msg and tp.msg.cx == msg.cx and tp.msg.cy == msg.cy then tp.msg.base = msg.base end
@@ -1684,6 +1710,12 @@ local function onMessage(msg)
   elseif t == 'places_result' then           -- the modding API's places (api.lua; server places.py)
     local api = rawget(_G, 'beamngEarth_api')
     if api and api._onPlaces then api._onPlaces(msg) end
+  elseif t == 'towns_result' then            -- the modding API's towns (api.lua; server placenames.py)
+    local api = rawget(_G, 'beamngEarth_api')
+    if api and api._onTowns then api._onTowns(msg) end
+  elseif t == 'ground_result' then           -- the land's heights past the block (ground.lua; server earthd ground)
+    local gm = package.loaded['beamngEarth/ground']
+    if gm and gm.onResult then gm.onResult(msg) end
   elseif t == 'place_previews_ready' then      -- the level select's place pictures are there (levelinfo.lua)
     pcall(places.syncLevel)
   elseif t == 'random_place_result' then
@@ -1887,6 +1919,8 @@ M.dropHoldState = function() return dropHold end      -- (tests, tools)
 -- before allowing teleport. gray out the button"). Never for good: a teleport whose ground failed and waits to be
 -- asked again (teleportRetry) lets another place be asked, and one the server has not answered in GO_WAIT_MAX_S too.
 M.GO_WAIT_MAX_S = 120
+function M.groundSerial() return (st.blockLoads or 0) + roads.reloads() end
+
 function M.groundReady()
   if st.teleportRetry then return true end
   local p = st.pending
@@ -2269,7 +2303,11 @@ local function updateWorld(dt)
   local b = st.block
   -- commit gating: the far tiles of the strip the move uncovers must be live, and no coarse tile
   -- may straddle the new block (design 2.3, farfield.uncoverReady)
-  local gate = b and function(ncx, ncy) return farfield.uncoverReady(b.cx, b.cy, ncx, ncy) end
+  -- detail mode: and a block without its photo is held while the active block has one (M.photoGateOpen)
+  local gate = b and function(ncx, ncy)
+    local tp = st.terrainPending
+    return farfield.uncoverReady(b.cx, b.cy, ncx, ncy) and M.photoGateOpen(tp and tp.msg, not st.photoMissing and terrain.base() or nil, nearVisual)
+  end
   local fa, tx, ty, preferred = follow.decide(pl.x, pl.y, pl.vx, pl.vy, b and b.cx, b and b.cy, st.terrainPending,
     st.clock, st.terrainRetryAt, gate, st.terrainLatency)
   if fa == 'prepare' then
@@ -3121,6 +3159,13 @@ local function onUpdate(dtReal, dtSim)
     end
     return
   end
+  do    -- (the land's heights a mod asked for past the block: sent while any wait, ground.lua)
+    local gm = package.loaded['beamngEarth/ground']
+    if gm and gm.dirty then
+      local ok, err = pcall(gm.flush)
+      if not ok then gm.dirty = false; log('W', 'beamngEarth', 'ground heights: ' .. tostring(err)) end
+    end
+  end
   do
     local prof = M._mod('profiler')
     prof.update(frameMs0, marks, st.inOurLevel, net.isConnected(), net.send, prof.enabled and M.heldReason() or nil)
@@ -3556,6 +3601,7 @@ local function onLevelStart()
   farfield.forget()
   terrain.onLevelChanged()
   st.inOurLevel = getCurrentLevelIdentifier() == LEVEL_ID
+  pcall(require('beamngEarth/ground').setLevel, st.inOurLevel)
   -- the window opens by itself only in our level; elsewhere use beamngEarth_core.toggleUI(). With
   -- the pause-menu settings page it is a compact HUD, hidden unless the settings show it.
   ui.visible = st.inOurLevel and not settings.hudHiddenAtStart()
@@ -3825,10 +3871,24 @@ end
 -- 'detail' (the mesh layout with the block drawn: aerial photo base, surface textures; 2026-10-12) or
 -- 'terrain' (v1.2; anything else). Set by the server's hello; callable from the console to test.
 local rawView = false
+M.PHOTOLESS_FAR_GROUND = false
+function M._groundRender()
+  local tiles = rawView or (nearVisual == 'detail' and st.photoMissing == true and M.PHOTOLESS_FAR_GROUND)
+  farfield.setRawView(tiles)
+  terrain.setRenderEnabled(nearVisual == 'terrain' or (nearVisual == 'detail' and not tiles))
+end
+
+function M._blockPhotoInstalled(base)   -- (base: the photo's path; nil or false: the level's flat base)
+  if nearVisual ~= 'detail' then return end
+  st.photoMissing = not base
+  M._baseLater = nil
+  M._groundRender()
+end
+
 function M.setNearVisual(mode)
   nearVisual = (mode == 'mesh' or mode == 'detail') and mode or 'terrain'
-  terrain.setRenderEnabled(nearVisual == 'terrain' or (nearVisual == 'detail' and not rawView))
   farfield.setNearVisual(nearVisual)
+  M._groundRender()
   return nearVisual
 end
 
@@ -3837,8 +3897,7 @@ end
 -- under the block are loaded anyway (hidden or sunk). Returns the state.
 function M.setRawView(on)
   rawView = on and true or false
-  farfield.setRawView(rawView)
-  terrain.setRenderEnabled(nearVisual == 'terrain' or (nearVisual == 'detail' and not rawView))
+  M._groundRender()
   return rawView
 end
 

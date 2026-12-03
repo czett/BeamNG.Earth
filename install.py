@@ -315,7 +315,7 @@ def install_mod(user_dir, assume_yes, dry_run, quiet=False, game_running=False):
     if enabled:
         say("Mod: it had been turned off in the game's mod list (a BeamMP server does that); turned it back on.")
     try:
-        todo = modtextures.plan()
+        todo = modtextures.plan(env=dict(os.environ, BNGE_USER_DIR=user_dir))
     except modtextures.TexturesError as e:
         fail(f"the mod's textures cannot be made: {e}")
     made = modtextures.generated(todo)
@@ -540,6 +540,82 @@ def reload_running_game(user_dir):
 
 # --- the server's Python environment ------------------------------------------------------------
 
+def _native_binary():
+    return os.path.join(ROOT, "server", "earthfast.pyd" if IS_WIN else "earthfast.abi3.so")
+
+
+def _native_needs_build():
+    """True when native/earthfast sources exist, cargo is on PATH, and the compiled extension is missing or older."""
+    crate = os.path.join(ROOT, "native", "earthfast")
+    if not os.path.isfile(os.path.join(crate, "Cargo.toml")) or not shutil.which("cargo"):
+        return False
+    out = _native_binary()
+    if not os.path.isfile(out):
+        return True
+    try:
+        out_mtime = os.path.getmtime(out)
+    except OSError:
+        return True
+    for sub in ("earthfast", "roadsys"):
+        base = os.path.join(ROOT, "native", sub)
+        if not os.path.isdir(base):
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [d for d in dirnames if d != "target"]
+            for fn in filenames:
+                if fn.endswith((".rs", ".toml", ".lock")):
+                    try:
+                        if os.path.getmtime(os.path.join(dirpath, fn)) > out_mtime:
+                            return True
+                    except OSError:
+                        pass
+    return False
+
+
+def build_native(dry_run):
+    """Build native/earthfast into server/earthfast.abi3.so (or .pyd) when sources are newer than the binary."""
+    if not _native_needs_build():
+        return
+    script = os.path.join(ROOT, "tools", "build_native.py")
+    cmd = [sys.executable, script]
+    if not IS_WIN and not (shutil.which("cargo-zigbuild") and shutil.which("zig")):
+        cmd.append("--host-glibc")
+    if dry_run:
+        say(f"(dry run) would build native extension: {' '.join(cmd)}")
+        return
+    say("Native module: building native/earthfast (cargo build --release) ...")
+    r = subprocess.run(cmd, cwd=ROOT)
+    if r.returncode != 0 or not os.path.isfile(_native_binary()):
+        fail("could not build the native module (native/earthfast).")
+
+
+def _install_native_into_venv(py, dry_run):
+    """Copy the compiled earthfast extension into .venv's site-packages so `import earthfast` works directly."""
+    src = _native_binary()
+    if not os.path.isfile(src):
+        return
+    if dry_run:
+        say(f"(dry run) would install {os.path.basename(src)} into {VENV} site-packages")
+        return
+    r = subprocess.run([py, "-c", "import sysconfig; print(sysconfig.get_path('platlib'))"],
+                       capture_output=True, text=True, errors="replace")
+    if r.returncode != 0 or not r.stdout.strip():
+        return
+    platlib = r.stdout.strip()
+    os.makedirs(platlib, exist_ok=True)
+    dst = os.path.join(platlib, os.path.basename(src))
+    if os.path.isfile(dst):
+        try:
+            import filecmp
+            if filecmp.cmp(src, dst, shallow=False):
+                return
+        except OSError:
+            pass
+    tmp = dst + ".new"
+    shutil.copyfile(src, tmp)
+    os.replace(tmp, dst)
+
+
 def venv_python():
     return os.path.join(VENV, "Scripts", "python.exe") if IS_WIN else os.path.join(VENV, "bin", "python")
 
@@ -581,6 +657,7 @@ def setup_venv(dry_run):
     if r.returncode != 0:
         fail("the packages were installed but do not import:\n" + r.stderr)
     say("Python packages: ready (" + r.stdout.strip() + ")")
+    _install_native_into_venv(py, dry_run)
     with open(REQ_STAMP, "w", encoding="utf-8") as f:     # start.py updates the packages when the list changes
         f.write(requirements_hash())
 
@@ -622,6 +699,7 @@ def main():
              "Get it from https://www.python.org/downloads/")
     say(f"BeamNG.Earth {version()} installer")
     say("")
+    build_native(args.dry_run)
     user_dir = choose_user_dir(args)
     try:
         install_mod(user_dir, args.yes, args.dry_run)

@@ -250,6 +250,8 @@ end
 -- DecalRoads and 120 sidewalk MeshRoads were in the scene for 1,011 + 51 tracked (the user saw fps drop).
 -- The group is emptied when this module loads (see the end of the file).
 M.GROUP = 'bngEarthRoads'
+M.BUILDINGS_GROUP = 'Buildings'
+local buildingsId = nil
 
 local function group()
   local g = scenetree.findObject(M.GROUP)
@@ -262,16 +264,45 @@ local function group()
   return g
 end
 
+local function ownGroup(g)
+  if not g or (g.class or (g.getClassName and g:getClassName())) ~= 'SimGroup' then return false end
+  return (buildingsId ~= nil and g:getID() == buildingsId) or g:getField('bngEarth', 0) == '1'
+end
+
+local function buildingsGroup()
+  local g = scenetree.findObject(M.BUILDINGS_GROUP)
+  if g then return ownGroup(g) and g or group() end
+  g = createObject('SimGroup')
+  g.canSave = false
+  g:setField('bngEarth', 0, '1')
+  g:registerObject(M.BUILDINGS_GROUP)
+  scenetree.MissionGroup:addObject(g)
+  buildingsId = g:getID()
+  return g
+end
+
 -- Objects of a previous Lua state deleted. Returns how many.
 function M.sweep()
-  local g = scenetree.MissionGroup and scenetree.findObject(M.GROUP)
-  if not g then return 0 end
-  local n = g:getCount()
-  if n > 0 then
-    g:deleteAllObjects()
-    be:reloadCollision()
+  if not scenetree.MissionGroup then return 0 end
+  local n = 0
+  local bg = scenetree.findObject(M.BUILDINGS_GROUP)
+  for _, g in pairs({ scenetree.findObject(M.GROUP) or false, ownGroup(bg) and bg or false }) do
+    if g then
+      local c = g:getCount()
+      if c > 0 then g:deleteAllObjects(); n = n + c end
+    end
   end
+  if n > 0 then be:reloadCollision() end
   return n
+end
+
+-- Add-ons hear of the streamed content (api.lua contentChanged / onBeamNGEarthContentChanged).
+M.CONTENT_KIND = { bld = 'buildings', bld2 = 'buildings', bld3 = 'buildings', bld4 = 'buildings', road = 'roads',
+  walk = 'roads', deck = 'roads', tunnel = 'roads' }
+M._contentObjs = {}
+function M._contentNote(kind, box)
+  local api = rawget(_G, 'beamngEarth_api')
+  if api and api._contentChanged then pcall(api._contentChanged, kind, box) end
 end
 
 -- The road surfaces drawn opaque (2026-10-14): the stock decal materials are all translucent, and inside
@@ -448,9 +479,36 @@ end
 M.SLOW_UNIT_MS = 60
 M.BIG_UNIT_MS = 20          -- (M.lastBig: { kind, ms, at = os.clock() } of the last unit this slow or slower)
 
+local retiring = {}         -- { gkey, ids, at } in drop order
+M.RETIRE_MAX_S = 5
+local function retireNear(t)
+  if not t.geo or not M.farGeo or not M._owns or not M._markSquare or not M._squareOf then return false end
+  local ids = {}
+  local function take(id) if id and M._owns(id) then ids[#ids + 1] = id; return true end return false end
+  for _, w in ipairs({ 'bld', 'bld2', 'bld3', 'bld4' }) do
+    if take(t[w]) then t[w] = nil end
+    if t.oldPart and take(t.oldPart[w]) then t.oldPart[w] = nil end
+  end
+  if t.custom then
+    local keep = {}
+    for _, id in ipairs(t.custom) do if not take(id) then keep[#keep + 1] = id end end
+    t.custom = keep
+  end
+  if #ids == 0 then return false end
+  local o = scenetree.findObjectById(ids[1])
+  if o and not M.nearPlayer(o:getPosition(), M.DROP_WAIT_M) then
+    for _, id in ipairs(ids) do deleteQ[#deleteQ + 1] = id end
+    return true
+  end
+  retiring[#retiring + 1] = { gkey = t.gkey, ids = ids, at = now() }
+  M._markSquare(M._squareOf(t.gkey) or '')
+  return true
+end
+
 local function dropTile(key)
   local t = tiles[key]
   if not t then return end
+  retireNear(t)
   for _, sl in pairs(t.slots or {}) do slotDrop(sl) end
   for w, v in pairs(t.oldSkin or {}) do       -- (a geotile's previous skin and replaced parts: road geotiles below)
     if type(w) == 'string' and w:sub(1, 2) == 's:' then slotDrop(v) else deleteQ[#deleteQ + 1] = v end
@@ -754,7 +812,7 @@ local function isCollider(o)
 end
 
 -- collide: true ('Visible Mesh Final'), a collision type name, or false / nil (render only)
-local function createWalk(walk, collide, noShadow)
+local function createWalk(walk, collide, noShadow, bld)
   require('beamngEarth/texdbg').log('shape', walk.shape)
   local o = createObject('TSStatic')
   o:setField('shapeName', 0, walk.shape)
@@ -771,7 +829,7 @@ local function createWalk(walk, collide, noShadow)
     local r = walk.rot
     o:setPosRot(walk.pos[1], walk.pos[2], walk.pos[3], r[1], r[2], r[3], r[4])
   end
-  group():addObject(o)
+  if bld then buildingsGroup():addObject(o) else group():addObject(o) end
   return o:getID()
 end
 
@@ -2061,8 +2119,8 @@ function M.onFarDrop(msg, kind)
   if geotile.isKey(msg.key) then
     local key = M.farGeoKey(kind or 'F', msg.key)
     local f = far[key]
-    if f and f.geo and f.kind == 'F' and M.packPending(f) then
-      f.dropWait = f.dropWait or now()   -- (its square's pack not made yet: it stays until it is, updateFarGeo)
+    if f and f.geo and M.dropWaits(f) then
+      f.dropWait = f.dropWait or now()   -- (waits for its coarser LOD to be made: updateFarGeo)
       return true
     end
     return M.dropFarGeo(key)
@@ -2139,6 +2197,37 @@ local function farGeoKey(kind, gkey) return tostring(kind) .. ':' .. tostring(gk
 M.farGeoKey = farGeoKey
 M.FAR_GEO_ORPHAN_S = 120    -- a far geotile of an old server session not sent again goes after this long
 
+-- Event-driven LOD checks: mark every LOD of a square whenever a far part or near building comes/goes.
+local farDirty, farDirtyAny = {}, false
+local function markFar(key)
+  if far[key] then farDirty[key] = true; farDirtyAny = true end
+end
+local function squareOf(gkey)
+  local z, x, y = geotile.parse(gkey)
+  if not z then return nil end
+  return geotile.key(math.floor(x / M.SKY_UNIT), math.floor(y / M.SKY_UNIT), z - 2)
+end
+M._squareOf = squareOf
+local function markSquare(sq)
+  local z, x, y = geotile.parse(sq)
+  if not z then return end
+  markFar(farGeoKey('P', sq)); markFar(farGeoKey('S', sq)); markFar(farGeoKey('B', sq))
+  markFar(farGeoKey('H', geotile.key(math.floor(x / 8), math.floor(y / 8), z - 3)))
+  local n = 2 ^ (geotile.Z - z)
+  for j = 0, n - 1 do
+    for i = 0, n - 1 do markFar(farGeoKey('F', geotile.key(x * n + i, y * n + j, geotile.Z))) end
+  end
+end
+M._markSquare = markSquare
+function M._markBridge(gkey) markFar(farGeoKey('B', squareOf(gkey) or '')) end
+local function markFarOf(f)
+  if not f or not f.geo then return end
+  if f.kind == 'F' then markSquare(squareOf(f.gkey) or '')
+  elseif f.kind == 'H' then for sq in pairs(f.parts) do markSquare(sq) end
+  else markSquare(f.gkey) end
+end
+M._markFarOf = markFarOf
+
 -- A far geotile part's placement into anchor a: its position (p.at) and rotation (p.rot), rigid at its pivot.
 local function farPartPlace(f, p, a)
   local pl = geotile.placement(f.frame, a, 0, 0, p.pivot or 0)
@@ -2208,6 +2297,7 @@ function M.dropFarGeo(key)
   end
   if f.kind == 'F' then farSeen[key] = nil end
   far[key] = nil
+  markFarOf(f)
   return true
 end
 
@@ -2274,6 +2364,7 @@ function M.onFarGeo(msg, currentAnchor, kind)
   end
   release(used)
   far[key] = f
+  if next(f.parts) == nil then markFarOf(f) end
   M.geoStats.far = (M.geoStats.far or 0) + 1
   return true
 end
@@ -2313,131 +2404,141 @@ function M.packPending(f)
   for _, p in pairs(pk.parts) do if not p.id then return true end end
   return false
 end
--- Pack f's square: are its far tiles all here and made (or waiting hidden: their road geotile shows its own)?
-function M.packCovered(f)
-  if not f.packKeys then
-    local z, x, y = f.sky[1], f.sky[2], f.sky[3]
-    if not z then return false end
+local function partDone(q) return q.id ~= nil or q.deferred ~= nil or q.failed == true end
+local function squareKeys(holder, sq)
+  if not holder.sqKeys then
+    local z, x, y = geotile.parse(sq)
+    if not z then return nil end
     local n = 2 ^ (geotile.Z - z)
-    f.packKeys, f.packGeo = {}, {}
+    holder.sqKeys, holder.sqGeo = {}, {}
     for j = 0, n - 1 do
       for i = 0, n - 1 do
         local g = geotile.key(x * n + i, y * n + j, geotile.Z)
-        f.packKeys[#f.packKeys + 1], f.packGeo[#f.packGeo + 1] = farGeoKey('F', g), g
+        holder.sqKeys[#holder.sqKeys + 1], holder.sqGeo[#holder.sqGeo + 1] = farGeoKey('F', g), g
       end
     end
   end
-  -- (a geotile whose road tile shows its own buildings counts as covered without its far tile: after a fast run the
-  -- far field took 30-60 s to catch up, and one far tile of sixteen missing kept the whole square's pack - walls with
-  -- painted windows - over the real buildings beside a stopped car; the user's report, 2026-11-14)
-  for idx, k in ipairs(f.packKeys) do
+  return holder.sqKeys, holder.sqGeo
+end
+
+function M.squareFilled(holder, sq)
+  local keys, geos = squareKeys(holder, sq)
+  if not keys then return false end
+  for idx, k in ipairs(keys) do
     local ff = far[k]
     local ok = ff ~= nil and not ff.dropWait
     if ok then
-      for _, p in pairs(ff.parts) do if not p.id and not p.deferred then ok = false; break end end
+      for _, p in pairs(ff.parts) do if not partDone(p) then ok = false; break end end
     end
-    if not ok and not M.nearShowsBuildings(f.packGeo[idx]) then return false end
+    if not ok and not M.nearShowsBuildings(geos[idx]) then return false end
   end
-  return true
+  return #keys > 0
 end
+function M.packCovered(f) return M.squareFilled(f, f.gkey) end
 
--- Horizon piece p (skyline square sq, a geotile key at geotile.Z - 2): does its square show buildings of its own (its
--- skyline tile made or empty, its pack made, or a far buildings tile under it seen)?
 local function partsMade(f)
   for _, q in pairs(f.parts) do if not q.id then return false end end
   return true
 end
-function M.hzCovered(p, sq)
+function M.hzCovered(p, sq, nearOnly)
   local s = far[farGeoKey('S', sq)]
-  if s and partsMade(s) and not M.farGeoHidden(s) then return true end   -- (a skyline tile shown, not one handing over)
+  if s and not (nearOnly and s.dropWait) and partsMade(s) and not M.farGeoHidden(s) then return true end
   local pk = far[farGeoKey('P', sq)]
-  if pk and next(pk.parts) and partsMade(pk) then return true end
-  if not p.hzKeys then
-    local z, x, y = geotile.parse(sq)
-    if not z then return false end
-    local n = 2 ^ (geotile.Z - z)
-    p.hzKeys = {}
-    for j = 0, n - 1 do
-      for i = 0, n - 1 do
-        local g = geotile.key(x * n + i, y * n + j, geotile.Z)
-        p.hzKeys[#p.hzKeys + 1], p.hzGeo = farGeoKey('F', g), p.hzGeo or {}
-        p.hzGeo[#p.hzKeys] = g
-      end
-    end
-  end
-  -- (all of its far tiles arrived and made: one of sixteen hid the whole piece, the towers of the other fifteen gone
-  -- until theirs came, Codex review 2026-11-14)
-  -- (or the geotile's road tile shows its own buildings: the same ownership as packCovered and the skyline)
-  for idx, k in ipairs(p.hzKeys) do
-    local ok = farSeen[k] and true or false
-    local f = far[k]
-    if ok and f then
-      if f.dropWait then ok = false end
-      for _, q in pairs(f.parts) do if not q.id and not q.deferred then ok = false; break end end
-    end
-    if not ok and not M.nearShowsBuildings(p.hzGeo[idx]) then return false end
-  end
-  return #p.hzKeys > 0
+  if pk and not (nearOnly and pk.dropWait) and next(pk.parts) and partsMade(pk) then return true end
+  return M.squareFilled(p, sq)
 end
 
--- Pure-ish: is far geotile f's part sub hidden now (the ownership rule above)?
-function M.farGeoHidden(f, sub)
-  if f.kind ~= 'B' then
+local function shownPart(key, sub)
+  local c = far[key]
+  local q = c and c.parts[sub or 'shape']
+  return q ~= nil and q.id ~= nil and not q.hidden
+end
+function M.coarserShown(f)
+  if not f.coarse then
+    local sq = squareOf(f.gkey)
+    local z, x, y = geotile.parse(sq or '')
+    if not z then return false end
+    f.coarse = { farGeoKey('P', sq), farGeoKey('S', sq),
+      farGeoKey('H', geotile.key(math.floor(x / 8), math.floor(y / 8), z - 3)), sq }
+  end
+  local c = f.coarse
+  return shownPart(c[1]) or shownPart(c[2]) or shownPart(c[3], c[4])
+end
+
+function M.farGeoHidden(f, sub, nearOnly)
+  if f.kind ~= 'B' and not nearOnly then
     local part = f.parts[f.kind == 'H' and sub or 'shape']
     if M._nearOwns(part and part.ownerKey or f.key, part) then return true end
   end
   if f.kind == 'P' then return M.packCovered(f) end
   if f.kind == 'H' then
     local p = f.parts[sub]
-    return p ~= nil and M.hzCovered(p, sub)
+    return p ~= nil and M.hzCovered(p, sub, nearOnly)
   end
   if f.kind == 'S' then
-    local pk = far[farGeoKey('P', f.gkey)]        -- (under its square's shown pack)
+    local pk = far[farGeoKey('P', f.gkey)]
     local pp = pk and pk.parts.shape
-    if pp and pp.id and not pp.hidden then return true end
-    if not f.skyKeys then           -- (its square's far buildings tiles' keys, once)
-      local z, x, y = f.sky[1], f.sky[2], f.sky[3]
-      if not z then return false end
-      local n = 2 ^ (geotile.Z - z)
-      f.skyKeys = {}
-      for j = 0, n - 1 do
-        for i = 0, n - 1 do
-          local g = geotile.key(x * n + i, y * n + j, geotile.Z)
-          f.skyKeys[#f.skyKeys + 1], f.skyGeo = farGeoKey('F', g), f.skyGeo or {}
-          f.skyGeo[#f.skyKeys] = g
-        end
-      end
-    end
-    -- (a geotile whose road tile shows its own buildings counts as seen: the pack hands over to such a mix of near
-    -- and far tiles, packCovered, and the skyline came back over the near buildings; Codex review)
-    for idx, k in ipairs(f.skyKeys) do
-      if not farSeen[k] and not M.nearShowsBuildings(f.skyGeo[idx]) then return false end
-    end
-    return true
+    if pp and pp.id and not pp.hidden and not (nearOnly and pk.dropWait) then return true end
+    return M.squareFilled(f, f.gkey)
   end
   local p = f.parts[sub]
   if not p or not p.near then return false end
   p.nearKey = p.nearKey or geoKey(p.near)
   if f.kind == 'B' then return M.nearShowsDeck(p.near, p.nearKey) end
-  return M.nearShowsBuildings(p.near, p.nearKey)
+  if M.nearShowsBuildings(p.near, p.nearKey) then return true end
+  return not nearOnly and M.coarserShown(f)
 end
 
--- LAZY_FAR_PARTS: does far part sub of f wait (not made)? Only while it would be hidden now: a road geotile still
--- being made keeps its far buildings as the quick stand-in (the user, 2026-10-25: "load simpler versions first then
--- higher detail version later"). (LAZY_WAIT_MAX_S: a part waiting this long is made anyway, shown or hidden by the rule.)
 M.LAZY_WAIT_MAX_S = 20
-function M.farGeoWaits(f, sub) return M.farGeoHidden(f, sub) end
+function M.farGeoWaits(f, sub) return M.farGeoHidden(f, sub, true) end
 
 -- Track the lifetime of drawn near shapes. A tile may have four building meshes
 -- and an old exact variant waiting in deleteQ. Only their actual deletion releases
 -- ownership. Pack and skyline files each contain one indivisible shape per square.
+M.DROP_WAIT_M = 4000
+local DROP_REACH = { F = 1, P = 2, S = 4 }
+local function lodMade(key)
+  local c = far[key]
+  if not c then return false end
+  for _, q in pairs(c.parts) do if not q.id and not q.failed then return false end end
+  return true
+end
+local function hzMade(sq)
+  local z, x, y = geotile.parse(sq)
+  if not z then return false end
+  local h = far[farGeoKey('H', geotile.key(math.floor(x / 8), math.floor(y / 8), z - 3))]
+  if not h then return false end
+  local q = h.parts[sq]
+  return q == nil or q.id ~= nil or q.failed == true
+end
+function M.dropWaits(f)
+  local sq = f.kind == 'F' and squareOf(f.gkey) or f.gkey
+  if not sq or not DROP_REACH[f.kind] then return false end
+  if f.kind == 'F' and (lodMade(farGeoKey('P', sq)) or lodMade(farGeoKey('S', sq))) then return false end
+  if f.kind == 'P' and (lodMade(farGeoKey('S', sq)) or hzMade(sq)) then return false end
+  if f.kind == 'S' and hzMade(sq) then return false end
+  local p = f.parts.shape
+  if not p or not p.id or p.hidden then return false end
+  return p.at == nil or M.nearPlayer({ x = p.at[1], y = p.at[2] }, M.DROP_WAIT_M * DROP_REACH[f.kind])
+end
+
+-- M._lodFrame / _buildingMade / _buildingGone with event-driven farDirty marks and releases queue.
 do
   local owners, counts = {}, {}
   local frame = 0
-  function M._lodFrame() frame = frame + 1 end
-  function M._resetBuildings() owners, counts = {}, {} end
+  local releases, relHead, relTail = {}, 1, 0
+  local markOwners
+  function M._lodFrame()
+    frame = frame + 1
+    while releases[relHead] and releases[relHead][1] <= frame do
+      markOwners(releases[relHead][2])
+      releases[relHead] = nil
+      relHead = relHead + 1
+    end
+  end
+  function M._resetBuildings() owners, counts, releases, relHead, relTail = {}, {}, {}, 1, 0 end
 
-  local function change(key, sub, delta)
+  local function change(key, sub, delta, nowImmediate)
     local claim = sub and key .. '#' .. sub or key
     local n = (counts[claim] or 0) + delta
     counts[claim] = n > 0 and n or nil
@@ -2449,16 +2550,20 @@ do
       if o then o:setHidden(true) end
       p.hidden = true
     elseif n == 0 then
-      p.releaseFrame = frame + 3
+      p.releaseFrame = (not nowImmediate) and frame + 3 or nil
     end
   end
 
-  local function changeOwners(o, delta)
-    change(o.cell, nil, delta)
-    change(o.sky, nil, delta)
+  markOwners = function(o)
+    if o.square then markSquare(o.square) else markFar(o.cell); markFar(o.sky) end
+  end
+
+  local function changeOwners(o, delta, nowImmediate)
+    change(o.cell, nil, delta, nowImmediate)
+    change(o.sky, nil, delta, nowImmediate)
     if o.pack then
-      change(o.pack, nil, delta)
-      change(o.horizon, o.square, delta)
+      change(o.pack, nil, delta, nowImmediate)
+      change(o.horizon, o.square, delta, nowImmediate)
     end
   end
 
@@ -2479,27 +2584,72 @@ do
     end
     owners[id] = t.lodOwners
     changeOwners(t.lodOwners, 1)
+    markOwners(t.lodOwners)
   end
 
-  function M._buildingGone(id)
-    if owners[id] then changeOwners(owners[id], -1); owners[id] = nil end
+  function M._buildingGone(id, nowImmediate)
+    local o = owners[id]
+    if o then
+      changeOwners(o, -1, nowImmediate)
+      markOwners(o)
+      if not nowImmediate then
+        relTail = relTail + 1
+        releases[relTail] = { frame + 3, o }
+      end
+      owners[id] = nil
+    end
   end
+  function M._owns(id) return owners[id] ~= nil end
 
   function M._nearOwns(key, p)
     return counts[key] ~= nil or (p and p.releaseFrame and frame < p.releaseFrame) or false
   end
 end
 
-local function updateFarGeo(key, f)
-  if f.dropWait then       -- (a far tile whose drop waits for its square's pack: M.onFarDrop)
-    if not M.packPending(f) or now() - f.dropWait > M.PACK_HANDOVER_S * 1000 then M.dropFarGeo(key); return end
+local function retireReady(e)
+  if now() - e.at > M.RETIRE_MAX_S * 1000 or M.nearShowsBuildings(e.gkey) then return true end
+  local f = far[farGeoKey('F', e.gkey)]
+  if f then
+    for _, q in pairs(f.parts) do if not q.id and not q.failed then return false end end
+    return true
   end
-  local shown = false
+  local sq = squareOf(e.gkey)
+  return sq ~= nil and (lodMade(farGeoKey('P', sq)) or lodMade(farGeoKey('S', sq)))
+end
+function M.stepRetiring()
+  if #retiring == 0 then return end
+  local keep = {}
+  for _, e in ipairs(retiring) do
+    if retireReady(e) then
+      for _, id in ipairs(e.ids) do
+        local o = scenetree.findObjectById(id)
+        if o then o:setHidden(true) end
+        deleteQ[#deleteQ + 1] = id
+        M._buildingGone(id, true)
+      end
+    else
+      keep[#keep + 1] = e
+    end
+  end
+  retiring = keep
+end
+function M.retiringCount() return #retiring end
+local function dropRetiring()
+  for _, e in ipairs(retiring) do for _, id in ipairs(e.ids) do deleteQ[#deleteQ + 1] = id end end
+  retiring = {}
+end
+M._dropRetiring = dropRetiring
+
+local function updateFarGeo(key, f)
+  if f.dropWait then
+    if not M.dropWaits(f) or now() - f.dropWait >= M.PACK_HANDOVER_S * 1000 then M.dropFarGeo(key); return end
+  end
+  local shown, flipped = false, false
   for sub, p in pairs(f.parts) do
     local waits = p.deferred and not p.id and M.farGeoWaits(f, sub)
     if not p.id and p.deferred and (not waits or now() - p.deferred > M.LAZY_WAIT_MAX_S * 1000) then
-      p.deferred = nil          -- (LAZY_FAR_PARTS: it would show now; made next, ahead of the other far parts)
-      p.waitedOut = waits or nil      -- (waited too long for its road geotile: made, shown or hidden by the rule)
+      p.deferred = nil
+      p.waitedOut = waits or nil
       table.insert(farQ, 1, key .. '#' .. sub)
     end
     if p.id then
@@ -2508,10 +2658,12 @@ local function updateFarGeo(key, f)
         local o = scenetree.findObjectById(p.id)
         if o then o:setHidden(hide) end
         p.hidden = hide
+        flipped = true
       end
       if not hide then shown = true end
     end
   end
+  if flipped then markFarOf(f) end
   if f.lamps then farGeoLamps(f, shown) end
 end
 
@@ -2550,6 +2702,29 @@ local function updateFarOne(key, f)
     end
     if f.lamps and not f.geo then farLamps(key, f, f.id ~= nil and not f.hidden) end
 end
+local FLUSH_RANK = { P = 1, S = 2, H = 3, F = 4, B = 5 }
+local function flushRank(key)
+  local f = far[key]
+  return f and f.geo and FLUSH_RANK[f.kind] or 6
+end
+function M.flushFar()
+  if not farDirtyAny then return 0 end
+  local list = {}
+  for k in pairs(farDirty) do list[#list + 1] = k end
+  farDirty, farDirtyAny = {}, false
+  table.sort(list, function(a, b)
+    local ra, rb = flushRank(a), flushRank(b)
+    if ra ~= rb then return ra < rb end
+    return a < b
+  end)
+  local n = 0
+  for _, k in ipairs(list) do
+    local f = far[k]
+    if f then updateFarOne(k, f); n = n + 1 end
+  end
+  M.farFlushed = (M.farFlushed or 0) + n
+  return n
+end
 local function updateFar(gov)
   if farCursor ~= nil and far[farCursor] == nil then farCursor = nil end     -- (gone: next() cannot go on from it)
   local key, f = next(far, farCursor)
@@ -2584,7 +2759,8 @@ local function updateFar(gov)
         slotMade(id, p.shape)
         p.hidden = M.farGeoHidden(f, sub)
         if p.hidden then scenetree.findObjectById(id):setHidden(true) end
-      else lastError = tostring(id) end
+      else lastError = tostring(id); p.failed = true end
+      markFarOf(f)
       local ms = now() - t0
       gov:charge(farKind(), ms, 'mid')
       noteUnit('far' .. f.kind, ms, p.shape)
@@ -2602,6 +2778,7 @@ local function updateFar(gov)
       noteUnit('bldfar', ms, f.shape)
     end
   end
+  M.flushFar()
 end
 
 -- Server message `roads_drop` {anchorId, key}. (A ghost goes when covered: releaseGhosts.)
@@ -2860,7 +3037,8 @@ local function processWalkEntry(q, gov, lane)
     end
     local deEnh = M._deEnh
     local noShadow = not q.b3dmr and deEnh.NO_SHADOW_WHATS and deEnh.NO_SHADOW_WHATS[q.what] == true
-    local ok, id = pcall(createWalk, walk, staged and 'None' or collide, noShadow)
+    local isBld = not q.b3dmr and q.what:match('^bld[234]?$') ~= nil
+    local ok, id = pcall(createWalk, walk, staged and 'None' or collide, noShadow, isBld)
     if ok then slotMade(id, walk.shape, (q.what == 'deck' or q.what == 'tunnel') and t.waterguard or nil) end
     if staged and not ok then                    -- (a shape that cannot be made: the swap must not commit)
       swapState.failed = 'staged ' .. tostring(q.what) .. ': ' .. tostring(id)
@@ -2882,9 +3060,15 @@ local function processWalkEntry(q, gov, lane)
       t.oldPart[q.what] = nil
       if t.oldPartSlot and t.oldPartSlot[q.what] then slotDrop(t.oldPartSlot[q.what]); t.oldPartSlot[q.what] = nil end
     end
-    if ok and ((q.b3dmr and q.col ~= false and not q.isDeck) or (not q.b3dmr and q.what:match('^bld[234]?$'))) then
+    if ok and ((q.b3dmr and q.col ~= false and not q.isDeck) or isBld) then
       M._buildingMade(id, t, q.key)
     end
+    local ck = ok and M.CONTENT_KIND[q.what]
+    if ck then
+      M._contentObjs[id] = ck
+      if not staged then M._contentNote(ck, objectBox(id)) end
+    end
+    if ok and t.geo and (q.what == 'deck' or q.what == 'road') then M._markBridge(t.gkey) end
     if ok and M.onKeepupPart then M.onKeepupPart(q.what, t) end     -- (keepup.lua: a debug recorder)
     if ok then
       if q.b3dmr then
@@ -3124,6 +3308,11 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
     local t0 = now()
     local did = table.remove(deleteQ)
     local o = scenetree.findObjectById(did)
+    local ck = M._contentObjs[did]
+    if ck then
+      M._contentObjs[did] = nil
+      if o then M._contentNote(ck, objectBox(did)) end
+    end
     if o then
       if isCollider(o) then
         if not farDeletes[did] and M.nearPlayer(o:getPosition(), M.DELETE_NEAR_M) then markDirty('delete')
@@ -3150,6 +3339,7 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
       loadMaterials()
       local ok, id = pcall(createChunk, q.chunk)
       if ok then t.objs[#t.objs + 1] = id else lastError = tostring(id) end
+      if ok then M._contentObjs[id] = 'roads'; M._contentNote('roads', objectBox(id)) end
       if ok and M.onKeepupPart then M.onKeepupPart('road', t) end
       t.queued = t.queued - 1
       local ms = now() - t0
@@ -3165,6 +3355,7 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
   step('collideRange')
   drainWalkQ(gov)
   step('walks')
+  M.stepRetiring()
   updateFar(gov)                -- far buildings: only with the near meshes all made (they share the budget)
   step('far')
   if swapQuiet then
@@ -3197,9 +3388,21 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
     local t0 = now()
     logReload(holdActive and 'hold' or urgent and 'urgent' or (collisionDirty and sinceReload() > M.RELOAD_EVERY_S * 1000)
       and 'due' or 'deletes')
+    local cbox = nil
+    for _, c in ipairs(newColliders) do
+      local b = c[3]
+      if b then
+        if cbox then
+          cbox[1], cbox[2], cbox[3] = math.min(cbox[1], b[1]), math.min(cbox[2], b[2]), math.min(cbox[3], b[3])
+          cbox[4], cbox[5], cbox[6] = math.max(cbox[4], b[4]), math.max(cbox[5], b[5]), math.max(cbox[6], b[6])
+        else cbox = { b[1], b[2], b[3], b[4], b[5], b[6] } end
+      end
+    end
+    local madeColliders = #newColliders > 0
     noteNewColliders()
     if gov and gov.requestQuietSpike then gov:requestQuietSpike() end
     be:reloadCollision()
+    if madeColliders then M._contentNote('collision', cbox) end
     require('beamngEarth/perfsummary').note('collision')
     lastReloadAt, reloads = now(), reloads + 1
     collisionDirty, deletesDirty, sinceReload, extBoxes = false, false, stopwatch.new(), {}
@@ -3721,6 +3924,44 @@ function M.readyAround(aid, x, y, r)
   return true
 end
 
+M.BLD_BOX_FOUNDATION_M, M.BLD_BOX_TOP_PAD_M = 0.6, 6.0
+function M.buildingBoxesNear(x, y, r, out)
+  out = out or {}
+  if not M.enabled or not anchorId then return out end
+  local function add(t, pp)
+    local boxes = t.colliders and t.colliders.bld
+    if type(boxes) ~= 'table' or not t.bld then return end
+    for _, b in ipairs(boxes) do
+      local cx, cy = (b[1] + b[4]) / 2, (b[2] + b[5]) / 2
+      local z0, z1 = b[3] + M.BLD_BOX_FOUNDATION_M, b[6] - M.BLD_BOX_TOP_PAD_M
+      local wx, wy, wz = cx, cy, z0
+      if pp then wx, wy, wz = pp.xf:apply(cx, cy, z0) end
+      local sx, sy = b[4] - b[1], b[5] - b[2]
+      local gx, gy = math.max(math.abs(wx - x) - sx / 2, 0), math.max(math.abs(wy - y) - sy / 2, 0)
+      local d = math.sqrt(gx * gx + gy * gy)
+      if d <= r then
+        out[#out + 1] = { x = wx, y = wy, z = wz, top = wz + (z1 - z0), sizeX = sx, sizeY = sy, dist = d }
+      end
+    end
+  end
+  if M.geo then
+    for _, k in ipairs(M.geoKeysNear(x, y, r)) do
+      local t = tiles[geoKey(k)]
+      local pp = t and t.pls and t.pls.bld
+      if pp and t.anchorObj == anchorObj and not t.orphan then add(t, pp) end
+    end
+    return out
+  end
+  local n = M.TILE_M
+  for gx = math.floor((x - r) / n), math.floor((x + r) / n) do
+    for gy = math.floor((y - r) / n), math.floor((y + r) / n) do
+      local t = tiles[tileKey(anchorId, gx .. '_' .. gy)]
+      if t and not t.ghost then add(t, nil) end
+    end
+  end
+  return out
+end
+
 -- Something else made colliding objects near the player (trees.lua's Forest items): rebuild collision at the
 -- next throttled slot. With box { x0, y0, z0, x1, y1, z1 } round them they are due like a collider of the roads, by the
 -- car's distance to the box as it drives (urgentColliders' NEED rule: within needReach, at once within hardReach, else
@@ -3840,6 +4081,9 @@ function M.clear()
     slotObjGone(id)
   end
   M._resetBuildings()
+  M._dropRetiring()
+  farDirty, farDirtyAny = {}, false
+  M._contentObjs = {}
   deleteQ = {}
   M._deEnh.clearAll()
   walkQ, parked = {}, {}
@@ -3849,6 +4093,9 @@ end
 -- The level ended: its objects are gone with it.
 function M.reset()
   M._resetBuildings()
+  M._dropRetiring()
+  farDirty, farDirtyAny = {}, false
+  M._contentObjs = {}
   M.swapCancel()            -- (a generation swap's tiles and parts go with the level)
   for _, t in pairs(tiles) do sea.release(t.waterguard) end
   for _, token in pairs(objectWater) do sea.release(token) end

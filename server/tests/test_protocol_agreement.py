@@ -237,6 +237,8 @@ MOD_TO_SERVER = {
     "places": {"id": F(int), "lat": F(NUM), "lon": F(NUM), "radius": F(NUM, OPT), "categories": F(list, OPT),
                "limit": F(NUM, OPT), "cursor": F(str, OPT), "buildings": F(bool), "minConfidence": F(NUM, OPT),
                "cachedOnly": F(bool)},      # only the cells on disk, a wide radius then allowed (places.py)
+    "towns": {"id": F(int), "lat": F(NUM), "lon": F(NUM), "radius": F(NUM, OPT), "limit": F(NUM, OPT)},
+    "ground": {"id": F(int), "anchorId": F(int), "pts": F(list)},
     # the 3D map flying: where the view will end (map3d.flyHint; earthd on_map_focus)
     "map_focus": {"anchorId": F(int), "x": F(NUM), "y": F(NUM), "eye": F(NUM), "seconds": F(NUM)},
     "globe_req": {"anchorId": F(int)},     # the 3D map's whole-earth globe for an anchor (globe.lua / globe.py)
@@ -327,6 +329,8 @@ SERVER_TO_MOD = {
     "places_result": {"id": F(int), "places": F(list), "complete": F(bool), "pending": F(bool),
                       "buildings": F(list, OPT), "next": F(str, OPT), "truncated": F(bool, OPT),
                       "error": F(str, OPT)},
+    "towns_result": {"id": F(int), "towns": F(list), "complete": F(bool), "error": F(str, OPT)},
+    "ground_result": {"id": F(int), "anchorId": F(int), "z": F(list), "error": F(str, OPT)},
     "transport_job_result": {"id": F(int), "ok": F(bool), "mode": F(str), "tier": F(str),
                              "title": F(str, OPT), "routeRef": F(str, OPT), "source": F(str, OPT),
                              "estimatedKm": F(NUM, OPT), "cargo": F(dict, OPT), "vehicleClass": F(str, OPT),
@@ -564,7 +568,7 @@ EXERCISED_ELSEWHERE = {"far_retex", "roads_tile", "roads_scenery", "roads_drop",
                        "catchup",                                    # the catch-up boost: a driving player behind (test_catchup)
                        "where_result",                               # the status bar: asked by the mod while driving
                        "map_labels_result",                          # the 3D map's labels: asked in map mode
-                       "places_result",                              # the modding API's places (test_places_api)
+                       "places_result", "towns_result", "ground_result",  # the modding API's places/towns/ground
                        "transport_job_result",                       # Transport Modes (test_transport_modes)
                        "radio_stations_result",                      # Location-aware radio (test_location_radio)
                        "fuel_stations_result",                       # Transport Modes fuel stations (test_transport_modes)
@@ -652,7 +656,7 @@ def mod_sends():
     out = {}
     for names, pattern in ((("core.lua", "places.lua", "mpsession.lua", "serverlist.lua", "trafficvisuals.lua", "map3d.lua",
                               "addons.lua", "api.lua"), r"net(?:'\))?\.send\(\{"),
-                           (("terrainpatch.lua", "spaceclouds.lua", "globe.lua"), r"\bsend\(\{"),
+                           (("terrainpatch.lua", "spaceclouds.lua", "globe.lua", "ground.lua"), r"\bsend\(\{"),
                            (("profiler.lua",), r"\b(?:send|lastSend)\(\{"),
                            (("reportsend.lua",), r"\bnet\(\)\.send\(\{")):
         text = code_only("\n".join((LUA / n).read_text(encoding="utf-8") for n in names), "--")
@@ -668,7 +672,7 @@ def mod_reads():
     """Fields the mod reads from server messages: msg.X / p.msg.X / tr.X (terrain) in its Lua."""
     out = set()
     for name in ("core.lua", "farfield.lua", "lattice.lua", "weather.lua", "credits.lua", "roads.lua", "mpsession.lua",
-                 "addons.lua", "api.lua", "reportsend.lua", "locationRadio.lua"):
+                 "addons.lua", "api.lua", "reportsend.lua", "locationRadio.lua", "ground.lua"):
         text = code_only((LUA / name).read_text(encoding="utf-8"), "--")
         out |= set(re.findall(r"\bmsg\.(\w+)", text))
         out |= {"terrain." + f for f in re.findall(r"\btr\.(\w+)", text)}

@@ -2393,10 +2393,11 @@ def _tapers(feats, specs, decks=False):
                 if b0 >= 1 - 1e-3:
                     attrs[i, 3] = 1.0
                 own.extend((i, f) for f in (a0, b0) if 1e-3 < f < 1 - 1e-3)
-    rows = fast._ef.road_tapers(np.ascontiguousarray(lonlat, np.float64), off, attrs,
-                                np.asarray(own, np.float64).reshape(-1, 2),
-                                np.array([TAPER_M_PER_M, TAPER_M[0], TAPER_M[1], TAPER_SHARE, TAPER_MIN_DW,
-                                          TAPER_MAX_TURN] + ([1.0] if decks else []), np.float64))
+    rows, _line_off, _line_ll, _s_joint = fast._ef.road_tapers(
+        np.ascontiguousarray(lonlat, np.float64), off, attrs,
+        np.asarray(own, np.float64).reshape(-1, 2),
+        np.array([TAPER_M_PER_M, TAPER_M[0], TAPER_M[1], TAPER_SHARE, TAPER_MIN_DW,
+                  TAPER_MAX_TURN] + ([1.0] if decks else []), np.float64))
     got = {}
     for r in np.asarray(rows):
         got.setdefault(int(r[0]), []).append((float(r[1]), float(r[2]), float(r[3]), float(r[4])))
@@ -2637,7 +2638,7 @@ def _lane_flow_rows(f):
         ll = np.asarray(f.lonlat, np.float64)
         pts[some, :2] = ll[starts[some]]
         pts[some, 2:] = ll[ends[some] - 1]
-    attrs = np.zeros((n, 4))
+    attrs = np.zeros((n, 5))
     attrs[:, 1] = np.nan
     attrs[:, 3] = np.nan
     cls_a, sub_a = f.attrs.get("class"), f.attrs.get("subtype")
@@ -2688,8 +2689,9 @@ def _lane_flow_local(feats):
             log.debug("lane flow: neighbours: %s: %s", type(e).__name__, e)
     rows = [_lane_flow_rows(f) for f in layers]
     ids = [_lane_flow_ids(f) for f in layers]
-    got = np.asarray(fast._ef.lane_flow_cells(ids, [r[0] for r in rows], [r[1] for r in rows], [r[2] for r in rows],
-                                              float(LANE_FLOW_MAX)))
+    got, _ramp = fast._ef.lane_flow_cells(ids, [r[0] for r in rows], [r[1] for r in rows], [r[2] for r in rows],
+                                          float(LANE_FLOW_MAX))
+    got = np.asarray(got)
     out = [None] * len(feats)
     for i in np.flatnonzero(np.isfinite(got) & ~(rows[0][2][:, 2] > 0.5)).tolist():
         out[i] = int(got[i])
@@ -12536,6 +12538,26 @@ class Tracker:
 
 
 TILE_RETRY_S = 3.0              # s before a road tile whose build failed is built again (Tracker._built)
+TILE_RETRY_NET_MAX_S = 30.0     # the longest wait after failed builds from network trouble (OSError / TimeoutError)
+TILE_RETRY_BUG_MAX_S = 300.0    # ... and after any other exception: a bug fails the same way every time
+
+
+def fail_retry_s(fails, e):
+    """s before a road tile whose build failed `fails` times in a row is built again: TILE_RETRY_S doubled per failure,
+    capped."""
+    cap = TILE_RETRY_NET_MAX_S if isinstance(e, (OSError, TimeoutError)) else TILE_RETRY_BUG_MAX_S
+    return min(cap, TILE_RETRY_S * (1 << min(max(int(fails), 1) - 1, 16)))
+
+
+SHORT_RETRY_S = 3
+SHORT_RETRY_MAX_S = 120
+
+
+def short_retry_s(n):
+    """s (an int) before a road tile built short n times in a row is built again (GeoTracker._built)."""
+    return min(SHORT_RETRY_MAX_S, SHORT_RETRY_S << min(max(int(n), 1) - 1, 16))
+
+
 TILE_STUCK_S = 90.0             # s a road tile's build may take before the log says it may be stuck
 TILE_FAILS_WARN = 5             # a tile's builds failed in a row before an expected kind of failure is logged as a warning
 _FAILS_SEEN = set()             # the kinds of road tile failures logged in full (Tracker._built)
@@ -12568,47 +12590,20 @@ def _high_speed_t(speed):
 
 
 def geo_wanted(frame, x, y, vx=0.0, vy=0.0, tree=None, route_xy=None):
-    """wanted_tiles for geotiles (their quads in frame's world): those within SEND_M (narrowed to SEND_NEAR_FAST_M
-    above HIGH_SPEED_MS), and at FAST_MS or more those within CORRIDOR_M (CORRIDOR_FAST_M at highway speed) of the
-    path ahead (up to LEAD_S..LEAD_S_FAST of driving, LEAD_MAX_M at most). {(gx, gy): m from (x, y)}. tree: the
-    car's time-to-reach tree (reach.Tree): the path ahead is the roads it is likely to take (reach.P_WANT), not a
-    straight line (m: its ETA at the car's speed). route_xy: planned GPS route in anchor ENU ((k, 2)) injected
-    directly so curved corridors stay covered even when `tree` drops out or stops short."""
-    import geotiles
+    """wanted_tiles for geotiles (their quads in frame's world) via native earthfast.road_geo_wanted, with
+    optional route_xy corridor points pre-sampled via routeahead."""
+    import fast
+    fast.require(551, "road_geo_wanted")
     s = math.hypot(vx, vy)
     ht = _high_speed_t(s)
     disc_r = SEND_M + (SEND_NEAR_FAST_M - SEND_M) * ht
-    corridor_m = CORRIDOR_M + (CORRIDOR_FAST_M - CORRIDOR_M) * ht
     lead_s = LEAD_S + (LEAD_S_FAST - LEAD_S) * ht
-    want = {(a, b): d for a, b, d in geotiles.tiles_near(frame, x, y, disc_r)}
     lead = min(LEAD_MAX_M, s * lead_s)
-    if s < CORRIDOR_MS or lead <= disc_r:
-        return want
     r_pts = None
-    if route_xy is not None and len(route_xy) >= 2:
+    if route_xy is not None and len(route_xy) >= 2 and s >= CORRIDOR_MS and lead > disc_r:
         import routeahead
         r_pts = routeahead.corridor_points_xy(route_xy, x, y, lead, step_m=TILE / 2)
-    if tree is not None:
-        for k, got in tree.geotile_keys(frame, corridor_m, horizon=lead / s).items():
-            if got[1]:
-                want.setdefault(k, got[2] * s)
-        if r_pts:
-            for px, py, d_along in r_pts:
-                for a, b, _dd in geotiles.tiles_near(frame, px, py, corridor_m):
-                    want.setdefault((a, b), d_along)
-        return want
-    if r_pts:
-        for px, py, d_along in r_pts:
-            for a, b, _dd in geotiles.tiles_near(frame, px, py, corridor_m):
-                want.setdefault((a, b), d_along)
-        return want
-    ux, uy = vx / s, vy / s
-    d = 0.0
-    while d <= lead:
-        for a, b, _dd in geotiles.tiles_near(frame, x + ux * d, y + uy * d, corridor_m):
-            want.setdefault((a, b), d)
-        d += TILE / 2
-    return want
+    return fast._ef.road_geo_wanted(frame, (x, y), (vx, vy), tree, route_pts=r_pts)
 
 
 STUCK_DUMP_S = 600.0        # s between two stack dumps of this process for stuck road tiles (_stuck_dump)
@@ -12629,11 +12624,16 @@ def _stuck_dump(what):
     _th.Thread(target=stackdump.dump, args=(what,), name="stuck dump", daemon=True).start()
 
 
+class SwapManifestLimit(ValueError):
+    """The same road publication cannot succeed on a retry."""
+
+
+_SwapPrior = namedtuple("_SwapPrior", "aid info shown need follow skin_h")
+
+
 class GeoTracker:
-    """Per connection: the road geotiles the mod has. Content is sent once for the connection (kept by the mod across
-    anchors, sent: its keys), skins per anchor (skins), exact variants per anchor (shown: the variant's anchor per
-    part the mod shows; none: its base shape). build(aid, gx, gy, content, skin, exact) runs in a worker and returns
-    blockworker.roads_geo's result."""
+    """Per connection: the road geotiles the mod has. Single-pass Rust GeoTracker fast path (`road_geo`) with
+    `shorts`/`short_due` exponential backoff (3..120 s) and `route_xy` corridor prioritization (`CORRIDOR_MS = 22.0`)."""
 
     geo = True
 
@@ -12642,19 +12642,18 @@ class GeoTracker:
         self.frame = None
         self.frames = {}        # anchor id -> its frame (the exact variants' error: _shown_err)
         self.sent = set()       # (gx, gy) whose content the mod has
-        self.fast_sent = set()  # (gx, gy) sent with fast_lane=True whose full scenery is deferred
         self.info = {}          # (gx, gy) -> its content's {"h", "parts": {what: {pivot, relief, col}}}
         self.skins = set()      # (gx, gy) with self.aid's skin sent
         self.shown = {}         # (gx, gy) -> {what: anchor id of the exact variant the mod shows}
         self.need = {}          # ((gx, gy), aid) -> {what: pivot} its exact variants due (exact_need, cached)
         self.building = set()
         self.building_low = set()
-        from runtimeprofiler import ThreadPoolExecutor
-        self.pool = ThreadPoolExecutor(max_workers=BUILD_PER_POSE_FAST, thread_name_prefix="geo-roads")
-        self.low_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="geo-scenery")
+        self.pool = None
         self.futs = {}
         self.retry = {}
         self.fails = {}
+        self.shorts = {}        # (gx, gy) -> consecutive short builds (short_retry_s)
+        self.short_due = {}     # (gx, gy) -> retry deadline from last short build
         self.started = {}
         self.stuck_said = set()
         self.car = set()
@@ -12663,8 +12662,45 @@ class GeoTracker:
                       "content_cpu": 0.0, "skin_cpu": 0.0, "redo": 0, "redo_same": 0}
         self.closed = False
         self.redo = set()       # (gx, gy) sent, to be asked for again (redo_all): sent again only where they changed
-        self.swap, self.swap_held, self.swap_staged = None, [], 0      # (swap_begin)
+        self.swap, self.swap_held, self.swap_staged = None, {}, 0      # (swap_begin)
+        self.swap_versions = {}
+        self.swap_prior = {}
+        self.swap_acquired = {}
+        self.swap_decks = {}
+        self.swap_error = None
+        self.swap_epoch = 0
+        self.swap_abort_redo = set()
+        self.swap_deferred_content = set()
+        self.invalidated_jobs = set()
+        self.swap_required = set()
+        self.swap_sealed = False
+        self.deck_follow = {}
         self.skin_h = {}        # (gx, gy) -> the digest of the skin sent (blockworker._geo_skin's "h")
+        self.skin_gen = 0
+        self.reskinning = set()
+        self._pending = None
+
+    def reskin(self, keys=None):
+        """Rebuild skins in place when skin inputs change without altering tile content."""
+        if self.swap_sealed:
+            if keys is None:
+                self.swap_deferred = None
+            elif self.swap_deferred is not None:
+                self.swap_deferred.update(keys)
+            return
+        if keys is None:
+            self.reskinning |= self.skins
+            self.skins = set()
+            self.skin_gen += 1
+            return
+        due = (self.skins | self.building | self.reskinning) & set(keys)
+        if not due:
+            return
+        self.reskinning |= self.skins & due
+        self.skins -= due
+        gens = self.__dict__.setdefault("tile_gen", {})
+        for k in due:
+            gens[k] = gens.get(k, 0) + 1
 
     def redo_all(self):
         """Every geotile sent is asked for again, content and skin (earthd Connection.stale_swap: they were an
@@ -12672,304 +12708,220 @@ class GeoTracker:
         self.redo = set(self.sent)
         self.retry = {}
 
-    def swap_begin(self, token):
+    def swap_begin(self, token, local=False):
         """A generation swap runs (earthd Connection.stale_swap): until swap_end every skin sent carries "swap": token
         (the mod stages it hidden and commits them all with the terrain: roads.lua swapCommit), and the content of
         a tile the mod already has is held back (sent after the commit: a tile's content is replaced as one)."""
-        self.swap, self.swap_held, self.swap_staged = token, [], 0
+        self.swap, self.swap_held, self.swap_staged = token, {}, 0
+        self.swap_epoch += 1
+        self.swap_required = self.sent | self.building | self.info.keys() if local else set()
+        self.swap_versions.clear()
+        self.swap_prior.clear()
+        self.swap_deferred_content.clear()
+        self.swap_abort_redo = (self.info.keys() - self.sent) | self.redo
+        self.swap_error = None
+
+    def skin_version(self, key):
+        return (self.skin_gen, getattr(self, "tile_gen", {}).get(key, 0))
+
+    def swap_ready(self):
+        return not (self.redo or self.building) and all(
+            key in self.skins and self.swap_versions.get(key, (None,))[0] == self.skin_version(key)
+            for key in self.swap_required)
+
+    def seal_swap(self):
+        if self.swap_sealed:
+            return
+        self.swap_sealed = True
+        self.swap_deferred = set()
+        for conn, message in self.swap_decks.values():
+            conn.send(message)
+            self.swap_staged += 1
+
+    def _remember_swap_tile(self, key, aid):
+        if key not in self.swap_prior:
+            shown = self.shown.get(key)
+            self.swap_prior[key] = _SwapPrior(aid, self.info.get(key), None if shown is None else shown.copy(),
+                                              self.need.get((key, aid)), self.deck_follow.get(key), self.skin_h.get(key))
 
     def swap_end(self, ok):
         """The swap is over: committed (ok: the held content sent now) or given up (dropped; the tiles are asked for
         again by the next redo). -> the content messages sent."""
-        held, self.swap, self.swap_held = self.swap_held, None, []
+        held, self.swap, self.swap_held = self.swap_held, None, {}
+        versions, self.swap_versions = self.swap_versions, {}
+        prior, self.swap_prior = self.swap_prior, {}
+        acquired, self.swap_acquired = self.swap_acquired, {}
+        self.swap_decks.clear()
+        self.swap_error = None
+        content_due, self.swap_deferred_content = self.swap_deferred_content, set()
         if not ok:
+            content_due.update(self.swap_abort_redo)
+        self.swap_abort_redo.clear()
+        self.swap_required.clear()
+        deferred = self.swap_deferred if self.swap_sealed else set()
+        self.swap_sealed = False
+        if not ok:
+            self.swap_epoch += 1
+            content_due.update(self.redo)
+            self.redo.clear()
+            for key, (aid, info, shown, need, follow, skin_h) in prior.items():
+                for table, item, old in ((self.info, key, info), (self.shown, key, shown),
+                                         (self.need, (key, aid), need), (self.deck_follow, key, follow),
+                                         (self.skin_h, key, skin_h)):
+                    if old is None:
+                        table.pop(item, None)
+                    else:
+                        table[item] = old
+            for key, (conn, aid) in acquired.items():
+                self.retry.pop(key, None)
+                self._drop_tile(conn, aid, key)
+            self.skins.difference_update(versions)
+            self.reskin(deferred)
+            self.again(content_due)
             return 0
-        for conn, m in held:
-            conn.send(m() if callable(m) else m)
-        return sum(1 for _c, m in held if not callable(m))
+        sent_content = 0
+        for key, (conn, m) in held.items():
+            conn.send(m)
+            if m.get("type") == "roads_exact":
+                continue
+            sent_content += 1
+            version, replay = versions.get(key, (None, None))
+            local = getattr(conn, "road_patch", False)
+            if replay and (not local or (key in self.skins and version == self.skin_version(key))):
+                conn.send(replay())
+        self.reskin(deferred)
+        self.again(content_due)
+        return sent_content
 
     def close(self):
         """No more tiles from this tracker (Tracker.close: a running build's result is not sent)."""
         self.closed = True
         if self.pool is not None:
             self.pool.shutdown(wait=False, cancel_futures=True)
-        if getattr(self, "low_pool", None) is not None:
-            self.low_pool.shutdown(wait=False, cancel_futures=True)
 
     def progress(self, near_m=None):
-        """(done, wanted) of the tiles round the car: done = content and this anchor's skin sent, or waiting for a
-        retry. near_m: only those within it of the car (the catch-up boost: the ground under the car, not SEND_M's
-        far edge, where a tile is always on its way while driving)."""
-        car = self.car
-        if near_m is not None:
-            dist = getattr(self, "car_m", {}) or {}
-            car = [k for k in car if dist.get(k, 0.0) <= near_m]
-        done = sum(1 for k in car if (k in self.sent and k in self.skins) or k in self.retry)
-        return done, len(car)
+        """(done, wanted) of the tiles round the car via earthfast.tracker_progress."""
+        import fast
+        fast.require(551, "tracker_progress")
+        skins = self.skins | self.reskinning if getattr(self, "reskinning", None) else self.skins
+        return fast._ef.tracker_progress(self.car, self.sent, None, self.retry, skins,
+                                         getattr(self, "car_m", None), near_m)
 
     def ready_tiles(self, frame, x, y, r):
-        """The anchor road tiles (tx, ty) within r of (x, y) (tiles_near) whose road geotiles are all with the mod
-        (content and this anchor's skin, or waiting for a retry): their highway and speed signs may come (signstream).
-        Before (2026-10-29) the signs waited until every road geotile round the car was in, which while driving it
-        seldom was: signs came only once the car slowed down or stopped, one tile at a time, right next to it."""
-        import geotiles
-        reach = TILE / 2 * math.sqrt(2.0)
-        out = set()
-        for tx, ty in tiles_near(x, y, r):
-            ks = geotiles.tiles_near(frame, (tx + 0.5) * TILE, (ty + 0.5) * TILE, reach, exact=True)
-            if all(((a, b) in self.sent and (a, b) in self.skins) or (a, b) in self.retry for a, b, _ in ks):
-                out.add((tx, ty))
-        return out
+        """The anchor road tiles (tx, ty) within r of (x, y) whose geotiles are ready (earthfast.road_ready)."""
+        import fast
+        fast.require(551, "road_ready")
+        held = getattr(self, "reskinning", None)
+        if not held:
+            return fast._ef.road_ready(self, frame, (x, y), r, TILE)
+        skins = self.skins
+        self.skins = skins | held
+        try:
+            return fast._ef.road_ready(self, frame, (x, y), r, TILE)
+        finally:
+            self.skins = skins
 
     def again(self, keys):
-        """The sent geotiles among keys built again (content and this anchor's skin) at the next pose and sent again
-        (no roads_drop: the mod replaces a geotile whose content hash changed, roads.lua onGeoTile; earthd
-        Server.osm_fuel_want: a cell's OpenStreetMap fuel stations came after them)."""
-        for k in set(keys) & self.sent:
+        """The sent geotiles among keys built again (content and this anchor's skin) at the next pose."""
+        keys = set(keys)
+        self.invalidated_jobs.update(self.futs[k] for k in keys.intersection(self.futs))
+        keys.intersection_update(self.sent)
+        if self.swap_sealed:
+            self.swap_deferred_content.update(keys)
+            return
+        if self.swap is not None:
+            self.redo.update(keys)
+            self.swap_abort_redo.update(keys)
+            return
+        for k in keys:
             self.sent.discard(k)
             self.skins.discard(k)
-            self.fast_sent.discard(k)
             self.need = {nk: v for nk, v in self.need.items() if nk[0] != k}
 
-    def _shown_err(self, key, what, part, frame):
-        """m the part (pivot, relief) of tile key is off in frame's world as the mod shows it (its base shape, or the
-        exact variant of the anchor in shown) under rigid placement."""
-        import geotiles
-        tf = geotiles.frame(*key)
-        piv = float(part.get("pivot", 0.0))
-        rel = float(part.get("relief", 0.0))
-        r_b, _t, c_b = geotiles.placement(tf, frame, (0.0, 0.0, piv))
-        src = self.shown.get(key, {}).get(what)
-        if src is None or src not in self.frames:
-            off = c_b
-        else:
-            r_a, _ta, c_a = geotiles.placement(tf, self.frames[src], (0.0, 0.0, piv))
-            off = dnp.matmul(dnp.matmul(r_b, r_a.T), c_a) - c_b
-        return rel * float(dnp.hypot(off[0], off[1]))
-
     def exact_need(self, key, aid=None, frame=None):
-        """({what: {pivot}} of tile key's parts whose exact variant for the anchor must be made, [what] of those
-        whose base shape is exact enough again while the mod shows a variant)."""
+        """({what: {pivot}}, [base]) via earthfast.road_exact."""
         aid = self.aid if aid is None else aid
         frame = self.frame if frame is None else frame
-        info = self.info.get(key)
-        if info is None or frame is None:
-            return {}, []
-        make, base = {}, []
-        for what, part in (info.get("parts") or {}).items():
-            tol = EXACT_TOL_COL_M if part.get("col") else EXACT_TOL_M
-            src = self.shown.get(key, {}).get(what)
-            if src == aid:
-                continue
-            if self._shown_err(key, what, part, frame) <= tol:
-                continue
-            saved = self.shown.get(key, {}).pop(what, None)         # (the base shape's error, for the choice)
-            base_err = self._shown_err(key, what, part, frame)
-            if saved is not None:
-                self.shown[key][what] = saved
-            if base_err <= tol:
-                base.append(what)
-            else:
-                make[what] = {"pivot": part.get("pivot", 0.0)}
-        return make, base
+        import fast
+        import geotiles
+        fast.require(551, "road_exact")
+        return fast._ef.road_exact(self, key, aid, frame, geotiles.Z, EXACT_TOL_COL_M, EXACT_TOL_M)
 
     def unwanted(self, key, now=None):
-        """May queued job key be dropped (Server.geo_unwanted)? While the car's time-to-reach tree leads the order
-        (the last pose's), a tile no pose has wanted for reach.UNWANTED_GRACE_S (an exit passed, a turn not taken:
-        off the tree and out of SEND_M round the car, the camera and other cars) that is not right by the car."""
-        if not getattr(self, "tree_on", False) or self.frame is None:
-            return False
-        import reach
-        now = time.monotonic() if now is None else now
-        if now - self.wanted_at.get(key, -1e9) <= reach.UNWANTED_GRACE_S:
-            return False
-        at = getattr(self, "car_at", None)
-        if at is None:
-            return False
+        """May queued job key be dropped (earthfast.road_unwanted)?"""
+        import fast
         import geotiles
-        return geotiles.quad_dist(geotiles.quad(self.frame, *key), *at) > SEND_M + TILE
+        import reach
+        fast.require(551, "road_unwanted")
+        return fast._ef.road_unwanted(self, key, time.monotonic() if now is None else now,
+                                      reach.UNWANTED_GRACE_S, SEND_M + TILE, geotiles.Z)
 
     def on_pose(self, conn, aid, x, y, loop, build, vel=(0.0, 0.0), ground_busy=False, view=None, foci=(),
                 frame=None, tree=None, route_xy=None):
-        """tree: the car's time-to-reach tree (reach.Tree; None: the straight corridor and distance order): the tiles
-        along the roads it is likely to take wanted ahead, all of them built in the order of their time to reach."""
-        import geotiles
-        if frame is None:
+        """Schedule single-pass road geotiles via native earthfast.road_geo with route_xy corridor priority."""
+        if frame is None or self.swap_sealed or self.swap_error:
             return
         if aid != self.aid:
             for f in self.futs.values():
                 f.cancel()
-            self.aid, self.frame, self.building, self.building_low, self.futs = aid, frame, set(), set(), {}
+            self.aid, self.frame, self.building, self.futs = aid, frame, set(), {}
+            self.building_low = set()
             self._pending = None
             self.frames[aid] = frame
             while len(self.frames) > 4:
                 old = min(a for a in self.frames if a != aid)
                 del self.frames[old]
             self.skins, self.retry, self.fails, self.started, self.stuck_said = set(), {}, {}, {}, set()
+            self.shorts = {}
+            self.short_due = {}
             self.need = {}
-            self._route_tile_proj = {}
-            self._route_tile_sig = None
+            self.deck_retried = set()
+            self.__dict__.pop("tile_gen", None)
+            self.reskinning = set()
+            self.deck_follow.clear()
+            self._route_prep_sig = None
+            self._route_prep_cache = None
+            self._route_segs_cache = None
             self.stats["anchors"] += 1
         if self.pool is None:
             from runtimeprofiler import ThreadPoolExecutor
             self.pool = ThreadPoolExecutor(max_workers=BUILD_PER_POSE_FAST, thread_name_prefix="geo-roads")
-        if getattr(self, "low_pool", None) is None:
-            from runtimeprofiler import ThreadPoolExecutor
-            self.low_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="geo-scenery")
-        vx, vy = (float(vel[0]), float(vel[1])) if vel else (0.0, 0.0)
-        s = math.hypot(vx, vy)
-        ht = _high_speed_t(s)
-        corridor_m = CORRIDOR_M + (CORRIDOR_FAST_M - CORRIDOR_M) * ht
-        lead_s = LEAD_S + (LEAD_S_FAST - LEAD_S) * ht
-        import reach
-        import routeahead
-        if s < reach.MIN_V:     # (the tree from reach.MIN_V up: below FAST_MS it orders the tiles round the car)
-            tree = None
-        car = geo_wanted(frame, x, y, vx, vy, tree, route_xy=route_xy)
-        tkeys = tree.geotile_keys(frame, corridor_m, horizon=max(min(LEAD_MAX_M, s * lead_s), reach.HORIZON_MIN_M)
-                                  / s) if tree is not None else {}
-        self.tree_on = tree is not None
-        self.car_at = (x, y)
-        self.car = set(car)
-        self.car_m = car                    # (progress(near_m): each wanted tile's m from the car)
-        seen = {(a, b): d for a, b, d in geotiles.tiles_near(frame, *view, SEND_M)} if view else {}
-        others = {}
-        for f in foci:
-            for a, b, d in geotiles.tiles_near(frame, f[0], f[1], min(SEND_M, f[2] + TILE / 2)):
-                others.setdefault((a, b), d)
-        wanted = set(car) | set(seen) | set(others)
-        self.clock = getattr(loop, "now", None) or time.monotonic     # (a simulated loop's clock: tools/eta_sim.py)
+        self.clock = getattr(loop, "now", None) or time.monotonic
         now = self.clock()
-        wa = self.__dict__.setdefault("wanted_at", {})
-        for k in wanted:
-            wa[k] = now
-        if len(wa) > 4 * len(wanted) + 256:
-            self.wanted_at = {k: t for k, t in wa.items() if now - t <= 60.0}
-        deck_first = getattr(self, "deck_first", None) or ()
-        route_prep = routeahead.prepare_route_xy(route_xy)
-        car_s = None
-        if route_prep is not None:
-            _j0, _qx0, _qy0, car_d, c_s, _cum = routeahead.project_prepared(route_prep, float(x), float(y))
-            if car_d <= routeahead.ROUTE_SNAP_M:
-                car_s = c_s
-                sig = (aid, route_prep[6])
-                if getattr(self, "_route_tile_sig", None) != sig:
-                    self._route_tile_sig = sig
-                    self._route_tile_proj = {}
-            elif getattr(self, "_route_tile_proj", None):
-                if len(self._route_tile_proj) > 4096:
-                    self._route_tile_proj.clear()
-        tile_proj_cache = self.__dict__.setdefault("_route_tile_proj", {})
-        center_cache = {}
+        retried = self.__dict__.setdefault("deck_retried", set())
+        for k in getattr(self, "deck_first", None) or ():
+            if k not in retried and self.retry.get(k, 0.0) > now:
+                self.retry.pop(k, None)
+                retried.add(k)
 
-        def _tile_along_side(k):
-            cxy = center_cache.get(k)
-            if cxy is None:
-                q = geotiles.quad(frame, *k)
-                cxy = (float(np.mean(q[:, 0])), float(np.mean(q[:, 1])))
-                center_cache[k] = cxy
-            cx, cy = cxy
-            if car_s is not None:
-                pt = tile_proj_cache.get(k)
-                if pt is None:
-                    _j1, _qx1, _qy1, pt_d, pt_s, _ = routeahead.project_prepared(route_prep, cx, cy)
-                    pt = (pt_d, pt_s)
-                    if len(tile_proj_cache) > 4096:
-                        tile_proj_cache.clear()
-                    tile_proj_cache[k] = pt
-                return pt[1] - car_s, pt[0]
-            if s > 0.0:
-                return ((cx - x) * vx + (cy - y) * vy) / s, abs(((cx - x) * vy - (cy - y) * vx) / s)
-            return 0.0, math.hypot(cx - x, cy - y)
+        velocity = (float(vel[0]), float(vel[1])) if vel else (0.0, 0.0)
+        s = math.hypot(velocity[0], velocity[1])
+        ht = _high_speed_t(s)
+        disc_r = SEND_M + (SEND_NEAR_FAST_M - SEND_M) * ht
+        lead_s = LEAD_S + (LEAD_S_FAST - LEAD_S) * ht
+        lead = min(LEAD_MAX_M, s * lead_s)
+        r_pts, r_segs = None, None
+        if route_xy is not None and len(route_xy) >= 2 and s >= CORRIDOR_MS and lead > disc_r:
+            import routeahead
+            sig = (aid, len(route_xy), float(route_xy[0][0]), float(route_xy[0][1]),
+                   float(route_xy[-1][0]), float(route_xy[-1][1]))
+            if getattr(self, "_route_prep_sig", None) != sig or getattr(self, "_route_prep_cache", None) is None:
+                prep = routeahead.prepare_route_xy(route_xy)
+                self._route_prep_sig = sig
+                self._route_prep_cache = prep
+                if prep is not None:
+                    xy, _a, _d, _seg2, _seg_len, cum, _psig = prep
+                    self._route_segs_cache = [(float(xy[i, 0]), float(xy[i, 1]), float(cum[i]))
+                                              for i in range(len(xy))]
+                else:
+                    self._route_segs_cache = None
+            prep = self._route_prep_cache
+            if prep is not None:
+                _j0, _qx0, _qy0, car_d, car_s, _cum = routeahead.project_prepared(prep, float(x), float(y))
+                r_pts = routeahead.corridor_points_xy(route_xy, x, y, lead, step_m=TILE / 2)
+                if car_d <= routeahead.ROUTE_SNAP_M and self._route_segs_cache:
+                    r_segs = (float(car_s), self._route_segs_cache)
 
-        if ground_busy:
-            disc_r = SEND_M + (SEND_NEAR_FAST_M - SEND_M) * ht
-            start = {(a, b) for a, b, _ in geotiles.tiles_near(frame, x, y, disc_r)}
-            if s >= CORRIDOR_MS:
-                # Keep forward corridor & bridge tiles active down to ~80 km/h even while a terrain block builds.
-                busy_reach = min(LEAD_MAX_M, max(SEND_M, s * GROUND_BUSY_CORRIDOR_S))
-                for k, d_car in car.items():
-                    if k in deck_first:
-                        start.add(k)
-                    elif d_car <= busy_reach:
-                        along, side = _tile_along_side(k)
-                        if along >= -TILE / 2 and (side <= corridor_m or (k in tkeys and tkeys[k][1])):
-                            start.add(k)
-            start |= (set(deck_first) & wanted)
-        else:
-            start = wanted
-        fast_lane = (s > HIGH_SPEED_MS)
-        jobs = []
-        self.redo &= self.sent
-        for k in (set(start) | self.redo) if self.redo else start:
-            if k in self.building or self.retry.get(k, 0.0) > now:
-                continue
-            if k not in self.sent or k in self.redo:
-                jobs.append((k, True, True, "auto", fast_lane, False))
-                continue
-            make = None
-            if k not in self.skins or (k, self.aid) not in self.need:
-                mk, base = self.exact_need(k)
-                self.need[(k, self.aid)] = mk
-                if base:                    # (the base shape is exact enough again: no build)
-                    for w in base:
-                        self.shown.get(k, {}).pop(w, None)
-                    self.stats["exact_base"] += len(base)
-                    conn.send({"type": "roads_exact", "anchorId": aid, "key": geotiles.key(*k),
-                               "parts": {w: False for w in base}})
-            make = self.need.get((k, self.aid)) or None
-            if k not in self.skins or make:
-                jobs.append((k, False, k not in self.skins, make, False, False))
-
-        # (run the upgrade sweep even at highway speed, else a continuous job stream defers it forever)
-        if self.fast_sent:
-            queued_hi = {j[0] for j in jobs}
-            for k in self.fast_sent & wanted:
-                if k in self.building or self.retry.get(k, 0.0) > now or k in queued_hi:
-                    continue
-                dist = car.get(k, seen.get(k, others.get(k, 1e9)))
-                if dist <= SEND_M or not fast_lane:
-                    jobs.append((k, True, True, "auto", False, True))
-
-        build_s = getattr(self, "build_s", None) or reach_build_est()
-
-        def order(job):
-            k = job[0]
-            if len(job) > 5 and job[5]:
-                return (3, car.get(k, seen.get(k, others.get(k, 1e9))))
-            if k in deck_first:         # (a bridge's tile the mod's deck guard slows the car for: first, deckguard.lua)
-                return (-1, 0.0)
-            if not job[1] and job[2] and k in car:
-                # skin-only follow-up for an already-sent tile: fast to build and draws road asphalt
-                return (-0.5, car[k])
-            if k in car:
-                d = car[k]
-                if tree is not None:    # (by time to reach: reach.order_key; in m at the car's speed)
-                    if s < CORRIDOR_MS:     # (a slow car: the tiles right round it first, INSURE_M)
-                        qd = geotiles.quad_dist(geotiles.quad(frame, *k), x, y)
-                        if qd <= INSURE_M:
-                            return (0, qd)
-                    got = tkeys.get(k)
-                    if got is not None:
-                        return (0, reach.order_key(got[2], got[3], got[4], s, build_s) * s)
-                    along, side = _tile_along_side(k)
-                    if along < -TILE / 2:
-                        return (0, (d * SIDE_PENALTY + LEAD_MAX_M) + reach.LATE_S * 2 * s)
-                    if s >= CORRIDOR_MS and along <= max(SEND_M, s * NEAR_PROTECT_S) and side <= corridor_m:
-                        return (0, max(0.0, along) + max(0.0, side - TILE / 2) * SIDE_PENALTY)
-                    return (0, reach.order_key(max(0.0, along) / s, 1.0, max(0.0, side - TILE / 2), s, build_s) * s)
-                if s >= CORRIDOR_MS:        # (ahead first: the corridor's distance along the route or heading)
-                    along, side = _tile_along_side(k)
-                    if along < -TILE / 2:
-                        d = d * SIDE_PENALTY + LEAD_MAX_M
-                    else:
-                        side_pen = SIDE_PENALTY * (1.0 + ht)
-                        d = max(0.0, along) + max(0.0, side - corridor_m) * side_pen
-                return (0, d)
-            if k in seen:
-                return (1, seen[k])
-            return (2, others.get(k, 1e9))
-        jobs.sort(key=order)
         rp_workers = int(getattr(getattr(getattr(conn, "s", None), "road_pool", None), "workers", 0) or 0)
         if s > HIGH_SPEED_MS:
             limit = max(BUILD_PER_POSE, min(BUILD_PER_POSE_FAST, max(BUILD_PER_POSE, rp_workers * 2)))
@@ -12977,144 +12929,126 @@ class GeoTracker:
             limit = max(BUILD_PER_POSE, min(BUILD_PER_POSE_FAST, max(BUILD_PER_POSE, rp_workers)))
         else:
             limit = BUILD_PER_POSE
-        self._pending = (jobs, conn, aid, loop, build, limit)
-        self._dispatch_pending(now)
-        for k in self.building:
-            t0 = self.started.get(k)
-            if t0 is not None and now - t0 > TILE_STUCK_S and k not in self.stuck_said:
-                self.stuck_said.add(k)
-                log.warning("road geotile %s of anchor %d: not ready after %.0f s (%d in flight, %d sent): "
-                            "a first visit on a slow or busy machine can take this long; a road process that hangs is restarted by itself after a few minutes (clearing the cache does not help)", k, aid, now - t0, len(self.building), len(self.sent))
-                _stuck_dump(f"road geotile {k} of anchor {aid} not ready after {now - t0:.0f} s")
+        pending_jobs = []
+        self._pending = (pending_jobs, conn, aid, loop, build, limit)
 
-        def far(k):
-            q = geotiles.quad(frame, *k)
-            if geotiles.quad_dist(q, x, y) <= DROP_M:
-                return False
-            if view and geotiles.quad_dist(q, *view) <= DROP_M:
-                return False
-            return all(geotiles.quad_dist(q, f[0], f[1]) > f[2] + TILE for f in foci)
-        for k in [k for k in self.sent if k not in wanted and k not in self.building and far(k)]:
-            self.sent.discard(k)
-            self.fast_sent.discard(k)
-            self.skins.discard(k)
-            self.skin_h.pop(k, None)
-            self.redo.discard(k)
-            self.info.pop(k, None)
-            self.shown.pop(k, None)
-            self.need = {nk: v for nk, v in self.need.items() if nk[0] != k}
-            conn.send({"type": "roads_drop", "anchorId": aid, "key": geotiles.key(*k)})
-            gone = getattr(getattr(conn, "s", None), "geo_dropped", None)
-            if callable(gone):              # (its session files: deleted once no game has it, GitHub #599)
-                gone("roads", k, geotiles.key(*k))
-        if self.retry:
-            self.retry = {k: t for k, t in self.retry.items() if t > now}
+        def start(k, content, skin, make):
+            self._start_job(conn, aid, loop, build, k, content, skin, make, now)
 
-    _BUILD_N_ARGS_CACHE = {}
+        def enqueue(k, content, skin, make):
+            pending_jobs.append((k, content, skin, make))
 
-    @staticmethod
-    def _build_n_args(build):
-        if build is None:
-            return 6
-        fn_ref = getattr(build, "__func__", build)
-        is_bound = getattr(build, "__self__", None) is not None
-        try:
-            cache_key = (fn_ref, is_bound)
-            cached = GeoTracker._BUILD_N_ARGS_CACHE.get(cache_key)
-            if cached is not None:
-                return cached
-        except TypeError:
-            cache_key = None
-        try:
-            sig = inspect.signature(build)
-        except (TypeError, ValueError):
-            n = 6
-        else:
-            params = list(sig.parameters.values())
-            if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params):
-                n = 8
-            else:
-                n = sum(1 for p in params if p.kind in (inspect.Parameter.POSITIONAL_ONLY,
-                                                        inspect.Parameter.POSITIONAL_OR_KEYWORD))
-        if cache_key is not None:
-            if len(GeoTracker._BUILD_N_ARGS_CACHE) > 128:
-                GeoTracker._BUILD_N_ARGS_CACHE.clear()
-            GeoTracker._BUILD_N_ARGS_CACHE[cache_key] = n
-        return n
+        def stuck():
+            for k in list(self.building):
+                t0 = self.started.get(k)
+                if t0 is not None and now - t0 > TILE_STUCK_S and k not in self.stuck_said:
+                    self.stuck_said.add(k)
+                    log.warning("road geotile %s of anchor %d: not ready after %.0f s (%d in flight, %d sent): "
+                                "a first visit on a slow or busy machine can take this long; a road process that hangs is restarted by itself after a few minutes (clearing the cache does not help)", k, aid, now - t0, len(self.building), len(self.sent))
+                    _stuck_dump(f"road geotile {k} of anchor {aid} not ready after {now - t0:.0f} s")
+
+        import fast
+        fast.require(588, "road_geo")
+        fast._ef.road_geo(
+            self, conn, aid, frame, (x, y), velocity, tuple(view) if view else None, foci, tree,
+            ground_busy, now, start, stuck, functools.partial(self._drop_tile, conn, aid),
+            route_pts=r_pts, route_segs=r_segs, build_limit=limit, enqueue=enqueue,
+        )
+        if self.__dict__.get("short_due"):
+            self._forget_left_shorts(now)
+
+    def _start_job(self, conn, aid, loop, build, k, content, skin, make, now):
+        if (self.swap is not None and skin and getattr(conn, "road_patch", False)
+                and (k in self.swap_held or k in self.swap_prior or k in self.swap_acquired)):
+            content, make = True, "auto"
+            self.redo.add(k)
+        tile_build = build
+        if getattr(getattr(conn, "s", None), "roadstate", None) is not None:
+            tile_build = functools.partial(build, local_skin=getattr(conn, "road_patch", False),
+                                           deck_follow=self.deck_follow.get(k))
+        if self.swap is not None and skin and getattr(conn, "road_patch", False):
+            self.swap_required.add(k)
+        self.building.add(k)
+        self.started[k] = now
+        directory = getattr(getattr(conn, "s", None), "out_dir", None)
+        job = functools.partial(staging.build_inline_paths, tile_build, directory, _geo_inline_paths)
+        g0, epoch = self.skin_version(k), self.swap_epoch
+        fut = self.futs[k] = loop.run_in_executor(self.pool, job, aid, k[0], k[1], content, skin, make)
+        fut.add_done_callback(lambda f, kk=k, a=aid, c=content, sk=skin, m=make, lp=loop, g=g0, e=epoch:
+                              self._built(conn, a, kk, f, c, sk, m, lp, g, e))
+
+    def _forget_left_shorts(self, now):
+        wanted_at = self.__dict__.get("wanted_at") or {}
+        held = (self.sent, self.building, self.futs, self.retry, self.swap_required, self.redo,
+                set(getattr(self, "deck_first", None) or ()))
+        for k in [k for k in self.short_due if wanted_at.get(k) != now and not any(k in h for h in held)]:
+            self.short_due.pop(k, None)
+            self.shorts.pop(k, None)
+        for k in [k for k in self.__dict__.get("shorts", ()) if k not in self.short_due]:
+            self.shorts.pop(k, None)
+
+    def _drop_tile(self, conn, aid, k):
+        import geotiles
+        self.swap_acquired.pop(k, None)
+        self.swap_decks.pop(k, None)
+        self.swap_required.discard(k)
+        self.swap_abort_redo.discard(k)
+        self.swap_versions.pop(k, None)
+        self.swap_prior.pop(k, None)
+        if self.swap is not None:
+            self.swap_held.pop(k, None)
+        self.sent.discard(k)
+        self.skins.discard(k)
+        if hasattr(self, "tile_gen"):
+            self.tile_gen.pop(k, None)
+        self.skin_h.pop(k, None)
+        self.deck_follow.pop(k, None)
+        self.reskinning.discard(k)
+        self.redo.discard(k)
+        self.info.pop(k, None)
+        self.shown.pop(k, None)
+        self.need = {nk: v for nk, v in self.need.items() if nk[0] != k}
+        self.__dict__.setdefault("shorts", {}).pop(k, None)
+        due = self.__dict__.setdefault("short_due", {}).pop(k, None)
+        if due is not None and self.retry.get(k) == due:
+            del self.retry[k]
+        conn.send({"type": "roads_drop", "anchorId": aid, "key": geotiles.key(*k)})
+        gone = getattr(getattr(conn, "s", None), "geo_dropped", None)
+        if callable(gone):
+            gone("roads", k, geotiles.key(*k))
 
     def _dispatch_pending(self, now=None):
         pend = getattr(self, "_pending", None)
-        if not pend or self.closed:
+        if not pend or self.closed or self.swap_sealed or self.swap_error:
             return
         jobs, conn, aid, loop, build, limit = pend
-        if aid != self.aid:
+        if aid != self.aid or not jobs:
             return
         now = (getattr(self, "clock", None) or time.monotonic)() if now is None else now
-        if not jobs:
-            return
-        n_args = self._build_n_args(build)
-
-        def start(item):
-            """Hand one job of the order to its pool: True when it is done with (dispatched, or dropped as dead)."""
-            k = item[0]
-            low_prio = bool(item[5]) if len(item) > 5 else False
+        while jobs and len(self.building) < limit:
+            k, content, skin, make = jobs.pop(0)
             if k in self.building or self.retry.get(k, 0.0) > now:
-                return True                 # (a build of it runs, or it waits for its retry)
-            if low_prio:
-                if len(self.building_low) >= 2:
-                    return False
-            elif len(self.building - self.building_low) >= limit:
-                return False
-            content, skin, make = item[1], item[2], item[3]
-            fast_lane = bool(item[4]) if len(item) > 4 else False
-            self.building.add(k)
-            if low_prio:
-                self.building_low.add(k)
-            else:
-                self.building_low.discard(k)
-            self.started[k] = now
-            # (the content's and the skin's files read in the worker, not on the event loop)
-            job = functools.partial(staging.build_inline_paths, build,
-                                    getattr(getattr(conn, "s", None), "out_dir", None), _geo_inline_paths)
-            if n_args >= 8:
-                bargs = (aid, k[0], k[1], content, skin, make, fast_lane, low_prio)
-            elif n_args == 7:
-                bargs = (aid, k[0], k[1], content, skin, make, fast_lane)
-            else:
-                bargs = (aid, k[0], k[1], content, skin, make)
-            target_pool = (getattr(self, "low_pool", None) or self.pool) if low_prio else self.pool
-            fut = self.futs[k] = loop.run_in_executor(target_pool, job, *bargs)
-            fut.add_done_callback(lambda f, kk=k, a=aid, c=content, sk=skin, m=make, lp=loop, fl=fast_lane:
-                                  self._built(conn, a, kk, f, c, sk, m, lp, fl))
-            return True
+                continue
+            self._start_job(conn, aid, loop, build, k, content, skin, make, now)
 
-        # (the deferred scenery upgrades are sorted last: a break on the high tier's limit would strand them at the end
-        # of an order the next pose replaces, so they are dispatched on their own after the tiles)
-        lows = [j for j in jobs if len(j) > 5 and j[5]]
-        if lows:
-            jobs[:] = [j for j in jobs if not (len(j) > 5 and j[5])]
-        while jobs:
-            if not start(jobs[0]):
-                break
-            jobs.pop(0)
-        for item in lows:
-            if not start(item):
-                jobs.append(item)           # (no room: kept in the order for the next dispatch)
-
-    def _built(self, conn, aid, key, fut, content, skin, make, loop=None, fast_lane=False):
+    def _built(self, conn, aid, key, fut, content, skin, make, loop=None, gen=None, epoch=None):
         import geotiles
+        left = (epoch is not None and self.swap is not None and getattr(conn, "road_patch", False)
+                and skin and key not in self.swap_required and key not in self.info)
+        discarded = left or (epoch is not None and epoch != self.swap_epoch) or fut in self.invalidated_jobs
+        self.invalidated_jobs.discard(fut)
         if self.futs.get(key) is fut:
             self.building.discard(key)
-            self.building_low.discard(key)
             self.futs.pop(key, None)
             t0 = self.started.pop(key, None)
-            if t0 is not None and fut.done() and not fut.cancelled() and fut.exception() is None \
+            if not discarded and t0 is not None and fut.done() and not fut.cancelled() and fut.exception() is None \
                     and _unwrap(fut.result()) is not None:
-                # (the order's build time, queue included: reach.order_key)
                 took = getattr(self, "clock", time.monotonic)() - t0
                 old = getattr(self, "build_s", None)
                 self.build_s = took if old is None else 0.8 * old + 0.2 * took
-        if self.closed or fut.cancelled():
+        if discarded and not fut.cancelled():
+            fut.exception()
+        if discarded or self.closed or fut.cancelled():
             return
         if aid == self.aid and getattr(self, "_pending", None):
             call_soon = getattr(loop, "call_soon_threadsafe", None)
@@ -13123,8 +13057,20 @@ class GeoTracker:
                     call_soon(self._dispatch_pending)
                 except RuntimeError:
                     pass
+        s = getattr(conn, "s", None)
+        local_swap = self.swap is not None and getattr(conn, "road_patch", False)
+        managed = getattr(conn, "road_patch", False) or getattr(s, "roadstate", None) is not None
+        global_gen, tile_gen = gen if isinstance(gen, tuple) else (gen, 0)
+        obsolete_skin = gen is not None and (
+            tile_gen != self.skin_version(key)[1]
+            or ((local_swap or getattr(s, "roadstate", None) is not None) and global_gen != self.skin_gen))
+        if obsolete_skin and not content and not make:
+            return
         try:
             res = fut.result()
+        except SwapManifestLimit as e:
+            self.swap_error = str(e)
+            return
         except Exception as e:
             kind = f"{type(e).__name__}: {e}"[:200]
             fails = self.fails[key] = self.fails.get(key, 0) + 1
@@ -13136,7 +13082,7 @@ class GeoTracker:
             else:
                 log.debug("road geotile %s: %s: %s", key, type(e).__name__, e)
             if aid == self.aid:
-                self.retry[key] = time.monotonic() + TILE_RETRY_S
+                self.retry[key] = time.monotonic() + fail_retry_s(fails, e)
             return
         pre = res if isinstance(res, staging.Inlined) else None
         if pre is not None:
@@ -13144,112 +13090,142 @@ class GeoTracker:
         if res is None:
             self.retry[key] = time.monotonic() + TILE_RETRY_S
             return
+        if self.swap is not None and res.get("stale"):
+            self.retry[key] = time.monotonic() + TILE_RETRY_S
+            return
         self.fails.pop(key, None)
         gkey = geotiles.key(*key)
-        s = getattr(conn, "s", None)
         out_dir = getattr(s, "out_dir", None)
         pool = getattr(s, "pool_shapes", None)
         tm = res.get("time") or {}
         self.stats["content_cpu"] += float(tm.get("content_cpu", 0.0))
         self.stats["skin_cpu"] += float(tm.get("skin_cpu", 0.0))
         c = res.get("content")
+        content_short = c is not None and (c[2] or {}).get("complete") is False
+        exact_short = aid == self.aid and res.get("exact_short")
+        short_wait = []
+        shorts = self.__dict__.setdefault("shorts", {})
+        short_due = self.__dict__.setdefault("short_due", {})
+
+        def short_retry():
+            if not short_wait:
+                n = shorts[key] = shorts.get(key, 0) + 1
+                short_wait.append(time.monotonic() + short_retry_s(n))
+                short_due[key] = short_wait[0]
+            return short_wait[0]
+
+        if local_swap and (content_short or exact_short):
+            if aid == self.aid:
+                self.swap_required.add(key)
+                self.reskinning.add(key)
+                self.skins.discard(key)
+                self.swap_versions.pop(key, None)
+            if key in self.sent:
+                self.redo.add(key)
+                if exact_short:
+                    self._remember_swap_tile(key, aid)
+                    self.info[key] = dict(self.info.get(key) or {}, exact_short=True)
+            self.retry[key] = short_retry()
+            return
         ex = (res.get("exact") or {}) if aid == self.aid else {}
         again = key in self.redo and not res.get("stale")
-        upgrade = (not fast_lane and key in self.fast_sent and not res.get("stale"))
-        replacing = again or upgrade
-        held_content = False
-        replaced_content = False
-        unchanged_replace = False
-        if replacing and c is not None:
-            if again:
-                self.redo.discard(key)
-                self.stats["redo"] += 1
-            h0 = (self.info.get(key) or {}).get("h")
-            new_h = (c[2] or {}).get("h")
-            if h0 is not None and new_h == h0 and key in self.sent:
-                # (the same content as the one the mod has: nothing sent, its exact variants stand)
-                if again:
-                    self.stats["redo_same"] += 1
-                if not fast_lane:
-                    self.fast_sent.discard(key)
-                c, ex = None, {}
-                unchanged_replace = True
+        replacing = self.swap is not None and (key in self.sent or key in self.info)
+        if replacing:
+            self._remember_swap_tile(key, aid)
+        if ex and c is None and key in self.swap_held:
+            self.redo.add(key)
+            return
+        if c is not None and (again or replacing):
+            self.redo.discard(key)
+            self.stats["redo"] += 1
+            candidate = self.info.get(key) or {}
+            previous = (self.swap_prior[key].info or {}) if replacing else candidate
+            h0 = previous.get("h")
+            if h0 is not None and h0 == (c[2] or {}).get("h"):
+                self.stats["redo_same"] += 1
+                self.info[key] = c[2]
+                self.sent.add(key)
+                if self.swap_held.pop(key, None) is not None or key in self.swap_decks:
+                    prior = self.swap_prior[key]
+                    self.shown[key] = (prior.shown or {}).copy()
+                    self.need[(key, aid)] = prior.need or {}
+                    if prior.follow is None:
+                        self.deck_follow.pop(key, None)
+                    else:
+                        self.deck_follow[key] = prior.follow
+                c = None
+                if not candidate.get("exact_short"):
+                    same_deck = (res.get("exact_deck_hash") is not None
+                                 and res["exact_deck_hash"] == previous.get("exact_deck_hash")
+                                 and (self.shown.get(key) or {}).get("deck") == aid)
+                    ex = {w: path for w, path in ex.items() if managed and w == "deck" and not same_deck}
+        held_content = replacing and c is not None
         if c is not None:
             import blockworker
-            replaced_content = replacing and key in self.sent
-            additive_upgrade = bool(upgrade and not again and replaced_content)
             path, n, info = c[0], c[1], c[2]
             self.sent.add(key)
-            if fast_lane:
-                self.fast_sent.add(key)
-            else:
-                self.fast_sent.discard(key)
             self.info[key] = info
-            if additive_upgrade:
-                # Preserve existing shown entries for live non-scenery meshes (deck, tunnel, rail, barrier).
-                shown_tile = self.shown.get(key)
-                if shown_tile:
-                    for w in blockworker.SCENERY_PART_WHATS:
-                        shown_tile.pop(w, None)
-            else:
-                self.shown.pop(key, None)
+            self.shown.pop(key, None)
             self.stats["content"] += 1
-            if additive_upgrade:
-                sc = res.get("scenery")
-                sc_path = sc[0] if sc else path
-                m = {"type": "roads_scenery", "merge": True, "anchorId": aid, "key": gkey, "path": sc_path, "n": n,
-                     "frame": list(geotiles.centre(*key)), "h": info.get("h")}
-                data = staging.inline_from(pre, out_dir, sc_path)
-                if data is not None:
-                    if not sc and isinstance(data, dict):
-                        data = blockworker.scenery_delta_data(data)
-                    m["data"] = data
-                ex_send = {w: p for w, p in ex.items() if w in blockworker.SCENERY_PART_WHATS}
-                if ex_send:
-                    m["exact"] = ex_send
-                if pool is not None:
-                    names = blockworker.geo_names(gkey)
-                    files = {w: n_ for w, n_ in names.items()
-                             if w in blockworker.SCENERY_PART_WHATS and w not in ex_send}
-                    files.update({f"x:{w}": os.path.basename(p) for w, p in ex_send.items()})
-                    slots = pool(conn, files)
-                    if slots:
-                        m["slots"] = slots
-            else:
-                m = {"type": "roads_tile", "anchorId": aid, "key": gkey, "path": path, "n": n,
-                     "frame": list(geotiles.centre(*key)), "h": info.get("h")}
-                data = staging.inline_from(pre, out_dir, path)
-                if data is not None:
-                    m["data"] = data
-                if ex:                      # (the parts this anchor needs exact: the mod loads those, not the base)
-                    m["exact"] = dict(ex)
-                if pool is not None:
-                    names = blockworker.geo_names(gkey)
-                    files = {w: n_ for w, n_ in names.items() if w not in ("json", "inputs") and w not in ex}
-                    files.update({f"x:{w}": os.path.basename(p) for w, p in ex.items()})
-                    slots = pool(conn, files)
-                    if slots:
-                        m["slots"] = slots
-            if self.swap is not None and replacing:
-                self.swap_held.append((conn, m))    # (a tile the mod has: its content after the swap's commit)
-                held_content = True
+            m = {"type": "roads_tile", "anchorId": aid, "key": gkey, "path": path, "n": n,
+                 "frame": list(geotiles.centre(*key)), "h": info.get("h")}
+            data = staging.inline_from(pre, out_dir, path)
+            if data is not None:
+                m["data"] = data
+            if ex:
+                m["exact"] = dict(ex)
+            if pool is not None:
+                names = blockworker.geo_names(gkey)
+                files = {w: n_ for w, n_ in names.items() if w not in ("json", "inputs") and w not in ex}
+                files.update({f"x:{w}": os.path.basename(p) for w, p in ex.items()})
+                slots = pool(conn, files)
+                if slots:
+                    m["slots"] = slots
+            if self.swap is not None and not held_content:
+                self.swap_acquired[key] = (conn, aid)
+            if held_content:
+                self.swap_held[key] = (conn, m)
+                self.swap_versions.pop(key, None)
             else:
                 conn.send(m)
-        if aid != self.aid:             # (an old anchor's skin and variants: the new anchor's come on their own)
+        if content_short:
+            self.redo.add(key)
+            self.retry[key] = short_retry()
+        elif c is not None and aid != self.aid:
+            shorts.pop(key, None)
+            short_due.pop(key, None)
+        if aid != self.aid:
             return
+        if not (content_short or exact_short):
+            getattr(self, "deck_retried", set()).discard(key)
+        if exact_short:
+            self.redo.add(key)
+            self.retry[key] = short_retry()
+            self.info[key] = dict(self.info.get(key) or {}, exact_short=True)
+        elif ex and (self.info.get(key) or {}).get("exact_short"):
+            self.info[key] = self.info[key].copy()
+            self.info[key].pop("exact_short")
         sk = sk0 = res.get("skin")
+        if local_swap and skin:
+            self.swap_required.add(key)
+        if obsolete_skin:
+            sk = sk0 = None
+        skin_short = skin and sk0 and len(sk0) > 1 and (sk0[1] or {}).get("complete") is False
+        if local_swap and skin_short:
+            sk = sk0 = None
+        if local_swap and skin and sk is None:
+            self.skins.discard(key)
+            self.swap_versions.pop(key, None)
         if skin and sk is not None:
             h1 = (sk[1] or {}).get("h") if len(sk) > 1 else None
-            if unchanged_replace and key in self.skins and ((upgrade and not again) or (h1 is not None and self.skin_h.get(key) == h1)):
-                sk = None               # (same content kept by the mod: skin stays too)
-            elif again and not replaced_content and h1 is not None and self.skin_h.get(key) == h1 and key in self.skins:
-                sk = None               # (the same skin as the one the mod has)
+            if again and not local_swap and h1 is not None and self.skin_h.get(key) == h1 and key in self.skins:
+                sk = None
             else:
                 self.skin_h[key] = h1
 
         def skin_msg(path, token=None):
             m = {"type": "roads_skin", "anchorId": aid, "key": gkey, "path": path}
-            if token is not None:       # (staged by the mod, committed with the swap's terrain)
+            if token is not None:
                 m["swap"] = token
             data = staging.inline_from(pre, out_dir, path)
             if data is not None:
@@ -13261,21 +13237,28 @@ class GeoTracker:
                 if slots:
                     m["slots"] = slots
             return m
+
         if skin and sk is not None:
-            self.skins.add(key)
+            if gen is None or global_gen == self.skin_gen:
+                self.skins.add(key)
+                getattr(self, "reskinning", set()).discard(key)
             self.stats["skins"] += 1
             if self.swap is not None:
                 self.swap_staged += 1
             conn.send(skin_msg(sk[0], self.swap))
-        if held_content and skin and sk0 is not None:
-            # (the mod makes a tile anew for new content, its skin gone with the old one, roads.lua onGeoTile: this
-            # version's skin again right after the held content; the same skin the swap committed, or the one the mod
-            # had)
-            self.swap_held.append((conn, lambda path=sk0[0]: skin_msg(path)))
+        if skin_short:
+            self.skins.discard(key)
+            self.reskinning.add(key)
+            self.retry[key] = short_retry()
+        elif not (content_short or exact_short):
+            shorts.pop(key, None)
+            short_due.pop(key, None)
+        if (local_swap or key in self.swap_held) and skin and sk0 is not None:
+            self.swap_versions[key] = (self.skin_version(key), lambda path=sk0[0]: skin_msg(path))
         for w in ex:
             self.shown.setdefault(key, {})[w] = aid
         self.stats["exact"] += len(ex)
-        if c is not None:               # (what is left due: none, with "auto")
+        if c is not None:
             mk, _base = self.exact_need(key)
             self.need[(key, aid)] = mk
         elif ex:
@@ -13284,17 +13267,20 @@ class GeoTracker:
                 slots = pool(conn, {w: os.path.basename(p) for w, p in ex.items()})
                 if slots:
                     m["slots"] = slots
-            conn.send(m)
+            if replacing:
+                self.swap_held[key] = (conn, m)
+            else:
+                conn.send(m)
         if make and c is None:
             self.need[(key, aid)] = {w: v for w, v in (self.need.get((key, aid)) or {}).items() if w not in ex}
 
 
 def _geo_inline_paths(res):
-    """The session files a road geotile build made that go inside their messages: its content's, skin's and scenery delta's."""
+    """The session files a road geotile build made that go inside their messages: its content's and its skin's."""
     if not isinstance(res, dict):
         return []
-    c, sk, sc = res.get("content"), res.get("skin"), res.get("scenery")
-    return [c[0] if c else None, sk[0] if sk else None, sc[0] if sc else None]
+    c, sk = res.get("content"), res.get("skin")
+    return [c[0] if c else None, sk[0] if sk else None]
 
 
 def _unwrap(res):

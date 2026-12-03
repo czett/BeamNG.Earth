@@ -417,181 +417,53 @@ class FastLaneAndGermanyCacheTest(unittest.TestCase):
                 self.assertEqual(calls, [True, False])
 
 
-class GeoTrackerFastLaneTest(unittest.TestCase):
-    def test_fast_lane_above_high_speed_and_deferred_scenery_upgrade(self):
+class GeoTrackerSinglePassAndBackoffTest(unittest.TestCase):
+    def test_single_pass_six_arg_build_and_short_backoff_progression(self):
         frame = geodesy.EnuFrame(47.855, 11.405)
         tr = roads.GeoTracker()
         conn = _FakeConn(road_workers=4)
         loop = _SyncLoop()
-        recorded = []
+        calls = []
 
-        def build(aid, gx, gy, content, skin, exact, fast_lane=False, low_prio=False):
-            recorded.append((gx, gy, content, skin, exact, fast_lane, low_prio))
-            return {"content": (f"/v/rg_{gx}_{gy}.json", 1, {"h": f"h_{fast_lane}", "parts": {}}, []),
+        def build(aid, gx, gy, content, skin, exact):
+            calls.append((gx, gy, content, skin, exact))
+            return {"content": (f"/v/rg_{gx}_{gy}.json", 1, {"h": "h_short", "parts": {}, "complete": False}, []),
                     "skin": (f"/v/rs_{gx}_{gy}.json", {"h": "s1"}), "exact": {}}
 
-        # High speed (> HIGH_SPEED_MS): new tiles get fast_lane=True, low_prio=False
-        tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(0.0, -55.0), ground_busy=False, frame=frame)
-        self.assertGreater(len(loop.jobs), 0)
-        for _fut, _fn, args in loop.jobs:
-            self.assertEqual(len(args), 8)
-            self.assertTrue(args[6])   # fast_lane=True
-            self.assertFalse(args[7])  # low_prio=False
-        # Drain initial and refilled high-speed jobs
-        while loop.jobs:
+        t = [100.0]
+        loop.now = lambda: t[0]
+        with mock.patch.object(roads.time, "monotonic", side_effect=lambda: t[0]):
+            tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(0.0, -55.0), ground_busy=False, frame=frame)
+            self.assertGreater(len(loop.jobs), 0)
             fut, fn, args = loop.jobs.pop(0)
-            self.assertTrue(args[6])   # fast_lane=True
-            self.assertFalse(args[7])  # low_prio=False
+            self.assertEqual(len(args), 6)
+            first_key = (args[1], args[2])
             fut.set_result(fn(*args))
             loop.drain_callbacks()
 
-        self.assertGreater(len(tr.fast_sent), 0)
-        fast_sent_snapshot = set(tr.fast_sent)
-
-        # Slow down (<= HIGH_SPEED_MS): fast_sent tiles within SEND_M get deferred low_prio scenery upgrade
-        # (after any newly-wanted 360-deg disc tiles behind/beside the car)
-        recorded.clear()
-        tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(0.0, -5.0), ground_busy=False, frame=frame)
-        self.assertGreater(len(loop.jobs) + len(tr._pending[0]), 0)
-        # High-prio jobs precede low_prio upgrades in both the initial dispatch and the pending queue
-        # (low_prio upgrades still dispatch concurrently onto low_pool past the high-tier limit)
-        init_low_flags = [args[7] for _, _, args in loop.jobs]
-        self.assertEqual(init_low_flags, sorted(init_low_flags))
-        pend_low_flags = [bool(j[5]) if len(j) > 5 else False for j in tr._pending[0]]
-        self.assertEqual(pend_low_flags, sorted(pend_low_flags))
-        low_prio_seen = False
-        upgrade_keys = set()
-        while loop.jobs:
-            fut, fn, args = loop.jobs.pop(0)
-            is_low = args[7]
-            if is_low:
-                low_prio_seen = True
-                self.assertTrue(args[3])            # content=True
-                self.assertTrue(args[4])            # skin=True
-                self.assertEqual(args[5], "auto")   # exact="auto"
-                self.assertFalse(args[6])           # fast_lane=False
-                upgrade_keys.add((args[1], args[2]))
-            fut.set_result(fn(*args))
-            loop.drain_callbacks()
-
-        self.assertTrue(low_prio_seen)
-        self.assertGreater(len(upgrade_keys & fast_sent_snapshot), 0)
-        # Upgraded tiles should be removed from fast_sent
-        self.assertEqual(len(upgrade_keys & tr.fast_sent), 0)
+            # Short build records exponential backoff (3 s -> 6 s -> ... -> 120 s) in shorts / short_due
+            self.assertEqual(tr.shorts[first_key], 1)
+            self.assertIn(first_key, tr.short_due)
+            self.assertAlmostEqual(tr.retry[first_key] - t[0], roads.short_retry_s(1), places=5)
+            self.assertEqual(roads.short_retry_s(1), 3)
+            self.assertEqual(roads.short_retry_s(2), 6)
+            self.assertEqual(roads.short_retry_s(20), 120)
         tr.close()
 
-    def test_deferred_upgrade_hash_unchanged_skips_resend_and_hash_changed_resends_skin(self):
+    def test_route_xy_corridor_prioritizes_ahead_tiles_in_single_pass(self):
+        import numpy as np
         frame = geodesy.EnuFrame(47.855, 11.405)
         tr = roads.GeoTracker()
         conn = _FakeConn(road_workers=4)
         loop = _SyncLoop()
-        loop.pools = []
-        changed_tiles = set()
+        route_xy = np.array([[0.0, 0.0], [0.0, -1800.0]], dtype=np.float64)
+        fwd_key = geotiles.tile_of(*frame.enu_to_geodetic(0.0, -900.0, 0.0)[:2])
 
-        def build(aid, gx, gy, content, skin, exact, fast_lane=False, low_prio=False):
-            h = f"h_{gx}_{gy}_full" if (not fast_lane and (gx, gy) in changed_tiles) else f"h_{gx}_{gy}_same"
-            return {"content": (f"/v/rg_{gx}_{gy}.json", 1, {"h": h, "parts": {}}, []),
-                    "skin": (f"/v/rs_{gx}_{gy}.json", {"h": "s_same"}), "exact": {}}
-
-        # Drive at high speed -> sends fast_lane tiles
-        tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(0.0, -55.0), ground_busy=False, frame=frame)
-        while loop.jobs:
-            fut, fn, args = loop.jobs.pop(0)
-            fut.set_result(fn(*args))
-            loop.drain_callbacks()
-
-        fast_keys = sorted(tr.fast_sent)
-        self.assertGreaterEqual(len(fast_keys), 2)
-        changed_key = fast_keys[0]
-        unchanged_key = fast_keys[1]
-        changed_tiles.add(changed_key)
-        # Also mark unchanged_key in redo to confirm redo is discarded when hash matches
-        tr.redo.add(unchanged_key)
-        conn.sent.clear()
-        loop.pools.clear()
-
-        # Slow down -> upgrades fast_sent tiles with skin=True, exact="auto" on low_pool
-        tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(0.0, -5.0), ground_busy=False, frame=frame)
-        while loop.jobs:
-            fut, fn, args = loop.jobs.pop(0)
-            pool_used = loop.pools.pop(0)
-            if args[7]:
-                self.assertIs(pool_used, tr.low_pool)
-                self.assertTrue(args[4])
-                self.assertEqual(args[5], "auto")
-            else:
-                self.assertIs(pool_used, tr.pool)
-            fut.set_result(fn(*args))
-            loop.drain_callbacks()
-
-        changed_gkey = geotiles.key(*changed_key)
-        unchanged_gkey = geotiles.key(*unchanged_key)
-        changed_list = [m for m in conn.sent if m.get("key") == changed_gkey]
-        changed_msgs = [m["type"] for m in changed_list]
-        unchanged_msgs = [m["type"] for m in conn.sent if m.get("key") == unchanged_gkey]
-        # Changed tile: additive roads_scenery (merge=True) AND roads_skin MUST be sent even though skin hash "s_same" matched
-        self.assertEqual(changed_msgs, ["roads_scenery", "roads_skin"])
-        self.assertTrue(changed_list[0].get("merge"))
-        # Unchanged tile: neither roads_tile nor roads_skin is resent, and removed from fast_sent & redo
-        self.assertEqual(unchanged_msgs, [])
-        self.assertNotIn(unchanged_key, tr.fast_sent)
-        self.assertNotIn(unchanged_key, tr.redo)
+        tr.on_pose(conn, 1, 0.0, 0.0, loop, lambda *a: None, vel=(0.0, -55.0),
+                   ground_busy=True, frame=frame, route_xy=route_xy)
+        queued_or_pending = {args[1:3] for _, _, args in loop.jobs} | {j[0] for j in tr._pending[0]}
+        self.assertIn(fwd_key, queued_or_pending)
         tr.close()
-
-    def test_low_pool_isolation_prevents_deadlock_with_high_priority_pool(self):
-        frame = geodesy.EnuFrame(47.855, 11.405)
-        tr = roads.GeoTracker()
-        self.assertEqual(tr.pool._max_workers, roads.BUILD_PER_POSE_FAST)
-        self.assertEqual(tr.low_pool._max_workers, 2)
-        conn = _FakeConn(road_workers=4)
-        loop = asyncio.new_event_loop()
-        try:
-            low_entered = threading.Event()
-            release_low = threading.Event()
-            hi_done = []
-
-            def build(aid, gx, gy, content, skin, exact, fast_lane=False, low_prio=False):
-                if low_prio:
-                    low_entered.set()
-                    release_low.wait(timeout=5.0)
-                else:
-                    hi_done.append((gx, gy))
-                return {"content": (f"/v/rg_{gx}_{gy}.json", 1, {"h": f"h_{fast_lane}", "parts": {}}, []),
-                        "skin": (f"/v/rs_{gx}_{gy}.json", {"h": "s1"}), "exact": {}}
-
-            # Seed fast_sent directly so low_prio upgrade jobs dispatch on low_pool
-            near_keys = [k[:2] for k in geotiles.tiles_near(frame, 0.0, 0.0, 300.0)]
-            self.assertGreaterEqual(len(near_keys), 3)
-            tr.aid = 1
-            tr.frame = frame
-            tr.frames[1] = frame
-            for k in near_keys[:3]:
-                tr.sent.add(k)
-                tr.skins.add(k)
-                tr.fast_sent.add(k)
-                tr.info[k] = {"h": "h_True", "parts": {}}
-
-            async def run_test():
-                # 1. Start slow pose -> dispatches at most 2 low_prio jobs on low_pool (which block on release_low)
-                tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(0.0, -5.0), ground_busy=False, frame=frame)
-                await asyncio.to_thread(low_entered.wait, 2.0)
-                self.assertEqual(len(tr.building_low), 2)
-                # 2. High-speed pose introduces new unbuilt tiles -> must run on self.pool without waiting for low_pool
-                tr.on_pose(conn, 1, 0.0, -400.0, loop, build, vel=(0.0, -55.0), ground_busy=False, frame=frame)
-                hi_futs = [f for k, f in tr.futs.items() if k not in tr.building_low]
-                self.assertGreater(len(hi_futs), 0)
-                await asyncio.wait_for(asyncio.gather(*hi_futs), timeout=3.0)
-                self.assertGreater(len(hi_done), 0)
-                release_low.set()
-                remaining = list(tr.futs.values())
-                if remaining:
-                    await asyncio.wait_for(asyncio.gather(*remaining), timeout=3.0)
-
-            loop.run_until_complete(run_test())
-        finally:
-            release_low.set()
-            tr.close()
-            loop.close()
 
     def test_roads_geo_fast_lane_hitting_full_cache_reuses_full_rskin_entry(self):
         with tempfile.TemporaryDirectory() as cache, tempfile.TemporaryDirectory() as out:
@@ -668,79 +540,22 @@ class GeoTrackerFastLaneTest(unittest.TestCase):
             fut.set_result(fn(*args))
         tr.close()
 
-    def test_fast_speed_pose_still_schedules_scenery_upgrade(self):
-        frame = geodesy.EnuFrame(47.855, 11.405)
-        tr = roads.GeoTracker()
-        conn = _FakeConn(road_workers=4)
-        loop = _SyncLoop()
-        try:
-            def build(aid, gx, gy, content, skin, exact, fast_lane=False, low_prio=False):
-                return {"content": (f"/v/rg_{gx}_{gy}.json", 1, {"h": f"h_{fast_lane}", "parts": {}}, []),
-                        "skin": (f"/v/rs_{gx}_{gy}.json", {"h": "s1"}), "exact": {}}
-
-            # First high-speed pose builds fast_lane tiles and populates tr.fast_sent
-            tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(0.0, -55.0), ground_busy=False, frame=frame)
-            while loop.jobs:
-                fut, fn, args = loop.jobs.pop(0)
-                fut.set_result(fn(*args))
-                loop.drain_callbacks()
-
-            fast_sent_snapshot = set(tr.fast_sent)
-            self.assertGreater(len(fast_sent_snapshot), 0)
-
-            # Second high-speed pose (still > HIGH_SPEED_MS with new forward corridor jobs) must still schedule upgrades
-            tr.on_pose(conn, 1, 0.0, -250.0, loop, build, vel=(0.0, -55.0), ground_busy=False, frame=frame)
-            queued_hi = [j for j in tr._pending[0] if not (len(j) > 5 and j[5])]
-            self.assertGreater(len(loop.jobs) + len(queued_hi), 0)
-
-            upgrades = [(args[1], args[2]) for _, _, args in loop.jobs if args[6] is False and args[7] is True]
-            upgrades += [j[0] for j in tr._pending[0] if len(j) > 5 and j[4] is False and j[5] is True]
-            self.assertTrue(any(k in fast_sent_snapshot for k in upgrades),
-                            "expected at least one fast_lane=False, low_prio=True upgrade for a fast_sent tile")
-        finally:
-            tr.close()
-
-    def test_low_priority_scenery_upgrade_dispatches_past_high_tier_limit(self):
-        tr = roads.GeoTracker()
-        conn = _FakeConn(road_workers=4)
-        loop = _SyncLoop()
-        try:
-            def build(aid, gx, gy, content, skin, exact, fast_lane=False, low_prio=False):
-                return None
-
-            tr.aid = 1
-            tr.building = {(100 + i, 100) for i in range(8)}
-            tr.building_low = set()
-            hi_job = ((90, 91), True, True, "auto", True, False)
-            low_job = ((10, 20), True, True, "auto", False, True)
-            tr._pending = ([hi_job, low_job], conn, 1, loop, build, 4)
-
-            tr._dispatch_pending()
-
-            self.assertIn((10, 20), tr.futs)
-            self.assertTrue(
-                any(len(args) == 8 and args[1:3] == (10, 20) and args[7] is True for _, _, args in loop.jobs)
-            )
-            self.assertNotIn((90, 91), tr.futs)
-            self.assertIn(hi_job, tr._pending[0])
-        finally:
-            tr.close()
-
     def test_stationary_pose_requests_full_scenery(self):
         frame = geodesy.EnuFrame(47.855, 11.405)
         tr = roads.GeoTracker()
         conn = _FakeConn(road_workers=4)
         loop = _SyncLoop()
         try:
-            def build(aid, gx, gy, content, skin, exact, fast_lane=False, low_prio=False):
+            def build(aid, gx, gy, content, skin, exact):
                 return None
 
             tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(0.0, 0.0), ground_busy=False, frame=frame)
             self.assertGreater(len(loop.jobs), 0)
             for _fut, _fn, args in loop.jobs:
-                self.assertEqual(len(args), 8)
-                self.assertIs(args[6], False)
-                self.assertIs(args[7], False)
+                self.assertEqual(len(args), 6)
+                self.assertIs(args[3], True)
+                self.assertIs(args[4], True)
+                self.assertEqual(args[5], "auto")
         finally:
             tr.close()
 
@@ -1066,15 +881,6 @@ class PhaseA1PerfFixesTest(unittest.TestCase):
 
     def test_hot_loop_caches_inspect_signature(self):
         import inspect
-        frame = geodesy.EnuFrame(47.855, 11.405)
-        tr = roads.GeoTracker()
-        conn = _FakeConn(road_workers=4)
-        loop = _SyncLoop()
-
-        def custom_build_fn(aid, gx, gy, content, skin, exact, fast_lane=False, low_prio=False):
-            return None
-
-        roads.GeoTracker._BUILD_N_ARGS_CACHE.clear()
         earthd._RESUME_HYST_CACHE.clear()
         sig_calls = []
         orig_sig = inspect.signature
@@ -1087,19 +893,13 @@ class PhaseA1PerfFixesTest(unittest.TestCase):
             return None
 
         with mock.patch.object(inspect, "signature", side_effect=spy_sig):
-            tr.on_pose(conn, 1, 0.0, 0.0, loop, custom_build_fn, vel=(0.0, -55.0), frame=frame)
-            tr.on_pose(conn, 1, 0.0, -20.0, loop, custom_build_fn, vel=(0.0, -55.0), frame=frame)
-            tr.on_pose(conn, 1, 0.0, -40.0, loop, custom_build_fn, vel=(0.0, -55.0), frame=frame)
-            self.assertEqual(len(sig_calls), 1)
-            sig_calls.clear()
             self.assertTrue(earthd._resume_supports_hysteresis(custom_resume))
             self.assertTrue(earthd._resume_supports_hysteresis(custom_resume))
             self.assertTrue(earthd._resume_supports_hysteresis(pools.RespawningPool.resume_low))
+            self.assertTrue(earthd._resume_supports_hysteresis(pools.SlotPool.resume_low))
             self.assertEqual(len(sig_calls), 1)
-        tr.close()
 
     def test_additive_roads_scenery_delta_keeps_live_road_deck_guardrail_meshes(self):
-        import json
         full_json = {
             "v": 2,
             "key": "g17_1_2",
@@ -1128,54 +928,6 @@ class PhaseA1PerfFixesTest(unittest.TestCase):
         for stripped in ("deck", "tunnel", "rail", "barrier", "guardrails"):
             self.assertNotIn(stripped, delta)
         self.assertEqual(delta["colliders"], {"bldcol": [[0, 0, 0, 2, 2, 2]]})
-
-        # Also test GeoTracker._built emits roads_scenery with merge=True and scenery-only slots/exacts
-        frame = geodesy.EnuFrame(47.855, 11.405)
-        tr = roads.GeoTracker()
-        k = (10, 20)
-        gkey = geotiles.key(*k)
-        tr.aid = 1
-        tr.frame = frame
-        tr.frames[1] = frame
-        tr.sent.add(k)
-        tr.fast_sent.add(k)
-        tr.skins.add(k)
-        tr.info[k] = {"h": "h_fast", "parts": {"deck": {"pivot": 0.0, "relief": 0.0, "col": True}}}
-        tr.shown[k] = {"deck": 1}
-
-        with tempfile.TemporaryDirectory() as tmp:
-            sc_path = os.path.join(tmp, f"rg_{gkey}_scenery.json")
-            with open(sc_path, "w") as fh:
-                json.dump(delta, fh)
-            conn = _FakeConn()
-            conn.s.out_dir = tmp
-            slot_calls = []
-
-            def fake_pool(_c, files):
-                slot_calls.append(dict(files))
-                return {w: [f"/v/slot_{w}.cdae", 1] for w in files}
-
-            conn.s.pool_shapes = fake_pool
-            from concurrent.futures import Future
-            fut = Future()
-            fut.set_result({
-                "content": (f"/v/rg_{gkey}.json", 1, {"h": "h_full", "parts": {"deck": {"pivot": 0, "relief": 0, "col": True}, "bld": {"pivot": 0, "relief": 0, "col": False}}}, []),
-                "scenery": (f"/v/rg_{gkey}_scenery.json", {"bld": {"pivot": 0, "relief": 0, "col": False}}),
-                "skin": (f"/v/rs_1_{gkey}.json", {"h": "s_same"}),
-                "exact": {"deck": "/v/x_deck.cdae", "bld": "/v/x_bld.cdae"},
-            })
-            tr._built(conn, 1, k, fut, True, True, "auto", fast_lane=False)
-            sc_msgs = [m for m in conn.sent if m["type"] == "roads_scenery"]
-            self.assertEqual(len(sc_msgs), 1)
-            msg = sc_msgs[0]
-            self.assertTrue(msg["merge"])
-            self.assertEqual(msg["exact"], {"bld": "/v/x_bld.cdae"})
-            self.assertNotIn("deck", slot_calls[0])
-            self.assertIn("x:bld", slot_calls[0])
-            self.assertEqual(tr.shown[k]["deck"], 1)
-            self.assertEqual(tr.shown[k]["bld"], 1)
-            self.assertNotIn(k, tr.fast_sent)
-        tr.close()
 
     def test_scenery_delta_keeps_buildings_and_signs(self):
         full_json = {
