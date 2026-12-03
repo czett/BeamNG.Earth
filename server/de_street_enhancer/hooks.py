@@ -16,6 +16,7 @@ from . import roadworks
 from . import speed_cameras
 from . import sto_signs
 from . import texture_atlas
+from . import town_edge_de
 
 
 log = logging.getLogger("earthd.de_enhancer")
@@ -296,15 +297,31 @@ def build_streets_and_yards(
         if rl_plan.prop_rows and isinstance(props, list):
             props.extend(list(r) for r in rl_plan.prop_rows)
 
+        te_plan = town_edge_de.plan_town_edge(
+            md,
+            frame,
+            box,
+            items=items,
+            near_roads=near_roads,
+            ground=ground,
+            existing_props=props,
+            furn_plan=furn_plan,
+            level=level,
+            fast_pass=fast_pass,
+        )
+        if te_plan.prop_rows and isinstance(props, list):
+            props.extend(list(r) for r in te_plan.prop_rows)
+
         has_lm = lm_plan is not None and lm_plan.has_any
         has_rl = rl_plan is not None and rl_plan.has_any
-        if posts or furn_plan.has_any or park_plan.has_any or has_lm or has_rl:
+        has_te = te_plan is not None and te_plan.has_any
+        if posts or furn_plan.has_any or park_plan.has_any or has_lm or has_rl or has_te:
             entries: list[tuple[str, object]] = [
                 (f"street|{variant}|{name}", ("street", name, variant))
                 for p in posts
                 for name, _d, _z, variant in p.blades
             ]
-            if furn_plan.has_any or has_lm or has_rl:
+            if furn_plan.has_any or has_lm or has_rl or has_te:
                 entries.append((furniture_de.FURNITURE_SWATCH_KEY, ("swatch", None, None)))
             if furn_plan.has_any:
                 for stop in furn_plan.bus_stops:
@@ -372,6 +389,7 @@ def build_streets_and_yards(
                     lm_plan=lm_plan,
                     ground=ground,
                     rl_plan=rl_plan,
+                    te_plan=te_plan,
                 )
                 if street_blob is not None:
                     street_face = {mat_name: {"texture": vfs_tex, "emissive": False}}

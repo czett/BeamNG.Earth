@@ -430,6 +430,7 @@ M.CATALOG.de_hop_pole = { { '/levels/beamng_earth/art/shapes/beamngEarth/de_vill
 M.CATALOG.de_hop_string = { { '/levels/beamng_earth/art/shapes/beamngEarth/de_village/bne_de_hop_string', 8.0 } }
 M.CATALOG.de_stream_bank = { { '/levels/beamng_earth/art/shapes/beamngEarth/de_village/bne_de_stream_bank', 0.9 } }
 M.CATALOG.de_stream_bridge = { { '/levels/beamng_earth/art/shapes/beamngEarth/de_village/bne_de_stream_bridge', 1.1 } }
+M.CATALOG.de_fruit_tree = { { ECA .. 'trees/trees_oak/tree_oak_sml_a', 8.6 }, { ECA .. 'trees/trees_aspen/tree_aspen_small_a', 8.3 } }
 M.HEDGE_SXY = 0.75
 M.HEDGE_Z_BOOST = 1.65
 function M.hedgeScale(h, refH)
@@ -446,6 +447,7 @@ M.GROUP_MAX_M.de_hop_pole = 450
 M.GROUP_MAX_M.de_hop_string = 400
 M.GROUP_MAX_M.de_stream_bank = 350
 M.GROUP_MAX_M.de_stream_bridge = 600
+M.GROUP_MAX_M.de_fruit_tree = 420
 M.ONE_SPELLING.de_hedge = true
 M.ONE_SPELLING.de_radar = true
 M.ONE_SPELLING.de_barrier = true
@@ -454,6 +456,7 @@ M.ONE_SPELLING.de_hop_pole = true
 M.ONE_SPELLING.de_hop_string = true
 M.ONE_SPELLING.de_stream_bank = true
 M.ONE_SPELLING.de_stream_bridge = true
+M.ONE_SPELLING.de_fruit_tree = true
 M.NO_COLLIDE.fr_hedge = true
 M.NO_COLLIDE.fr_fence_hedge = true
 M.NO_COLLIDE.de_hedge = true
@@ -619,7 +622,7 @@ M.MICRO_PROP_GROUPS = {
   bench = true, bench_metal = true, bin = true, hydrant = true, hydrant_eu = true, postbox_eu = true, postbox_us = true,
   bikestand = true, recyclebin = true, picnictable = true, picnicgrill = true, door = true,
   bollard = true, de_bollard = true, crosswalk = true, de_crosswalk = true,
-  de_barrier = true, de_sign_123 = true, de_hop_string = true,
+  de_barrier = true, de_sign_123 = true, de_hop_string = true, de_fruit_tree = true,
   stop = true, giveway = true, giveway_b1 = true, stop_arret = true, stop_dur = true,
   signal = true, signal_left = true, fr_j1 = true, fr_j3 = true, fr_j6 = true, fr_j4_l = true, fr_j4_r = true,
   fr_signpost = true, fr_giveway_m9c = true, fr_a1a = true, fr_a1b = true, fr_a1c = true, fr_a1d = true,
