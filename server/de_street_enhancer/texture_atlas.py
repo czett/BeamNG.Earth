@@ -8,6 +8,7 @@ BeamNG's runtime TextureCooker PNG deadlock.
 
 import functools
 import hashlib
+import logging
 import math
 import os
 import re
@@ -17,6 +18,9 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 import imagery
+
+
+log = logging.getLogger("earthd.de_enhancer")
 
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -187,9 +191,108 @@ def _draw_emblem(draw: ImageDraw.ImageDraw, spec, x0: int, y0: int, size: int) -
         return True
 
     if emb == "sparkasse_s":
-        draw.ellipse([cx - r * 0.30, y0 + 4, cx + r * 0.30, y0 + 4 + r * 0.60], fill=(255, 255, 255))
-        draw.arc([cx - r * 0.72, y0 + size * 0.34, cx + r * 0.72, y0 + size * 0.92], 140, 390, fill=(255, 255, 255), width=5)
-        draw.rectangle([cx - r * 0.48, cy + 1, cx + r * 0.48, cy + 6], fill=(255, 255, 255))
+        red = (255, 0, 0)
+        draw.rounded_rectangle([x0 + 2, y0 + 2, x0 + size - 2, y0 + size - 2], radius=6, fill=(255, 255, 255))
+        draw.ellipse([cx - r * 0.28, y0 + 5, cx + r * 0.28, y0 + 5 + r * 0.56], fill=red)
+        draw.arc([cx - r * 0.68, y0 + size * 0.34, cx + r * 0.68, y0 + size * 0.90], 140, 395, fill=red, width=5)
+        draw.rectangle([cx - r * 0.44, cy + 2, cx + r * 0.44, cy + 6], fill=red)
+        return True
+
+    if emb == "netto_ribbon":
+        # Yellow disc with red ring & crisp dark-red/black 'N' banner
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 213, 0), outline=(206, 17, 38), width=4)
+        draw.rectangle([x0 + 4, cy - 5, x0 + size - 4, cy + 5], fill=(206, 17, 38))
+        f = _load_font(int(size * 0.44), condensed=False)
+        bx = draw.textbbox((0, 0), "N", font=f)
+        draw.text((cx - (bx[2] - bx[0]) / 2 - bx[0], cy - (bx[3] - bx[1]) / 2 - bx[1]), "N", font=f, fill=(255, 255, 255))
+        return True
+
+    if emb == "aral_diamond":
+        pts = [(cx, y0 + 3), (x0 + size - 3, cy), (cx, y0 + size - 3), (x0 + 3, cy)]
+        draw.polygon(pts, fill=(0, 72, 154), outline=(255, 255, 255), width=2)
+        f = _load_font(int(size * 0.44), condensed=False)
+        bx = draw.textbbox((0, 0), "A", font=f)
+        draw.text((cx - (bx[2] - bx[0]) / 2 - bx[0], cy - (bx[3] - bx[1]) / 2 - bx[1]), "A", font=f, fill=(255, 255, 255))
+        return True
+
+    if emb == "shell_pecten":
+        shell_pts = [
+            (cx - r * 0.42, y0 + size * 0.84),
+            (cx - r * 0.92, y0 + size * 0.42),
+            (cx - r * 0.56, y0 + size * 0.16),
+            (cx, y0 + size * 0.12),
+            (cx + r * 0.56, y0 + size * 0.16),
+            (cx + r * 0.92, y0 + size * 0.42),
+            (cx + r * 0.42, y0 + size * 0.84),
+        ]
+        draw.polygon(shell_pts, fill=(251, 206, 7), outline=(218, 22, 28), width=3)
+        for rx_off in (-0.52, -0.24, 0.0, 0.24, 0.52):
+            draw.line([(cx, y0 + size * 0.80), (cx + r * rx_off, y0 + size * 0.22)], fill=(218, 22, 28), width=2)
+        return True
+
+    if emb == "esso_oval":
+        draw.ellipse([x0 + 3, y0 + 8, x0 + size - 3, y0 + size - 8], fill=(255, 255, 255), outline=(224, 24, 34), width=3)
+        f = _load_font(int(size * 0.40), condensed=False)
+        bx = draw.textbbox((0, 0), "E", font=f)
+        draw.text((cx - (bx[2] - bx[0]) / 2 - bx[0], cy - (bx[3] - bx[1]) / 2 - bx[1]), "E", font=f, fill=(12, 54, 128))
+        return True
+
+    if emb == "total_te":
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255))
+        draw.arc([cx - r * 0.82, cy - r * 0.82, cx + r * 0.82, cy + r * 0.82], 200, 350, fill=(224, 32, 36), width=4)
+        draw.arc([cx - r * 0.82, cy - r * 0.82, cx + r * 0.82, cy + r * 0.82], 20, 170, fill=(0, 114, 188), width=4)
+        f = _load_font(int(size * 0.44), condensed=False)
+        bx = draw.textbbox((0, 0), "T", font=f)
+        draw.text((cx - (bx[2] - bx[0]) / 2 - bx[0], cy - (bx[3] - bx[1]) / 2 - bx[1]), "T", font=f, fill=(224, 32, 36))
+        return True
+
+    if emb == "jet_wing":
+        pts = [(x0 + 8, y0 + 10), (x0 + size - 4, y0 + 10), (x0 + size - 10, y0 + size - 10), (x0 + 2, y0 + size - 10)]
+        draw.polygon(pts, fill=(16, 48, 124))
+        f = _load_font(int(size * 0.42), condensed=False)
+        bx = draw.textbbox((0, 0), "J", font=f)
+        draw.text((cx - (bx[2] - bx[0]) / 2 - bx[0], cy - (bx[3] - bx[1]) / 2 - bx[1]), "J", font=f, fill=(252, 208, 10))
+        return True
+
+    if emb == "mcd_m":
+        gold = (255, 204, 0)
+        draw.arc([x0 + 6, y0 + 8, cx + 2, y0 + size + 10], 180, 360, fill=gold, width=4)
+        draw.arc([cx - 2, y0 + 8, x0 + size - 6, y0 + size + 10], 180, 360, fill=gold, width=4)
+        return True
+
+    if emb == "bk_bun":
+        bun = (255, 178, 32)
+        draw.chord([x0 + 6, y0 + 5, x0 + size - 6, y0 + size * 0.60], 180, 360, fill=bun)
+        draw.rectangle([x0 + 6, cy - 3, x0 + size - 6, cy + 4], fill=(220, 42, 24))
+        draw.chord([x0 + 6, y0 + size * 0.42, x0 + size - 6, y0 + size - 5], 0, 180, fill=bun)
+        return True
+
+    if emb == "pretzel":
+        gold = (218, 165, 32)
+        draw.ellipse([x0 + 5, y0 + 10, cx + 2, y0 + size - 8], outline=gold, width=3)
+        draw.ellipse([cx - 2, y0 + 10, x0 + size - 5, y0 + size - 8], outline=gold, width=3)
+        draw.line([(x0 + 10, y0 + size - 10), (x0 + size - 10, y0 + 12)], fill=gold, width=3)
+        draw.line([(x0 + size - 10, y0 + size - 10), (x0 + 10, y0 + 12)], fill=gold, width=3)
+        return True
+
+    if emb in ("hanging_crest", "metzgerei_crest"):
+        shield = [
+            (x0 + 6, y0 + 6),
+            (x0 + size - 6, y0 + 6),
+            (x0 + size - 6, cy + 4),
+            (cx, y0 + size - 4),
+            (x0 + 6, cy + 4),
+        ]
+        draw.polygon(shield, fill=accent, outline=spec.fg_rgb, width=2)
+        lbl = "M" if emb == "metzgerei_crest" else "G"
+        f = _load_font(int(size * 0.42), condensed=False)
+        bx = draw.textbbox((0, 0), lbl, font=f)
+        draw.text((cx - (bx[2] - bx[0]) / 2 - bx[0], cy - 2 - (bx[3] - bx[1]) / 2 - bx[1]), lbl, font=f, fill=spec.bg_rgb)
+        return True
+
+    if emb == "beer_stein":
+        draw.rounded_rectangle([x0 + 6, y0 + 6, x0 + size - 6, y0 + size - 6], radius=6, fill=(0, 128, 200), outline=(255, 255, 255), width=2)
+        draw.polygon([(cx, y0 + 9), (x0 + size - 10, cy), (cx, y0 + size - 9), (x0 + 10, cy)], fill=(255, 255, 255))
         return True
 
     if emb == "lidl_disc":
@@ -217,13 +320,13 @@ def _draw_emblem(draw: ImageDraw.ImageDraw, spec, x0: int, y0: int, size: int) -
         draw.rectangle([x0 + 14, y0 + 16, x0 + 20, y0 + size - 10], fill=(255, 255, 255))
         return True
 
-    if emb in ("pretzel", "post_horn", "vr_v", "dm_wave", "kaufland_sq", "netto_ribbon", "penny_dot", "rossmann_dot", "flame_badge"):
+    if emb in ("post_horn", "vr_v", "dm_wave", "kaufland_sq", "penny_dot", "rossmann_dot", "flame_badge"):
         draw.ellipse([cx - r * 0.85, cy - r * 0.85, cx + r * 0.85, cy + r * 0.85], fill=accent)
-        letter = {"pretzel": "B", "post_horn": "P", "vr_v": "V", "dm_wave": "dm", "kaufland_sq": "K",
-                  "netto_ribbon": "N", "penny_dot": "P", "rossmann_dot": "R", "flame_badge": "D"}[emb]
+        letter = {"post_horn": "P", "vr_v": "V", "dm_wave": "dm", "kaufland_sq": "K",
+                  "penny_dot": "P", "rossmann_dot": "R", "flame_badge": "D"}[emb]
         f = _load_font(int(size * (0.36 if len(letter) > 1 else 0.46)), condensed=False)
         bx = draw.textbbox((0, 0), letter, font=f)
-        ink = spec.bg_rgb if emb != "netto_ribbon" else (255, 255, 255)
+        ink = spec.bg_rgb
         draw.text((cx - (bx[2] - bx[0]) / 2 - bx[0], cy - (bx[3] - bx[1]) / 2 - bx[1]), letter, font=f, fill=ink)
         return True
 
@@ -488,6 +591,29 @@ def _render_housenumber_grid_cached(numbers: tuple[str, ...], w: int = SLOT_W, h
     return img
 
 
+@functools.lru_cache(maxsize=4)
+def render_parking_swatch(w: int = SLOT_W, h: int = SLOT_H) -> Image.Image:
+    """Render 8x 64x64 parking/driveway swatches (asphalt, white paint, kerb, steel, polycarbonate)."""
+    img = Image.new("RGB", (w, h), (48, 50, 54))
+    draw = ImageDraw.Draw(img)
+    sw = w // 8  # 64 px
+    # 0: dark asphalt
+    draw.rectangle([0, 0, sw - 1, h - 1], fill=(54, 56, 60))
+    # 1: crisp white bay-marking paint
+    draw.rectangle([sw, 0, sw * 2 - 1, h - 1], fill=(236, 238, 240))
+    # 2: concrete kerb / apron
+    draw.rectangle([sw * 2, 0, sw * 3 - 1, h - 1], fill=(148, 150, 146))
+    # 3: anthracite cart-shelter steel
+    draw.rectangle([sw * 3, 0, sw * 4 - 1, h - 1], fill=(46, 52, 58))
+    # 4: polycarbonate shelter roof/side
+    draw.rectangle([sw * 4, 0, sw * 5 - 1, h - 1], fill=(118, 150, 174))
+    # 5-7: extra concrete/asphalt tones
+    draw.rectangle([sw * 5, 0, sw * 6 - 1, h - 1], fill=(72, 74, 78))
+    draw.rectangle([sw * 6, 0, sw * 7 - 1, h - 1], fill=(128, 130, 128))
+    draw.rectangle([sw * 7, 0, sw * 8 - 1, h - 1], fill=(214, 170, 42))
+    return img
+
+
 def render_housenumber_grid(numbers: list[str], w: int = SLOT_W, h: int = SLOT_H) -> Image.Image:
     return _render_housenumber_grid_cached(tuple(numbers[:4]), w, h)
 
@@ -498,7 +624,9 @@ def _atlas_dims(count: int) -> tuple[int, int, int]:
         return ATLAS_W, 512, MAX_SLOTS_16
     if count <= MAX_SLOTS_32:
         return ATLAS_W, 1024, MAX_SLOTS_32
-    return ATLAS_W, 2048, 64
+    if count <= 64:
+        return ATLAS_W, 2048, 64
+    return 2048, 2048, 128
 
 
 def pack_atlas(
@@ -508,6 +636,7 @@ def pack_atlas(
     vfs_dir: str | None,
     prefix: str,
     skip_render_if_cached: bool = False,
+    max_slots: int = 128,
 ) -> tuple[str | None, str | None, str | None, dict[str, tuple[float, float, float, float]], Image.Image | None]:
     """Pack unique items into one DXT1 DDS atlas and compute Collada UV rects.
 
@@ -529,14 +658,19 @@ def pack_atlas(
             continue
         seen.add(key)
         unique.append((key, payload))
-        if len(unique) >= 64:
-            break
 
     if not unique:
         return None, None, None, {}, None
 
     # Sort keys deterministically so identical tiles hash identically regardless of traversal order.
     unique.sort(key=lambda kv: kv[0])
+    cap = max(1, min(128, int(max_slots)))
+    if len(unique) > cap:
+        log.warning(
+            "de_street_enhancer pack_atlas(%s): %d unique entries exceed %d slot budget; truncating %d entries",
+            prefix, len(unique), cap, len(unique) - cap,
+        )
+        unique = unique[:cap]
     atlas_w, atlas_h, _ = _atlas_dims(len(unique))
     cols = atlas_w // SLOT_W
 

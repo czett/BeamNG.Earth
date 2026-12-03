@@ -286,6 +286,41 @@ def build_rest_areas(
         return []
 
 
+def build_landscape(
+    md,
+    frame,
+    tx,
+    ty,
+    box,
+    ground,
+    existing_props=None,
+    de_detail=None,
+):
+    """Build German cultural & village landscape props (`hop gardens`, `stream banks/bridges`, `DE:201`)."""
+    if not enabled() or md is None or not in_germany(frame, box):
+        return []
+    try:
+        from de_street_enhancer.hooks import build_landscape as _build_landscape
+        safe_ground = (
+            (lambda x, y: np.zeros(0, np.float64) if np.asarray(x).size == 0 else ground(x, y))
+            if ground is not None
+            else None
+        )
+        return _build_landscape(
+            md,
+            frame,
+            tx,
+            ty,
+            box,
+            safe_ground,
+            existing_props=existing_props,
+            de_detail=de_detail,
+        )
+    except Exception as ex:
+        log.warning("de_enhancer landscape: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+        return []
+
+
 def finish_streets_and_yards(
     md,
     frame,
@@ -307,7 +342,7 @@ def finish_streets_and_yards(
 ):
     """Stage 2 hook (after road furniture/fences/props, before `roads.write_tile`)."""
     if not enabled() or not in_germany(frame, box):
-        return None, None, []
+        return None, None, [], []
     try:
         from de_street_enhancer.hooks import build_streets_and_yards
         safe_ground = (
@@ -336,4 +371,4 @@ def finish_streets_and_yards(
         )
     except Exception as ex:
         log.warning("de_enhancer streets/yards: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
-        return None, None, []
+        return None, None, [], []

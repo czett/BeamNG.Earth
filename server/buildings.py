@@ -817,7 +817,8 @@ class Spec:
     __slots__ = ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "door", "windows", "front", "steeple", "stoop",
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "name",
-                 "de_eaves", "de_in", "de_hn")
+                 "de_eaves", "de_in", "de_hn", "de_fachwerk", "de_alpine", "de_brick_gables",
+                 "de_fire_station", "de_fascia_label", "de_bell_tower")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -1551,13 +1552,29 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             hm = float("nan")
         h = hm if math.isfinite(hm) and 2.0 <= hm <= 30.0 else CANOPY_H.get(cls, 3.0)
         nf, floor_h = 1, h
+    raw_tags = attrs.get("tags")
+    tags_low = str(raw_tags).lower() if raw_tags is not None else ""
+    fire_station = (
+        cls == "fire_station"
+        or str(attrs.get("amenity") or "").lower() == "fire_station"
+        or "fire_station" in tags_low
+        or "feuerwehr" in name
+        or "fire station" in name
+    )
+    bell_tower = (
+        str(attrs.get("tower:type") or "").lower() == "bell_tower"
+        or '"tower:type": "bell_tower"' in tags_low
+        or '"tower:type":"bell_tower"' in tags_low
+    )
+    skind = _steeple_kind(style, lat, lon, attrs)
     spec = Spec(ring=ring, floors=nf, floor_h=floor_h, height=h, roof=roof, roof_mat=roof_mat, facade=facade,
                 band=band, shop=shop and not shed and nf >= 1, plain=plain, seed=seed, min_h=0.0, wall=wall,
                 windows=windows, steeple=(church and area < 2500 and roof not in DOME_ROOFS and not part
                                           and not attrs.get("_parts_drawn")
-                                          and (STEEPLE_KIND.get(style.name, "spire") if
+                                          and (skind if
                                                _hash01(seed, "tower") < STEEPLE_SHARE.get(style.name, 1.0) else False))
-                or (steeple_top(STEEPLE_TOP_LOW if STEEPLE_KIND.get(style.name) == "campanile" else STEEPLE_TOP,
+                or (steeple_top(STEEPLE_TOP_LOW if skind == "campanile" else (
+                    STEEPLE_TOP_ONION if skind == "onion" else STEEPLE_TOP),
                                 attrs["_steeple_part"])
                     if attrs.get("_steeple_part") and roof == "flat" else False),
                 porch=porch, cls=cls,
@@ -1565,7 +1582,10 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                 pitch=math.degrees(dmath.atan2(dome_rise(roof, hw, rh), max(float(hw), 0.1))) if roof in DOME_ROOFS
                 else (mapped_pitch(roof, shw, attrs.get("roof_height")) or style.pitch),
                 across=across, hi=hi, roof_h=mapped_roof_h(roof, attrs.get("roof_height")), hf=hf, skel=skel,
-                skel_cap=skel_cap, slope_dir=_slope_dir(roof, attrs.get("roof_direction")), name=attrs.get("name"))
+                skel_cap=skel_cap, slope_dir=_slope_dir(roof, attrs.get("roof_direction")), name=attrs.get("name"),
+                de_fire_station=True if fire_station else None,
+                de_fascia_label="Feuerwehr" if fire_station else None,
+                de_bell_tower=True if bell_tower else None)
     if skel:
         spec.pitch = skel_pitch
     spec = francehouses.adapt(spec, attrs, lat, lon)
@@ -2120,34 +2140,58 @@ def _box_tiled(m, c, u, hx, hy, z0, z1, mat, tile=1.0):
 # eaves, a low pyramid of clay tiles; many churches there have none): "spire" (northern Europe, the US: a tower with a
 # tall slate spire), "campanile" (the Mediterranean, Latin America, warm countries: a tall square tower, a low tiled
 # pyramid), on STEEPLE_SHARE of the churches.
-STEEPLE_KIND = {"mediterranean": "campanile", "latin_america": "campanile", "warm": "campanile"}
+STEEPLE_KIND = {"mediterranean": "campanile", "latin_america": "campanile", "warm": "campanile", "alpine": "onion"}
 STEEPLE_SHARE = {"mediterranean": 0.6, "warm": 0.6}
+ZWIEBEL_MAX_LAT = 48.2          # Bavaria / Alpine churches south of this latitude get onion domes
+ZWIEBEL_RGB = (0.28, 0.56, 0.44)  # patinated copper-green (reuses ROOF_METAL + vertex color)
 # A church mapped in parts: no tower of our own on every part (Trinity Church, New York: ten slate spires on its nave,
 # aisles and tower parts, streets.gl comparison 2026-11-14), but a roof over its tower part, the top of its tallest
 # compact column (steeple_parts; on the ground or not: New York's measured massing stacks a tower's top as a band of its
 # own): a slate spire STEEPLE_TOP_RISE times the tower's short side (or up to the building's own height where that
 # stands over the tower), or around the Mediterranean (STEEPLE_KIND) the campanile's low tiled pyramid.
-STEEPLE_TOP, STEEPLE_TOP_LOW = "top", "top_low"
+STEEPLE_TOP, STEEPLE_TOP_LOW, STEEPLE_TOP_ONION = "top", "top_low", "top_onion"
 STEEPLE_TOP_RISE = 3.0          # x the short side (Trinity's 45 m spire on its ~10 m tower: 4.5; gothic spires 2-5)
 STEEPLE_TOP_LOW_PITCH = 25.0    # degrees: a campanile's tiled pyramid
 STEEPLE_TOP_MAX_HW = 3.5        # m: a spire's half width at most (St. Nicholas of Myra's 16 x 12 m tower band, New
                                 # York: a squat pyramid over all of it)
 
 
+def _steeple_kind(style, lat=None, lon=None, attrs=None):
+    """Select steeple form: Bavarian/Alpine Zwiebelturm ('onion') for Bavaria/Alps (lat < 48.2), else STEEPLE_KIND."""
+    if style.name == "alpine" or (
+        style.name == "europe_north" and lat is not None and float(lat) < ZWIEBEL_MAX_LAT
+    ):
+        return "onion"
+    return STEEPLE_KIND.get(style.name, "spire")
+
+
 def steeple_top(kind, rise):
-    """Spec.steeple of a tower part: kind (STEEPLE_TOP / _LOW), with the spire's rise in metres where it is known
+    """Spec.steeple of a tower part: kind (STEEPLE_TOP / _LOW / _ONION), with the spire's rise in metres where it is known
     (steeple_parts: up to the building's own height), "top:12.50"; rise True: the default."""
-    return kind if rise is True or kind == STEEPLE_TOP_LOW else f"{kind}:{float(rise):.2f}"
+    return kind if rise is True or kind in (STEEPLE_TOP_LOW, STEEPLE_TOP_ONION) else f"{kind}:{float(rise):.2f}"
 
 
 def _is_steeple_top(steeple):
-    return isinstance(steeple, str) and (steeple == STEEPLE_TOP_LOW or steeple.split(":")[0] == STEEPLE_TOP)
+    return isinstance(steeple, str) and (
+        steeple in (STEEPLE_TOP_LOW, STEEPLE_TOP_ONION) or steeple.split(":")[0] == STEEPLE_TOP
+    )
 
 
-def _steeple_top(m, spec, z_eave, mat_idx):
-    """A spire (or a campanile's low pyramid) over the whole of a church's tower part: its oriented box at the eave."""
+def _oct_ring(center, radius, sides=8):
+    a = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False) + math.pi / sides
+    return np.column_stack((center[0] + radius * np.cos(a), center[1] + radius * np.sin(a)))
+
+
+def _steeple_top(m, spec, z_eave, mat_idx, lite=False):
+    """A spire (or a campanile's low pyramid, or onion dome) over the whole of a church's tower part."""
     c, u, hl, hw = oriented_box(spec.ring)
     v = np.array([-u[1], u[0]])
+    if spec.steeple == STEEPLE_TOP_ONION:
+        r_dome = float(np.clip(min(hl, hw) * 0.92, 1.2, STEEPLE_TOP_MAX_HW))
+        oct_r = _oct_ring(c, r_dome)
+        copper_mat = mat_idx[custom_look(ROOF_METAL, ZWIEBEL_RGB)]
+        _dome(m, oct_r, float(z_eave), r_dome * 2.1, copper_mat, shape="onion", lite=lite)
+        return
     if spec.steeple == STEEPLE_TOP_LOW:
         k = [c + u * sx * hl + v * sy * hw for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
     else:                           # (a spire on at most STEEPLE_TOP_MAX_HW each way: a wide tower top keeps a parapet)
@@ -2168,13 +2212,44 @@ def _steeple_top(m, spec, z_eave, mat_idx):
         m.tri((a[0], a[1], z_eave), (b[0], b[1], z_eave), apex, (0, 0), (w, 0), (w / 2, rise / ROOF_UV_M), rm)
 
 
-def _steeple(m, spec, z_eave, mat_idx):
-    """A church's square tower at one end of its nave (hashed): a slate spire on it, or a campanile (STEEPLE_KIND)."""
+def _onion_steeple(m, spec, z_eave, mat_idx, lite=False):
+    """A Bavarian/Alpine Zwiebelturm: square tower + octagonal lantern drum + copper-green onion dome."""
+    c, u, hl, hw = oriented_box(spec.ring)
+    if _hash01(spec.seed, "steeple") < 0.5:
+        u = -u
+    side = float(np.clip(1.0 * hw, 3.0, 5.5)) / 2.0
+    p = c + u * (hl - side)
+    for k in range(1, 12):
+        if _inside(spec.ring, p):
+            break
+        p = c + u * (hl - side) * (1 - k / 12)
+    rise = (min(hw, 12.0) + EAVE_M) * dmath.tan(math.radians(spec.pitch or PITCH["gabled"]))
+    top = z_eave + rise + 7.5
+    fac_mat = mat_idx[spec.facade]
+    _box(m, p, u, side, side, z_eave - 1.0, top, fac_mat)
+    # Octagonal lantern drum sitting atop the square tower
+    r_drum = side * 0.90
+    drum_top = top + 1.0
+    oct_r = _oct_ring(p, r_drum)
+    uv = ((0.002, 0.995), (0.012, 0.995), (0.012, 0.999), (0.002, 0.999))
+    for i in range(len(oct_r)):
+        a, b = oct_r[i], oct_r[(i + 1) % len(oct_r)]
+        m.quad((a[0], a[1], top), (b[0], b[1], top), (b[0], b[1], drum_top), (a[0], a[1], drum_top), *uv, fac_mat)
+    # Copper-green onion dome (Zwiebelhaube) using existing ROOF_METAL + vertex color
+    copper_mat = mat_idx[custom_look(ROOF_METAL, ZWIEBEL_RGB)]
+    _dome(m, oct_r, drum_top, r_drum * 2.1, copper_mat, shape="onion", lite=lite)
+
+
+def _steeple(m, spec, z_eave, mat_idx, lite=False):
+    """A church's square tower at one end of its nave (hashed): a slate spire, onion dome, or campanile."""
     if _is_steeple_top(spec.steeple):
-        _steeple_top(m, spec, z_eave, mat_idx)
+        _steeple_top(m, spec, z_eave, mat_idx, lite=lite)
         return
     if spec.steeple == "campanile":
         _campanile(m, spec, z_eave, mat_idx)
+        return
+    if spec.steeple == "onion":
+        _onion_steeple(m, spec, z_eave, mat_idx, lite=lite)
         return
     c, u, hl, hw = oriented_box(spec.ring)
     if _hash01(spec.seed, "steeple") < 0.5:
@@ -2803,13 +2878,23 @@ def _roof(m, spec, ring, z_eave, mat_idx, lite=False):
     def uv(s, t):            # along the ridge, up the slope (m / ROOF_UV_M)
         return (s / ROOF_UV_M, (hw2 - abs(t)) / max(hw2, 1e-4) * slope / ROOF_UV_M)
 
+    gable_look = getattr(spec, "de_brick_gables", None)
+    gable_fac = mat_idx[gable_look] if gable_look else mat_idx[spec.facade]
+    gable_brick = bool(gable_look and str(gable_look).startswith(BRICK_WALL))
+
     def end_wall(sgn, outline):
         """The wall up to the roof at an end of the house: outline (t, z) left to right seen from outside, fanned; the
-        facade's plain colour, as a gable's."""
+        facade's plain colour (or red brick for northern DE brick gables)."""
         s = sgn * hl
         pts = [at(s, sgn * t, z) for t, z in outline]
         for b, c in zip(pts[1:], pts[2:]):
-            m.tri(pts[0], b, c, (0, 0.995), (0.02, 0.995), (0.01, 0.999), mat_idx[spec.facade])
+            if gable_brick:
+                uva = (pts[0][0] / SIDING_UV_M + pts[0][1] / SIDING_UV_M, pts[0][2] / SIDING_UV_M)
+                uvb = (b[0] / SIDING_UV_M + b[1] / SIDING_UV_M, b[2] / SIDING_UV_M)
+                uvc = (c[0] / SIDING_UV_M + c[1] / SIDING_UV_M, c[2] / SIDING_UV_M)
+                m.tri(pts[0], b, c, uva, uvb, uvc, gable_fac)
+            else:
+                m.tri(pts[0], b, c, (0, 0.995), (0.02, 0.995), (0.01, 0.999), gable_fac)
 
     if spec.roof == "skillion":
         rh = getattr(spec, "roof_h", None)
@@ -2918,11 +3003,17 @@ def _roof(m, spec, ring, z_eave, mat_idx, lite=False):
                 m.quad(at(s0, -hw, z_eave), at(s1, -hw, z_eave), at(s1, t0, ze_tn), at(s0, t0, ze_tn), *suv, fac)
             if oh_tp > 0.05:
                 m.quad(at(s1, hw, z_eave), at(s0, hw, z_eave), at(s0, t1, ze_tp), at(s1, t1, ze_tp), *suv, fac)
-        # the gable ends: wall triangles from the eave line up to the ridge, the facade's plain colour
+        # the gable ends: wall triangles from the eave line up to the ridge, the facade's plain colour (or northern DE brick)
         for sgn in (-1, 1):
             s = sgn * hl
             a, b, top = at(s, -sgn * hw, z_eave), at(s, sgn * hw, z_eave), at(s, 0, zr - EAVE_M * 0.2)
-            m.tri(a, b, top, (0, 0.995), (0.02, 0.995), (0.01, 0.999), fac)
+            if gable_brick:
+                span = 2.0 * hw
+                gh = (zr - EAVE_M * 0.2) - z_eave
+                m.tri(a, b, top, (0.0, 0.0), (span / SIDING_UV_M, 0.0),
+                      (0.5 * span / SIDING_UV_M, gh / SIDING_UV_M), gable_fac)
+            else:
+                m.tri(a, b, top, (0, 0.995), (0.02, 0.995), (0.01, 0.999), gable_fac)
     else:                    # hipped
         r = max(hl2 - hw2, 0.0)
         m.quad(at(s0, t0, ze), at(s1, t0, ze), at(r, 0, zr), at(-r, 0, zr),
@@ -3245,6 +3336,62 @@ GARAGE_DRIVE_W = 6.5        # m: a garage entrance's two lanes
 GARAGE_DRIVE_MAX_M = 25.0   # m from the outline to a road's edge at most
 
 
+FIRE_BAY_RGB = (0.68, 0.14, 0.13)
+FIRE_FASCIA_RGB = (0.94, 0.94, 0.92)
+
+
+def _fire_station_bays(m, spec, ring, gmin, gmax, z_eave, mat_idx):
+    """Draw red garage bay doors and a Feuerwehr fascia bar on a fire station's street/front wall (no new textures)."""
+    r = np.asarray(ring, np.float64)[:, :2]
+    n = len(r)
+    if n < 3:
+        return
+    if _area2(r) < 0:
+        r = r[::-1]
+    # Prefer street-facing / front edge, else longest edge
+    cands = []
+    if getattr(spec, "front", None) is not None and 0 <= int(spec.front) < n:
+        cands.append(int(spec.front))
+    for e in (getattr(spec, "street", None) or ()):
+        if 0 <= int(e) < n and int(e) not in cands:
+            cands.append(int(e))
+    edge = None
+    best_l = 0.0
+    for ei in (cands or list(range(n))):
+        a, b = r[ei], r[(ei + 1) % n]
+        L = float(math.hypot(*(b - a)))
+        if L >= 4.0 and (edge is None or L > best_l):
+            edge, best_l = ei, L
+    if edge is None:
+        return
+    a, b = r[edge], r[(edge + 1) % n]
+    L = float(math.hypot(*(b - a)))
+    d = (b - a) / L
+    out = np.array([d[1], -d[0]])
+    base = door_ground(spec, edge, L * 0.5, gmax)
+    wall_h = z_eave - base
+    if wall_h < 2.1:
+        return
+    door_h = min(3.15, wall_h - 0.22)
+    n_bays = max(1, min(4, int((L - 1.0) // 3.6)))
+    bay_w = min(2.85, (L - 1.2) / max(n_bays, 1) - 0.55)
+    if bay_w < 1.8:
+        return
+    pitch = (L - 1.0) / n_bays
+    door_mat = mat_idx[custom_look(METALWALL, FIRE_BAY_RGB)]
+    frame_mat = mat_idx[custom_look(FACADE, FIRE_FASCIA_RGB)]
+    for k in range(n_bays):
+        s_mid = 0.5 + (k + 0.5) * pitch
+        c_xy = a + d * s_mid + out * 0.04
+        _box(m, c_xy, d, bay_w * 0.5, 0.04, base, base + door_h, door_mat)
+    # Feuerwehr fascia band above bay doors
+    if getattr(spec, "de_fascia_label", None) and base + door_h + 0.55 < z_eave:
+        band_w = min(L - 0.8, max(3.6, n_bays * pitch * 0.85))
+        c_band = a + d * (L * 0.5) + out * 0.06
+        _box(m, c_band, d, band_w * 0.5, 0.06, base + door_h + 0.14, base + door_h + 0.54, frame_mat)
+        _box(m, c_band + out * 0.02, d, band_w * 0.46, 0.02, base + door_h + 0.18, base + door_h + 0.25, door_mat)
+
+
 def build(specs_and_ground, lite=False, de_detail=None):
     """The tile's mesh from [(Spec, ground z min, ground z max)] with rings in the tile's local frame:
     (positions, uvs, tris, tri material indices, MATERIALS) or None if empty. lite (far tiles): no
@@ -3289,7 +3436,9 @@ def build(specs_and_ground, lite=False, de_detail=None):
         if not lite and not spec.holes:               # (roof clutter scattered over a yard would float)
             _clutter(bm, spec, ring, z_eave, mat_idx)
         if spec.steeple:
-            _steeple(bm, spec, z_eave, mat_idx)
+            _steeple(bm, spec, z_eave, mat_idx, lite=lite)
+        if getattr(spec, "de_fire_station", False) and not lite:
+            _fire_station_bays(bm, spec, ring, gmin, gmax, z_eave, mat_idx)
         if spec.stoop and not lite:
             _stoop(bm, spec, ring, gmin, gmax, mat_idx)
         if spec.porch and spec.door and not lite:

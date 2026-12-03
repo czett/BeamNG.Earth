@@ -300,21 +300,34 @@ def adapt_building(spec, attrs: dict, lat: float | None, lon: float | None):
         else:
             rgb = _pick(((0.66, 0.64, 0.60), (0.54, 0.48, 0.42), (0.74, 0.72, 0.68)), seed, "de_shed")
         spec.facade = bld.custom_look(cur_mat if cur_mat in (bld.SIDING, bld.STONE, bld.METALWALL) else bld.SIDING, rgb)
-    elif cur_mat == bld.OFFICE or spec.band in (bld.BAND_OFFICE, bld.BAND_OFFICE2):
+    elif cur_mat == bld.OFFICE:
         spec.facade = bld.custom_look(bld.OFFICE, _pick(DE_OFFICE_GLASS_TINTS, seed, "de_office"))
     elif cur_mat == bld.PANEL:
         spec.facade = bld.custom_look(bld.PANEL, _pick(DE_INDUSTRIAL_PANEL_TINTS, seed, "de_panel"))
     elif cur_mat == bld.METALWALL:
         spec.facade = bld.custom_look(bld.METALWALL, _pick(DE_INDUSTRIAL_METAL_TINTS, seed, "de_metal"))
-    elif fm in bld.STONE_FACADES or cur_mat in (bld.STONE, bld.STONE_RUBBLE):
+    elif fm in bld.STONE_FACADES or (cur_mat in (bld.STONE, bld.STONE_RUBBLE) and not (b_lat is not None and float(b_lat) < 47.8 and cls in (*bld.HOUSE_CLASSES, "yes", "", "residential"))):
         rgb = _pick(((0.80, 0.75, 0.66), (0.74, 0.71, 0.65), (0.70, 0.69, 0.67)), seed, "de_stone")
         spec.facade = bld.custom_look(cur_mat, rgb)
         if spec.wall is not None:
             spec.wall = spec.facade
     elif fm in _WOOD_FACADES:
-        spec.facade = bld.custom_look(bld.SIDING, _pick(((0.46, 0.34, 0.25), (0.38, 0.29, 0.22), (0.54, 0.49, 0.43)), seed, "de_wood"))
-        if spec.wall is not None:
-            spec.wall = spec.facade
+        if zone == "central_east" and fm == "timber_framing" and floors <= 3 and area <= 400.0 and not getattr(spec, "shop", False):
+            spec.de_fachwerk = True
+            spec.wall = None
+            spec.plain = False
+            spec.windows = True
+            spec.band = bld.BAND_SASH
+            spec.facade = bld.custom_look(
+                bld.FACADE,
+                _pick(((0.87, 0.84, 0.78), (0.84, 0.80, 0.72), (0.85, 0.79, 0.68)), seed, "de_fw_plaster"),
+            )
+        else:
+            spec.facade = bld.custom_look(bld.SIDING, _pick(((0.46, 0.34, 0.25), (0.38, 0.29, 0.22), (0.54, 0.49, 0.43)), seed, "de_wood"))
+            if spec.wall is not None:
+                spec.wall = spec.facade
+            if (alpine or (b_lat is not None and float(b_lat) < 47.8)) and floors <= 3:
+                spec.de_alpine = True
     elif fm in _CONCRETE_FACADES:
         spec.facade = bld.custom_look(cur_mat, _pick(DE_INDUSTRIAL_PANEL_TINTS, seed, "de_conc"))
         if spec.wall is not None:
@@ -325,15 +338,52 @@ def adapt_building(spec, attrs: dict, lat: float | None, lon: float | None):
         spec.facade = bld.custom_look(bld.FACADE, _pick(DE_BRICK_TINTS, seed, "de_brick"))
     else:
         # Unmapped residential / commercial / urban building:
-        # Eliminate Alpine wood siding outside genuine mountain terrain, and replace PAINT_TINTS pastels.
-        is_alpine_chalet = (
-            cur_mat == bld.SIDING
-            and (alpine or (b_lat is not None and float(b_lat) < 47.65))
-            and cls in bld.HOUSE_CLASSES
+        # Broaden Alpine/Bavarian path (< 47.8 N) with whitewash plaster + dark timber balcony/gable,
+        # Fachwerk in central_east (~18% deterministic share for small/historic buildings),
+        # and strengthened Northern Klinker in north_nw (0.62 + brick gable ends for building=yes houses).
+        is_alpine_zone = alpine or (b_lat is not None and float(b_lat) < 47.8)
+        is_alpine_house = (
+            is_alpine_zone
+            and (cls in bld.HOUSE_CLASSES or cls in ("yes", "", "residential"))
+            and floors <= 3
+            and not getattr(spec, "shop", False)
         )
-        if is_alpine_chalet:
-            spec.facade = bld.custom_look(bld.SIDING, _pick(((0.48, 0.35, 0.26), (0.58, 0.51, 0.43)), seed, "de_chalet"))
-            spec.wall = spec.facade
+        ep = bld.era(attrs.get("_year"))
+        is_fachwerk = (
+            zone == "central_east"
+            and floors <= 3
+            and area <= 400.0
+            and ep not in ("postwar", "new")
+            and not getattr(spec, "shop", False)
+            and cls not in _BALCONY_SKIP_CLS
+            and cls not in ("apartments", "office", "commercial", "retail", "supermarket")
+            and cur_mat not in (bld.OFFICE, bld.PANEL, bld.METALWALL)
+            and _h01(seed, "de_fachwerk") < 0.18
+        )
+        if is_alpine_house:
+            spec.de_alpine = True
+            if cur_mat == bld.SIDING and (alpine or (b_lat is not None and float(b_lat) < 47.65)) and _h01(seed, "de_alpine_white") < 0.40:
+                spec.facade = bld.custom_look(bld.SIDING, _pick(((0.48, 0.35, 0.26), (0.58, 0.51, 0.43)), seed, "de_chalet"))
+                spec.wall = spec.facade
+            else:
+                spec.wall = None
+                spec.plain = False
+                spec.windows = True
+                spec.band = bld.BAND_SASH
+                spec.facade = bld.custom_look(
+                    bld.FACADE,
+                    _pick(((0.91, 0.90, 0.86), (0.88, 0.87, 0.82), (0.86, 0.84, 0.79)), seed, "de_alpine_plaster"),
+                )
+        elif is_fachwerk:
+            spec.de_fachwerk = True
+            spec.wall = None
+            spec.plain = False
+            spec.windows = True
+            spec.band = bld.BAND_SASH
+            spec.facade = bld.custom_look(
+                bld.FACADE,
+                _pick(((0.87, 0.84, 0.78), (0.84, 0.80, 0.72), (0.85, 0.79, 0.68)), seed, "de_fw_plaster"),
+            )
         else:
             # Convert non-Alpine siding houses into crisp German plaster/brick FACADE.
             if cur_mat == bld.SIDING and spec.wall is not None:
@@ -342,8 +392,7 @@ def adapt_building(spec, attrs: dict, lat: float | None, lon: float | None):
                 spec.windows = True
                 spec.band = bld.BAND_SASH if _h01(seed, "de_win") < 0.7 else bld.BAND_TALL
             row_like = cls == "terrace" or int(attrs.get("_de_neighbours") or 0) >= 1
-            ep = bld.era(attrs.get("_year"))
-            base_brick = 0.56 if zone == "north_nw" else (0.30 if zone == "central_east" else 0.12)
+            base_brick = 0.62 if zone == "north_nw" else (0.30 if zone == "central_east" else 0.12)
             if row_like:
                 base_brick *= 1.18
             elif cls in bld.HOUSE_CLASSES and not row_like:
@@ -354,7 +403,7 @@ def adapt_building(spec, attrs: dict, lat: float | None, lon: float | None):
                 base_brick *= 0.65
             if spec.shop and floors <= 2 and cls in ("supermarket", "retail", "commercial"):
                 base_brick *= 0.45
-            brick_p = min(0.78, base_brick)
+            brick_p = min(0.82, base_brick)
             use_brick = _h01(seed, "de_brick_pick") < brick_p and not (ep == "postwar" and floors >= 4)
             if use_brick and spec.band != bld.BAND_OFFICE:
                 spec.band = bld.BAND_BRICK
@@ -375,6 +424,14 @@ def adapt_building(spec, attrs: dict, lat: float | None, lon: float | None):
                 spec.facade = bld.custom_look(target_mat, _pick(pal, seed, "de_plaster"))
                 if spec.wall is not None:
                     spec.wall = spec.facade
+
+    if (
+        zone == "north_nw"
+        and cls in ("yes", "", *bld.HOUSE_CLASSES)
+        and not getattr(spec, "shop", False)
+        and spec.roof in _PITCHED_SHAPES
+    ):
+        spec.de_brick_gables = bld.custom_look(bld.BRICK_WALL, _pick(DE_BRICK_TINTS, seed, "de_brick_gable"))
 
     # --- 2. Roof material & color grading ---
     rm_cur, rr_cur = bld.LOOKS.get(spec.roof_mat, (bld.ROOF_FLAT, (0.65, 0.65, 0.65)))
@@ -987,6 +1044,7 @@ def bake_building_depth(
     mesh.set_raw_arrays(P, UV, T, M, C)
     if not lite:
         _add_entrance_canopy_and_balconies(mesh, spec, gmin, gmax, z_eave, mat_idx, level=level, fast_pass=fast_pass)
+        _add_fachwerk_and_alpine_timber(mesh, spec, gmin, gmax, z_eave)
         _add_de_roof_details(mesh, spec, z_eave, mat_idx, level=level, fast_pass=fast_pass)
 
 
@@ -995,15 +1053,17 @@ _BALCONY_SKIP_CLS = frozenset({
     "stable", "cowshed", "church", "chapel", "cathedral", "commercial", "retail",
     "supermarket", "kiosk", "greenhouse", "hangar",
 })
+_PLAIN_UV = ((0.002, 0.995), (0.012, 0.995), (0.012, 0.999), (0.002, 0.999))
 
 
 def _add_box_prism(mesh, center: np.ndarray, axis_x: np.ndarray, axis_y: np.ndarray, axis_z: np.ndarray,
-                   hx: float, hy: float, hz: float, mat_token, skip_bottom: bool = False) -> None:
+                   hx: float, hy: float, hz: float, mat_token, skip_bottom: bool = False,
+                   uv: tuple | None = None) -> None:
     """Append a watertight closed 6-face prism (or 5-face flush prism) to `buildings.Mesh` (`CCW` outward normals)."""
     ex = axis_x * hx
     ey = axis_y * hy
     ez = axis_z * hz
-    uv = ((0.05, 0.05), (0.95, 0.05), (0.95, 0.95), (0.05, 0.95))
+    uv = uv or ((0.05, 0.05), (0.95, 0.05), (0.95, 0.95), (0.05, 0.95))
 
     # Front (+Y), Back (-Y), Right (+X), Left (-X), Top (+Z), Bottom (-Z)
     fc = center + ey
@@ -1133,6 +1193,9 @@ def _add_entrance_canopy_and_balconies(
     bal_w = 2.8
     bal_d = 1.05
 
+    is_alpine = bool(getattr(spec, "de_alpine", False))
+    timber_tok = (mats.index(bld.FACADE), (64, 42, 26, 255))
+
     for ei in chosen:
         a, b = ring[ei], ring[(ei + 1) % n_edges]
         L = float(math.hypot(*(b - a)))
@@ -1148,31 +1211,126 @@ def _add_entrance_canopy_and_balconies(
             slab_z = base_z + fl * floor_h - 0.08
             if slab_z + 1.15 >= z_eave - 0.10:
                 continue
-            # Concrete deck slab
+            deck_tok = timber_tok if is_alpine else conc_tok
+            bal_tok = timber_tok if is_alpine else glass_tok
+            rail_tok = timber_tok if is_alpine else steel_tok
+            b_uv = _PLAIN_UV if is_alpine else None
+            # Concrete (or alpine dark-timber) deck slab
             c_deck = np.array([c_mid[0] + ay[0] * (bal_d * 0.5), c_mid[1] + ay[1] * (bal_d * 0.5), slab_z], dtype=np.float64)
-            _add_box_prism(mesh, c_deck, ax, ay, axis_z, bal_w * 0.5, bal_d * 0.5, 0.07, conc_tok)
+            _add_box_prism(mesh, c_deck, ax, ay, axis_z, bal_w * 0.5, bal_d * 0.5, 0.07, deck_tok, uv=b_uv)
 
             rail_z = slab_z + 0.55
             top_z = slab_z + 1.04
-            # Frosted glass front balustrade + side rail bars
+            # Frosted glass (or carved dark-timber) front balustrade + side rail bars
             c_front_g = np.array([c_mid[0] + ay[0] * (bal_d - 0.04), c_mid[1] + ay[1] * (bal_d - 0.04), rail_z], dtype=np.float64)
-            _add_box_prism(mesh, c_front_g, ax, ay, axis_z, bal_w * 0.5 - 0.05, 0.015, 0.42, glass_tok)
-            # Top anthracite handrail (front + 2 sides)
+            _add_box_prism(mesh, c_front_g, ax, ay, axis_z, bal_w * 0.5 - 0.05, 0.020 if is_alpine else 0.015, 0.42, bal_tok, uv=b_uv)
+            # Top handrail (front + 2 sides)
             c_top_f = np.array([c_mid[0] + ay[0] * (bal_d - 0.03), c_mid[1] + ay[1] * (bal_d - 0.03), top_z], dtype=np.float64)
-            _add_box_prism(mesh, c_top_f, ax, ay, axis_z, bal_w * 0.5, 0.025, 0.025, steel_tok)
+            _add_box_prism(mesh, c_top_f, ax, ay, axis_z, bal_w * 0.5, 0.030 if is_alpine else 0.025, 0.030 if is_alpine else 0.025, rail_tok, uv=b_uv)
             for sx in (-1.0, 1.0):
                 c_side_r = np.array([
                     c_mid[0] + ax[0] * (sx * (bal_w * 0.5 - 0.025)) + ay[0] * (bal_d * 0.5),
                     c_mid[1] + ax[1] * (sx * (bal_w * 0.5 - 0.025)) + ay[1] * (bal_d * 0.5),
                     top_z,
                 ], dtype=np.float64)
-                _add_box_prism(mesh, c_side_r, ax, ay, axis_z, 0.025, bal_d * 0.5, 0.025, steel_tok)
+                _add_box_prism(mesh, c_side_r, ax, ay, axis_z, 0.025, bal_d * 0.5, 0.025, rail_tok, uv=b_uv)
                 c_post = np.array([
                     c_mid[0] + ax[0] * (sx * (bal_w * 0.5 - 0.03)) + ay[0] * (bal_d - 0.03),
                     c_mid[1] + ax[1] * (sx * (bal_w * 0.5 - 0.03)) + ay[1] * (bal_d - 0.03),
                     rail_z,
                 ], dtype=np.float64)
-                _add_box_prism(mesh, c_post, ax, ay, axis_z, 0.025, 0.025, 0.50, steel_tok)
+                _add_box_prism(mesh, c_post, ax, ay, axis_z, 0.025, 0.025, 0.50, rail_tok, uv=b_uv)
+
+
+def _add_fachwerk_and_alpine_timber(mesh, spec, gmin: float, gmax: float, z_eave: float) -> None:
+    """Emit dark-timber Fachwerk beams (`de_fachwerk`) or Alpine gable timber trim (`de_alpine`) using existing FACADE material (0 extra draw calls)."""
+    import buildings as bld
+
+    is_fw = bool(getattr(spec, "de_fachwerk", False))
+    is_alp = bool(getattr(spec, "de_alpine", False))
+    if not (is_fw or is_alp):
+        return
+    if getattr(spec, "portal", False) or getattr(spec, "deck", False) or getattr(spec, "ship", False):
+        return
+    if mesh.n > 44000:
+        return
+
+    ring = bld.drawn_ring(spec)
+    n_edges = len(ring)
+    if n_edges < 3:
+        return
+
+    try:
+        fac_mi = bld.MATERIALS.index(bld.FACADE)
+    except ValueError:
+        return
+
+    timber_tok = (fac_mi, (58, 38, 24, 255))
+    axis_z = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    sign_out = 1.0 if bld._area2(ring) > 0 else -1.0
+    base_z = bld.base_z(spec, gmin, gmax) + float(getattr(spec, "min_h", 0.0) or 0.0)
+    floors = int(getattr(spec, "floors", 1) or 1)
+    floor_h = float(getattr(spec, "floor_h", 2.8) or 2.8)
+
+    if is_fw:
+        z_sill = base_z + (SOCKEL_HEIGHT_M + 0.06 if (getattr(spec, "min_h", 0.0) or 0.0) <= 0.5 else 0.06)
+        z_levels = [z_sill]
+        for fl in range(1, floors):
+            zf = base_z + fl * floor_h
+            if z_sill + 0.35 < zf < z_eave - 0.35:
+                z_levels.append(zf)
+        z_levels.append(z_eave - 0.09)
+        post_z_mid = 0.5 * (z_sill + z_eave)
+        post_hz = max(0.2, 0.5 * (z_eave - z_sill))
+
+        for ei in range(n_edges):
+            if mesh.n + 240 > 46000:
+                return
+            a, b = ring[ei], ring[(ei + 1) % n_edges]
+            L = float(math.hypot(*(b - a)))
+            if L < 2.0:
+                continue
+            d_u = (b - a) / L
+            out = np.array([d_u[1], -d_u[0]], dtype=np.float64) * sign_out
+            ax = np.array([d_u[0], d_u[1], 0.0], dtype=np.float64)
+            ay = np.array([out[0], out[1], 0.0], dtype=np.float64)
+            c_mid = 0.5 * (a + b)
+
+            # Horizontal Fachwerk beams (Schwellbalken, Rähm)
+            for zb in z_levels:
+                if mesh.n + 24 > 46000:
+                    return
+                c_beam = np.array([c_mid[0] + ay[0] * 0.025, c_mid[1] + ay[1] * 0.025, zb], dtype=np.float64)
+                _add_box_prism(mesh, c_beam, ax, ay, axis_z, L * 0.5, 0.032, 0.075, timber_tok, uv=_PLAIN_UV)
+
+            # Vertical corner & bay posts (Ständer)
+            n_bays = max(1, min(5, int(round(L / 2.6))))
+            for bi in range(n_bays + 1):
+                if mesh.n + 24 > 46000:
+                    return
+                s_pos = 0.12 if bi == 0 else (L - 0.12 if bi == n_bays else L * (bi / n_bays))
+                p_xy = a + d_u * s_pos
+                c_post = np.array([p_xy[0] + ay[0] * 0.028, p_xy[1] + ay[1] * 0.028, post_z_mid], dtype=np.float64)
+                _add_box_prism(mesh, c_post, ax, ay, axis_z, 0.075, 0.034, post_hz, timber_tok, uv=_PLAIN_UV)
+
+    if is_alp and spec.roof in ("gabled", "half-hipped") and mesh.n + 80 <= 46000:
+        c, u, hl, hw = bld.oriented_box(ring)
+        if getattr(spec, "across", False):
+            u, hl, hw = np.array([-u[1], u[0]], dtype=np.float64), hw, hl
+        v = np.array([-u[1], u[0]], dtype=np.float64)
+        ax_v = np.array([v[0], v[1], 0.0], dtype=np.float64)
+        for sgn in (-1.0, 1.0):
+            if mesh.n + 40 > 46000:
+                return
+            ay_u = np.array([sgn * u[0], sgn * u[1], 0.0], dtype=np.float64)
+            g_xy = c + u * (sgn * hl)
+            # Dark timber gable eave beam & upper collar timber across the gable end
+            c_eave = np.array([g_xy[0] + ay_u[0] * 0.04, g_xy[1] + ay_u[1] * 0.04, z_eave - 0.08], dtype=np.float64)
+            _add_box_prism(mesh, c_eave, ax_v, ay_u, axis_z, max(0.5, hw - 0.05), 0.04, 0.10, timber_tok, uv=_PLAIN_UV)
+            rise = hw * math.tan(math.radians(float(bld.roof_pitch(spec))))
+            if rise > 1.0:
+                c_collar = np.array([g_xy[0] + ay_u[0] * 0.04, g_xy[1] + ay_u[1] * 0.04, z_eave + rise * 0.48], dtype=np.float64)
+                _add_box_prism(mesh, c_collar, ax_v, ay_u, axis_z, max(0.4, hw * 0.48), 0.035, 0.08, timber_tok, uv=_PLAIN_UV)
 
 
 _ROOF_DETAIL_SKIP_CLS = frozenset({

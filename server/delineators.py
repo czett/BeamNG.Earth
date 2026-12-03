@@ -14,6 +14,23 @@ from geotiles import box_owns
 import delineatorprofiles as profiles
 import europeinfra
 
+DE_EXTRA_CLASSES = frozenset(('trunk',))
+DE_LINK_CLASSES = frozenset(('motorway', 'trunk', 'primary', 'secondary', 'tertiary'))
+
+
+def eligible(country, spec, lit=None):
+    """Per-country rural delineator eligibility, including DE:620 on rural trunk & ramp links."""
+    if profiles.eligible(country, spec, lit):
+        return True
+    if country != 'DE':
+        return False
+    p = profiles.policy('DE')
+    if spec.urban or spec.kind != 'paved' or spec.width < p.min_width:
+        return False
+    if spec.kmh is not None and spec.kmh < p.min_speed:
+        return False
+    return spec.cls in DE_EXTRA_CLASSES or (bool(spec.link) and spec.cls in DE_LINK_CLASSES)
+
 
 def curvature(line, stations):
     import furniture as f
@@ -49,12 +66,12 @@ def candidates(fid, spec, line, country_at, lit=None):
     for side in (-1, 1):
         shoulders = points[:, :2] + side*normals*(spec.width/2 + 1.1)
         codes = [country_at(float(q[0]), float(q[1]), float(p[2])) for q, p in zip(shoulders, points)]
-        if not any(c in europeinfra.KITS and profiles.eligible(c, spec, lit) for c in codes):
+        if not any(c in europeinfra.KITS and eligible(c, spec, lit) for c in codes):
             continue
         # Integral of 1/spacing: tighten the same row smoothly through a bend,
         # instead of laying a second, overlapping pair of J1 substitutes on it.
         gaps = np.array([profiles.spacing(c, spec, r) if c in europeinfra.KITS
-                         and profiles.eligible(c, spec, lit) else 50.
+                         and eligible(c, spec, lit) else 50.
                          for c, r in zip(codes, radii)])
         metric = np.r_[0., np.cumsum(np.diff(samples) * (1/gaps[:-1] + 1/gaps[1:]) / 2)]
         levels = np.arange(phase, metric[-1], 1.)
@@ -64,7 +81,7 @@ def candidates(fid, spec, line, country_at, lit=None):
         for s, p, d, radius, turn in zip(stations, pp, dd, rr, tt):
             q = p[:2] + side*np.array([-d[1], d[0]])*(spec.width/2+1.1)
             code = country_at(float(q[0]), float(q[1]), float(p[2]))
-            if (code not in europeinfra.KITS or not profiles.eligible(code, spec, lit)
+            if (code not in europeinfra.KITS or not eligible(code, spec, lit)
                     or not profiles.verge(code, spec, radius, turn, side)):
                 continue
             out.append((float(s), side, code, np.r_[q, p[2]], d))

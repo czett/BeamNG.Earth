@@ -23,9 +23,20 @@ def place(roads, box, french_at, lighting=None):
     lines=[(r[1].width/2,np.asarray(r[2])[:,:2]) for r in roads if len(r[2])>=2]
     clearance_roads=[(r[0],r[1].width/2,np.asarray(r[2])) for r in roads if len(r[2])>=2]
     ring = islands.ring_fids(roads)
-    roads = [r for r in roads if r[0] not in ring and r[1].cls in CLASSES and not r[1].urban and not r[1].link and len(r[2]) >= 2]
+    base_roads = [r for r in roads if r[0] not in ring and r[1].cls in CLASSES and not r[1].urban and not r[1].link and len(r[2]) >= 2]
+    base_ids = {id(r) for r in base_roads}
+    def _de_extra(r):
+        sp = r[1]
+        if r[0] in ring or sp.urban or len(r[2]) < 2:
+            return False
+        if not (sp.cls == 'trunk' or (sp.link and sp.cls in ('motorway', 'trunk'))):
+            return False
+        p = r[2][len(r[2]) // 2]
+        return french_at(float(p[0]), float(p[1]), float(p[2])) == 'DE'
+    delin_roads = [r for r in roads if id(r) in base_ids or _de_extra(r)]
+    roads = base_roads
     import delineators
-    rows = delineators.place(roads,box,french_at,clearance_roads,lighting)
+    rows = delineators.place(delin_roads,box,french_at,clearance_roads,lighting)
     x0,y0,x1,y1=box
     def put(kind,q,z,yaw=0,section=None):
         if not box_owns(box, q[0], q[1]):return

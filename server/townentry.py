@@ -161,8 +161,8 @@ PLATES.update({cc: PLATES[p] for cc, p in TERRITORIES.items() if p in PLATES})
 # is as far behind it (its back at +0.006)
 FACE_Y = -0.012
 # the face texture's resolution: a face is kept for the session, one per commune and kind driven past (townsigns.lua),
-# 520 x 240 for France's plate, a quarter of 800's (its letters as sharp at the distance a sign is read)
-FACE_PX_PER_M = 400
+# 800 px/m => 720 x 480 for Germany's 0.9 x 0.6 m plate so lettering stays crisp at 60-80 m
+FACE_PX_PER_M = 800
 FACE_RED = (204, 27, 27)        # the speed-limit signs' red (tools/generate_kmh_speed_signs.py)
 FACE_WHITE = (247, 247, 247)
 BORDER_FRAC = 0.07              # the red border's width, a share of the plate's height
@@ -2215,15 +2215,42 @@ def _lu_exit_next(d, w, h, pad, room_w, room_h, name, nxt):
 
 
 # Germany's Zeichen 310 / 311 (StVO; the drawings: Wikimedia Commons "Zeichen 310-50 Ortstafel mit Kreis", "Zeichen
-# 311-50", a 900 x 600 canvas): yellow #f0c900, a black border inset 10 and 15 wide, rounded; the entry face the
+# 311-50", a 900 x 600 canvas): saturated traffic-yellow #e5b400 (229, 180, 0) to avoid bloom blowout, lettering
+# #111111 (17, 17, 17), a dark metallic frame and border inset 10 and 15 wide, rounded; the entry face the
 # village's name large and under it, small, its Kreis or Gemeinde (village_sub), a Sorbian or Frisian name between
-# them; the exit face, the plate's back, the next place, its distance and an arrow up over a black line across the
+# them; the exit face, the plate's back, the next place, its distance and an arrow up over a dark line across the
 # middle, the village's name under it crossed by a red (#c1121c) band from the lower left.
-DE_YELLOW = (240, 201, 0)
+DE_YELLOW = (229, 180, 0)
+DE_INK = (17, 17, 17)
+DE_BORDER = (28, 31, 34)
+DE_FRAME = (46, 50, 54)
 DE_RED = (193, 18, 28)
 # the exit's red band (the 900 x 600 drawing's polygon, the lower half's)
 DE_BAND = ((18.71, 548.94), (772.30, 303.07), (884.19, 303.07), (882.68, 342.85), (158.01, 579.38), (35.46, 580.14),
            (18.71, 567.20))
+
+
+def de_face_spec():
+    """Pure specification of the rendered German Ortstafel (Zeichen 310/311) colours, resolution, and PBR params."""
+    w, h = round(plate_w("DE") * FACE_PX_PER_M), round(PLATE_H * FACE_PX_PER_M)
+    return {
+        "yellow": DE_YELLOW,
+        "lettering": DE_INK,
+        "border": DE_BORDER,
+        "frame": DE_FRAME,
+        "red": DE_RED,
+        "size": (w, h),
+        "px_per_m": FACE_PX_PER_M,
+        "material": {
+            "version": "1.5",
+            "metallicFactor": 0.35,
+            "roughnessFactor": 0.48,
+            "emissiveFactor": (0.0, 0.0, 0.0),
+            "emissiveIntensityNits": 0.0,
+            "retroreflectivity": 0.2,
+            "useAnisotropic": True,
+        },
+    }
 
 
 # Germany's lettering: DIN 1451 (VzKat; Mittelschrift, Engschrift where a name is long) as D-DIN and D-DIN Condensed
@@ -2257,11 +2284,12 @@ def _face_de(name, group, local="", nxt="", km=0, sub="", **_):
     from PIL import Image, ImageDraw
     w, h = round(plate_w("DE") * FACE_PX_PER_M), round(PLATE_H * FACE_PX_PER_M)
     sx, sy = w / 900.0, h / 600.0
-    img = Image.new("RGB", (w, h), FACE_WHITE)
+    img = Image.new("RGB", (w, h), DE_FRAME)
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=round(37.5 * sy), fill=DE_YELLOW)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=round(37.5 * sy), fill=DE_YELLOW,
+                        outline=DE_FRAME, width=max(1, round(3 * sy)))
     d.rounded_rectangle([10 * sx, 10 * sy, w - 1 - 10 * sx, h - 1 - 10 * sy], radius=round(27.5 * sy),
-                        outline=(0, 0, 0), width=max(2, round(15 * sy)))
+                        outline=DE_BORDER, width=max(2, round(15 * sy)))
     pad_x, pad_y = 45 * sx, 40 * sy
 
     def fit(text, size, room_w):
@@ -2282,8 +2310,8 @@ def _face_de(name, group, local="", nxt="", km=0, sub="", **_):
     def put(item, cx, top):
         f, size, bx, letters, marks = item
         at = (cx - (bx[2] - bx[0]) / 2 - bx[0], top - bx[1])
-        d.text(at, letters, font=f, fill=(0, 0, 0), stroke_width=max(1, size // 30), stroke_fill=(0, 0, 0))
-        _draw_marks(d, at[0], at[1], letters, marks, f, size, (0, 0, 0), DE_YELLOW)
+        d.text(at, letters, font=f, fill=DE_INK, stroke_width=max(1, size // 30), stroke_fill=DE_INK)
+        _draw_marks(d, at[0], at[1], letters, marks, f, size, DE_INK, DE_YELLOW)
         return top + bx[3] - bx[1]
     room = w - 2 * pad_x
     if group == G_EXIT:
@@ -2296,8 +2324,8 @@ def _face_de(name, group, local="", nxt="", km=0, sub="", **_):
             sh, hd = 12 * sx, 55 * sy
             d.polygon([(ax + aw / 2, 45 * sy), (ax + aw, 45 * sy + hd), (ax + aw / 2 + sh, 45 * sy + hd - 14 * sy),
                        (ax + aw / 2 + sh, 255 * sy), (ax + aw / 2 - sh, 255 * sy),
-                       (ax + aw / 2 - sh, 45 * sy + hd - 14 * sy), (ax, 45 * sy + hd)], fill=(0, 0, 0))
-        d.rectangle([20 * sx, 292.5 * sy, w - 1 - 20 * sx, 307.5 * sy], fill=(0, 0, 0))
+                       (ax + aw / 2 - sh, 45 * sy + hd - 14 * sy), (ax, 45 * sy + hd)], fill=DE_INK)
+        d.rectangle([20 * sx, 292.5 * sy, w - 1 - 20 * sx, 307.5 * sy], fill=DE_INK)
         d.polygon([(x * sx, y * sy) for x, y in DE_BAND], fill=DE_RED)
         item = fit(name, round(150 * sy), room)
         put(item, w / 2, 450 * sy - (item[2][3] - item[2][1]) / 2)

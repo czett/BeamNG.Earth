@@ -426,6 +426,10 @@ M.CATALOG.de_hedge = { { ECA .. 'trees/ECA_coast_bush/generibush', 1.35 } } -- S
 M.CATALOG.de_radar = { { '/levels/beamng_earth/art/shapes/beamngEarth/de_radars/bne_de_radar', 2.65 } }
 M.CATALOG.de_barrier = { { '/levels/beamng_earth/art/shapes/beamngEarth/de_roadworks/bne_de_barrier', 1.15 } }
 M.CATALOG.de_sign_123 = { { '/levels/beamng_earth/art/shapes/beamngEarth/de_roadworks/bne_de_sign_123', 2.45 } }
+M.CATALOG.de_hop_pole = { { '/levels/beamng_earth/art/shapes/beamngEarth/de_village/bne_de_hop_pole', 8.0 } }
+M.CATALOG.de_hop_string = { { '/levels/beamng_earth/art/shapes/beamngEarth/de_village/bne_de_hop_string', 8.0 } }
+M.CATALOG.de_stream_bank = { { '/levels/beamng_earth/art/shapes/beamngEarth/de_village/bne_de_stream_bank', 0.9 } }
+M.CATALOG.de_stream_bridge = { { '/levels/beamng_earth/art/shapes/beamngEarth/de_village/bne_de_stream_bridge', 1.1 } }
 M.HEDGE_SXY = 0.75
 M.HEDGE_Z_BOOST = 1.65
 function M.hedgeScale(h, refH)
@@ -438,13 +442,23 @@ M.GROUP_MAX_M.de_hedge = 160
 M.GROUP_MAX_M.de_radar = 450
 M.GROUP_MAX_M.de_barrier = 450
 M.GROUP_MAX_M.de_sign_123 = 450
+M.GROUP_MAX_M.de_hop_pole = 450
+M.GROUP_MAX_M.de_hop_string = 400
+M.GROUP_MAX_M.de_stream_bank = 350
+M.GROUP_MAX_M.de_stream_bridge = 600
 M.ONE_SPELLING.de_hedge = true
 M.ONE_SPELLING.de_radar = true
 M.ONE_SPELLING.de_barrier = true
 M.ONE_SPELLING.de_sign_123 = true
+M.ONE_SPELLING.de_hop_pole = true
+M.ONE_SPELLING.de_hop_string = true
+M.ONE_SPELLING.de_stream_bank = true
+M.ONE_SPELLING.de_stream_bridge = true
 M.NO_COLLIDE.fr_hedge = true
 M.NO_COLLIDE.fr_fence_hedge = true
 M.NO_COLLIDE.de_hedge = true
+M.NO_COLLIDE.de_hop_string = true
+M.NO_COLLIDE.de_stream_bank = true
 for group, asset in pairs(require('beamngEarth/frRadarAssets')) do
   M.CATALOG[group] = { { asset[1], asset[2] } }
   M.GROUP_MAX_M[group] = asset[3]
@@ -590,6 +604,7 @@ end
 local MATERIALS = {
   '/levels/beamng_earth/art/shapes/beamngEarth/de_radars',
   '/levels/beamng_earth/art/shapes/beamngEarth/de_roadworks',
+  '/levels/beamng_earth/art/shapes/beamngEarth/de_village',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_radars',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_fences',
   '/levels/beamng_earth/art/shapes/beamngEarth/europe_stops',

@@ -79,12 +79,13 @@ class ToggleAndBorderTest(unittest.TestCase):
                 self.assertFalse(de_enhancer.in_germany(frame, box))
                 self.assertFalse(de_enhancer.suppress_default_fences(frame, box))
                 with tempfile.TemporaryDirectory() as tmp:
-                    sf, s_blob, yard_rows = de_enhancer.finish_streets_and_yards(
+                    sf, s_blob, yard_rows, church_bells = de_enhancer.finish_streets_and_yards(
                         None, frame, 0, 0, box, [], {}, [], [], [], [], [], [], _flat_ground, tmp, "/temp/vfs"
                     )
                     self.assertIsNone(sf)
                     self.assertIsNone(s_blob)
                     self.assertEqual(yard_rows, [])
+                    self.assertEqual(church_bells, [])
                     self.assertEqual(os.listdir(tmp), [])
 
             frame_de = geodesy.EnuFrame(*MUNICH)
@@ -454,15 +455,15 @@ class GeometrySafetyAndPipelineTest(unittest.TestCase):
                 sf, sb, sup = de_enhancer.prepare_shops(empty_md, frame, 0, 0, None, tmp, "/temp/v")
                 self.assertEqual((sf, sb, sup), (None, None, set()))
 
-                st_f, st_b, y_rows = de_enhancer.finish_streets_and_yards(
+                st_f, st_b, y_rows, c_bells = de_enhancer.finish_streets_and_yards(
                     empty_md, frame, 0, 0, box, [], {}, [], None, None, [], [], [], _strict_ground, tmp, "/temp/v"
                 )
-                self.assertEqual((st_f, st_b, y_rows), (None, None, []))
+                self.assertEqual((st_f, st_b, y_rows, c_bells), (None, None, [], []))
 
-                st_f, st_b, y_rows = de_enhancer.finish_streets_and_yards(
+                st_f, st_b, y_rows, c_bells = de_enhancer.finish_streets_and_yards(
                     empty_md, frame, 0, 0, box, [], {}, [], [], [], [], [], [], _strict_ground, tmp, "/temp/v"
                 )
-                self.assertEqual((st_f, st_b, y_rows), (None, None, []))
+                self.assertEqual((st_f, st_b, y_rows, c_bells), (None, None, [], []))
 
                 # 2. Empty walks & empty buildings alongside valid roads, plus single-point degenerate inputs.
                 road_pts = np.array([[40.0, 100.0, 0.0], [160.0, 100.0, 0.0]], dtype=np.float64)
@@ -928,7 +929,7 @@ class UrbanLifeAndHedgesTest(unittest.TestCase):
             self.assertEqual(shelters.rows(frame, lambda k: feats, box, _flat_elev, near_roads), [])
             props = [["recyclebin", 210.0, 133.0, 0.0, 0.0, 1.0, 1.48, 0.0]]
             with tempfile.TemporaryDirectory() as tmp:
-                face, blob, _yards = hooks.build_streets_and_yards(
+                face, blob, _yards, _bells = hooks.build_streets_and_yards(
                     fake_md, frame, 0, 0, box, near_roads, {"r_main": "Gevelsbergstraße"},
                     props, walks, None, [], [], [], _flat_ground, tmp, "/temp/vfs",
                 )

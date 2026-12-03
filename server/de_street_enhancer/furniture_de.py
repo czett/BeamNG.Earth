@@ -593,15 +593,17 @@ def plan_de_street_furniture(
                         sup_rec_xy.append((float(pt[0]), float(pt[1])))
 
         # Also scan Overture `places` for fuel stations when `infrastructure` had none at that site.
-        for cand, xy_local in classifier.load_tile_pois(md, frame, bbox_cells, 0.0, 0.0):
+        box_origin = np.array([float(box[0]), float(box[1])], dtype=np.float64)
+        for cand, xy_local in classifier.load_tile_pois(md, frame, bbox_cells, float(box[0]), float(box[1]), box=box):
             cat = (cand.category or "").lower()
-            if cat not in ("gas_station", "fueling_station"):
+            if cat not in ("gas_station", "fueling_station", "fuel") and cand.brand_key not in ("aral", "shell", "esso", "totalenergies", "jet"):
                 continue
-            if not roadsmod.box_owns(box, float(xy_local[0]), float(xy_local[1])):
+            xy_world = np.asarray(xy_local, dtype=np.float64) + box_origin
+            if not roadsmod.box_owns(box, float(xy_world[0]), float(xy_world[1])):
                 continue
-            if any(math.hypot(float(xy_local[0]) - float(fp[0]), float(xy_local[1]) - float(fp[1])) < 35.0 for fp, _, _ in fuel_cands):
+            if any(math.hypot(float(xy_world[0]) - float(fp[0]), float(xy_world[1]) - float(fp[1])) < 35.0 for fp, _, _ in fuel_cands):
                 continue
-            fuel_cands.append((xy_local, cand.poi_id, cand.display_name or ""))
+            fuel_cands.append((xy_world, cand.poi_id, cand.display_name or ""))
 
     fuel_raw: list[tuple[np.ndarray, np.ndarray, np.ndarray, str, str, str, str, str]] = []
     placed_fuel_xy: list[tuple[float, float]] = []

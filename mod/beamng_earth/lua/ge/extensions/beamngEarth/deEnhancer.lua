@@ -5,10 +5,9 @@
 local M = {}
 
 M.FIELDS = {
-  { 'diffuseColor', '1 1 1 1' },
-  { 'specular', '0.35 0.35 0.35 1' },
-  { 'specularPower', '18' },
-  { 'pixelSpecular', '1' },
+  { 'baseColorFactor', '1 1 1 1' },
+  { 'metallicFactor', '0' },
+  { 'roughnessFactor', '0.6' },
   { 'useAnisotropic', '1' },
 }
 M.FALLBACK_COLOR = '0.08 0.22 0.45 1'
@@ -308,11 +307,19 @@ local function makeMaterial(name, def)
   end
   local m = scenetree.findObject(name)
   if m then
+    m:setField('version', 0, '1.5')
+    for _, f in ipairs(M.FIELDS) do m:setField(f[1], 0, f[2]) end
     if exists then
+      m:setField('baseColorMap', 0, tex)
       m:setField('colorMap', 0, tex)
-      m:setField('diffuseColor', 0, M.FIELDS[1][2])
       if def.emissive == true then
         m:setField('emissiveMap', 0, tex)
+        m:setField('emissiveFactor', 0, '0 0 0')
+        m:setField('emissiveIntensityNits', 0, '-1')
+      else
+        m:setField('emissiveMap', 0, '')
+        m:setField('emissiveFactor', 0, '0 0 0')
+        m:setField('emissiveIntensityNits', 0, '-1')
       end
       pcall(m.flush, m)
       pcall(m.reload, m)
@@ -323,8 +330,10 @@ local function makeMaterial(name, def)
 
   m = createObject('Material')
   m:setField('mapTo', 0, name)
+  m:setField('version', 0, '1.5')
   for _, f in ipairs(M.FIELDS) do m:setField(f[1], 0, f[2]) end
   if exists then
+    m:setField('baseColorMap', 0, tex)
     m:setField('colorMap', 0, tex)
     if def.emissive == true then
       m:setField('emissiveMap', 0, tex)
@@ -332,10 +341,13 @@ local function makeMaterial(name, def)
       m:setField('emissiveIntensityNits', 0, '-1')
     end
   else
+    m:setField('baseColorFactor', 0, M.FALLBACK_COLOR)
     m:setField('diffuseColor', 0, M.FALLBACK_COLOR)
   end
   m.canSave = false
   m:registerObject(name)
+  pcall(m.flush, m)
+  pcall(m.reload, m)
   M.count = M.count + 1
   syncNightlights(name, def, exists)
 end

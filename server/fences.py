@@ -26,6 +26,9 @@ log = logging.getLogger("earthd.fences")
 
 G_CHAIN, G_WALL = "chainlink", "noisewall"
 G_HEDGE = "fr_hedge"           # (PR #505: French hedges, the stock shrub)
+DE_HEDGE = "de_hedge"          # (DE hedges: manicured German Liguster/Buchsbaum bush in trees.lua)
+DE_FENCE_STYLES = ("wood", "iron", "slats")
+DE_YARD_AVOID_M = 2.0          # m: skip DE mapped boundary panels within this distance of DE yard fences
 # s_chainlink_old: x -2.02..0.02, z -0.16..1.60. The centre is 1 m behind the origin along local +x.
 CHAIN_LEN, CHAIN_OX, CHAIN_H, CHAIN_LIFT = 2.04, 1.0, 1.76, 0.16
 # s_concrete_noiseblocker: x 0..2.5 (thickness), y 0..4 (along the wall), z 0..2.4. Centre (1.25, 2).
@@ -269,17 +272,54 @@ def _panels(line, spacing=PANEL_M):
             yield a + d * ((i + .5) / count), d / length, length / count
 
 
+def de_panel(cls, tags, fid):
+    """Choose a model for a mapped German boundary (`barrier=fence|hedge|wall`)."""
+    import furniture
+
+    kind = tags.get("barrier") or cls
+    if kind == "hedge":
+        return DE_HEDGE
+    mat = tags.get("material", "")
+    style = tags.get("fence_type") or tags.get("fence:type") or ""
+    wall = tags.get("wall", "")
+    if kind == "wall":
+        if wall in {"retaining", "retaining_wall", "seawall", "flood_wall", "dyke", "castle_wall"}:
+            return None
+        if mat == "brick" or wall == "brick":
+            return "brick"
+        if mat in {"concrete", "plaster"}:
+            return "limestone"
+        return "dark_stone"
+    if kind not in {"fence", *CHAIN_TYPES}:
+        return None
+    if kind in CHAIN_TYPES or style in CHAIN_TYPES:
+        return None
+    if mat == "wood" or style in {"wood", "wooden", "paling", "picket", "split_rail", "rail", "pole"}:
+        return "wood"
+    if style in {"railings", "railing", "wrought_iron", "bars", "bar", "palisade"} or mat in {
+        "iron", "wrought_iron", "metal", "steel", "aluminium",
+    }:
+        return "iron"
+    if mat in {"plastic", "pvc", "composite", "vinyl"} or style in {"plastic", "slats", "panel", "privacy", "louver"}:
+        return "slats"
+    if style in {"wire", "wire_mesh", "welded_mesh", "mesh"}:
+        return "mesh"
+    return DE_FENCE_STYLES[int(furniture._h01("de-fence", fid) * len(DE_FENCE_STYLES))]
+
+
 def _french_panel_row(style, centre, direction, length):
     if style == "hedge":
         # The stock East Coast shrub has a broad crown. Use its height for a planted row and
         # overlap the foliage, so a mapped hedge reads continuously along bends and slopes.
         return G_HEDGE, *centre, _yaw(*direction), 1.8 + .18 * dmath.sin(float(centre.sum()) * .7), 0.
+    if style == DE_HEDGE:
+        return DE_HEDGE, *centre, _yaw(*direction), 1.25 + .15 * dmath.sin(float(centre.sum()) * .7), -0.12
     return ("fr_fence_" + style, *centre, _yaw(*direction),
             FR_HEIGHTS[style] * length / PANEL_M, 0.)
 
 
 def _french_panels(style, line):
-    if style == "hedge":
+    if style in ("hedge", DE_HEDGE):
         # Place along the whole arc instead of one shrub per short vertex-to-vertex span.
         return ((centre, tangent, HEDGE_STEP_M) for centre, tangent in _centres(line, HEDGE_STEP_M))
     return _panels(line)
@@ -287,7 +327,7 @@ def _french_panels(style, line):
 
 def _forest_rows(pending, z):
     def drawn_yaw(group, x, y, yaw):
-        if group == G_HEDGE:
+        if group in (G_HEDGE, DE_HEDGE):
             # Rotate the stock shrub independently of the row. The road clearance
             # is calculated beforehand with the unrotated tangent and a circular crown.
             seed = (round(x * 16) * 73856093) ^ (round(y * 16) * 19349663)
@@ -302,7 +342,7 @@ def _clear_hedges(rows, carriageways):
     """Leave room for the entire crown. Recede from a roadside edge, and leave crossings open."""
     import roads
 
-    hedges = [i for i, r in enumerate(rows) if r[0] == G_HEDGE]
+    hedges = [i for i, r in enumerate(rows) if r[0] in (G_HEDGE, DE_HEDGE)]
     if not hedges or not carriageways:
         return rows
     segments, starts, half = roads._blocker_segments(carriageways)
@@ -519,17 +559,19 @@ def inferred_rows(frame, houses, rings, walks, carriageways, barriers, paved, gr
 
 
 
-def french_rows(frame, infra_fn, box, elev, carriageways=()):
-    """(rows, fids) of PR #505's French mapped boundaries in box: fences (chain-link ones too), garden walls and hedges
-    as regional panels / the stock shrub (french_panel), clear of the carriageways and of mapped gates; fids: the
-    features drawn so (rows() leaves them out). Noise walls, the stone walls stone_walls draws and anything on a bridge
-    (its tags or Overture's level) are left to the other passes."""
+def _mapped_boundary_rows(frame, infra_fn, box, elev, carriageways=(), country="FR", de_yard_rows=None):
+    """Shared mapped property-boundary row builder for FR (`french_rows`) and DE (`de_rows`)."""
     if infra_fn is None:
         return [], set()
     import geotiles
-    from house_regions import profile
     x0, y0, x1, y1 = map(float, box)
     la, lo, _ = frame.enu_to_geodetic(np.array([x0, x0, x1, x1]), np.array([y0, y1, y0, y1]), np.zeros(4))
+    if country == "DE":
+        import germany
+        if not germany.touches(lo, la):
+            return [], set()
+    else:
+        from house_regions import profile
     try:
         keys = mapcells.cells_for_points(la, lo, pad_lat=0.00005, pad_lon=0.00005, max_cells=64)
     except (ValueError, OverflowError):
@@ -561,7 +603,8 @@ def french_rows(frame, infra_fn, box, elev, carriageways=()):
             tags = _tags(feats, i)
             if not (cls in {"fence", "wall", "hedge", *CHAIN_TYPES} or tags.get("barrier") in {"fence", "wall", "hedge"}):
                 continue
-            if kind_of(feats, i, tags) == G_WALL or (STONE_ON and stone_height(feats, i) is not None):
+            k_of = kind_of(feats, i, tags)
+            if k_of == G_WALL or (country == "DE" and k_of == G_CHAIN) or (STONE_ON and stone_height(feats, i) is not None):
                 continue
             if _deck_level_hint(feats, i):
                 continue
@@ -571,13 +614,19 @@ def french_rows(frame, infra_fn, box, elev, carriageways=()):
                 lv = 0.0
             if lv > 0:
                 continue
-            la_, lo_, _ = frame.enu_to_geodetic(*boxes[i].reshape(2, 2).mean(axis=0), 0.)
-            region = profile(float(la_), float(lo_))
-            if region is None:
-                continue
-            style = french_panel(cls, tags, region, fid)
+            mid_xy = boxes[i].reshape(2, 2).mean(axis=0)
+            if country == "DE":
+                if not bool(germany.de_at(frame, [float(mid_xy[0])], [float(mid_xy[1])])[0]):
+                    continue
+                style = de_panel(cls, tags, fid)
+            else:
+                la_, lo_, _ = frame.enu_to_geodetic(*mid_xy, 0.)
+                region = profile(float(la_), float(lo_))
+                if region is None:
+                    continue
+                style = french_panel(cls, tags, region, fid)
             heights = feats.attrs.get("height")
-            if style is not None and style != "hedge" and heights is not None and heights[i] is not None:
+            if style is not None and style not in ("hedge", DE_HEDGE) and heights is not None and heights[i] is not None:
                 try:
                     if float(heights[i]) > 2.3:
                         style = None
@@ -610,21 +659,58 @@ def french_rows(frame, infra_fn, box, elev, carriageways=()):
     bands = [(np.asarray(line)[:, :2], spec.width / 2) for _, spec, line, *_ in carriageways]
     pending = []
     for (style, _, _, length), bad, row in zip(fr_pending, cross, _clear_hedges(drawn, bands)):
-        if row is None or (bad and style != "hedge"):
+        if row is None or (bad and style not in ("hedge", DE_HEDGE)):
             continue
-        clearance = (row[4] * HEDGE_CROWN_PER_M + .75) if style == "hedge" else 1.3 + length / 2
+        clearance = (row[4] * HEDGE_CROWN_PER_M + .75) if style in ("hedge", DE_HEDGE) else 1.3 + length / 2
         if any(dnp.norm(np.array(row[1:3]) - gate) < clearance for gate in gates):
             continue
         pending.append(row)
     if not pending:
         return [], taken
     xy = np.array([[p[1], p[2]] for p in pending], np.float64)
+    if country == "DE":
+        in_de = germany.de_at(frame, xy[:, 0], xy[:, 1])
+        keep_idx = np.flatnonzero(in_de)
+        if not len(keep_idx):
+            return [], taken
+        pending = [pending[idx] for idx in keep_idx.tolist()]
+        xy = xy[keep_idx]
+        if de_yard_rows:
+            yard_pts = np.array(
+                [[float(r[1]), float(r[2])] for r in de_yard_rows
+                 if len(r) >= 3 and (str(r[0]).startswith("fr_fence_") or str(r[0]) == DE_HEDGE)],
+                np.float64,
+            )
+            if len(yard_pts):
+                d2 = ((xy[:, None, :] - yard_pts[None, :, :]) ** 2).sum(axis=2)
+                clear = d2.min(axis=1) >= (DE_YARD_AVOID_M ** 2)
+                keep_y = np.flatnonzero(clear)
+                if not len(keep_y):
+                    return [], taken
+                pending = [pending[idx] for idx in keep_y.tolist()]
+                xy = xy[keep_y]
     lat, lon, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
     _, _, z = frame.geodetic_to_enu(lat, lon, np.asarray(elev(lat, lon), np.float64))
     return _forest_rows(pending, z), taken
 
 
-def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriageways=None):
+def french_rows(frame, infra_fn, box, elev, carriageways=()):
+    """(rows, fids) of PR #505's French mapped boundaries in box: fences (chain-link ones too), garden walls and hedges
+    as regional panels / the stock shrub (french_panel), clear of the carriageways and of mapped gates; fids: the
+    features drawn so (rows() leaves them out). Noise walls, the stone walls stone_walls draws and anything on a bridge
+    (its tags or Overture's level) are left to the other passes."""
+    return _mapped_boundary_rows(frame, infra_fn, box, elev, carriageways=carriageways, country="FR")
+
+
+def de_rows(frame, infra_fn, box, elev, carriageways=(), de_yard_rows=None):
+    """(rows, fids) of German mapped property boundaries inside DE (`germany.de_at`):
+    `barrier=fence` -> `fr_fence_wood`/`iron`/`slats`, `barrier=hedge` -> `de_hedge`, `barrier=wall` -> stone wall rows,
+    skipping panels within `DE_YARD_AVOID_M` (2 m) of `de_yard_rows`."""
+    return _mapped_boundary_rows(frame, infra_fn, box, elev, carriageways=carriageways, country="DE",
+                                 de_yard_rows=de_yard_rows)
+
+
+def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriageways=None, de_yard_rows=None):
     """Forest rows [group, x, y, z, yaw, scale, height, rank] of the chain-link fences and noise walls whose
     centre is inside box (x0, y0, x1, y1). decks ([{"n": (k, 3) XYZ, "w": road width}], as guardrails.forest_rows
     takes them): a wall or fence on a bridge stands on its deck, not on the ground under it (GitHub #775: a noise
@@ -645,7 +731,10 @@ def rows(frame, infra_fn, box, elev, decks=(), roads=(), french=False, carriagew
         return []
     if carriageways is not None and not roads:      # (PR #505's name for the same roads_out rows)
         roads = carriageways
-    fr_rows, fr_taken = french_rows(frame, infra_fn, box, elev, roads) if french else ([], set())
+    if french:
+        fr_rows, fr_taken = french_rows(frame, infra_fn, box, elev, roads)
+    else:
+        fr_rows, fr_taken = de_rows(frame, infra_fn, box, elev, roads, de_yard_rows=de_yard_rows)
     x0, y0, x1, y1 = map(float, box)
     la, lo, _ = frame.enu_to_geodetic(np.array([x0, x0, x1, x1]), np.array([y0, y1, y0, y1]), np.zeros(4))
     try:

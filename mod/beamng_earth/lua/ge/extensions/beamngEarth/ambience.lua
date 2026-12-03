@@ -59,13 +59,16 @@ function M.onTile(anchorId, key, data)
     tiles['g:' .. tostring(key)] = { geo = true, nodes = nodes, biome = data.biome, weight = w, cx = cx, cy = cy,
       gx = math.floor(cx / TILE), gy = math.floor(cy / TILE) }
     dirty = true
+    if type(data.deChurches) == 'table' then M.onChurches('g:' .. tostring(key), data.deChurches) end
     return
   end
   local tx, ty = tostring(key):match('(%-?%d+)_(%-?%d+)$')
   tx, ty = tonumber(tx) or 0, tonumber(ty) or 0
-  tiles[anchorId .. ':' .. tostring(key)] = { anchor = anchorId, nodes = nodes, biome = data.biome, weight = w,
+  local k = anchorId .. ':' .. tostring(key)
+  tiles[k] = { anchor = anchorId, nodes = nodes, biome = data.biome, weight = w,
     cx = tx * TILE + TILE / 2, cy = ty * TILE + TILE / 2, gx = tx, gy = ty }
   dirty = true
+  if type(data.deChurches) == 'table' then M.onChurches(k, data.deChurches) end
 end
 
 function M.onDrop(anchorId, key)
@@ -74,10 +77,12 @@ function M.onDrop(anchorId, key)
     tiles[k] = nil
     dirty = true
   end
+  M.dropChurches(k)
 end
 
 -- Origin rebase (core.lua finishRebase): the tiles' nodes move with the world (p_new = R*p + t) and stay as ghosts
 -- until the new anchor's tiles cover them (as trees.lua's).
+local moveChurches
 function M.transform(xf)
   for _, t in pairs(tiles) do
     local a = t.nodes
@@ -93,6 +98,7 @@ function M.transform(xf)
   end
   dirty = true
   moveSpaces(xf)            -- (the road tiles' sound spaces: their tiles stay as ghosts the same way, roads.lua)
+  moveChurches(xf)
 end
 
 local function covered()
@@ -425,6 +431,7 @@ function M.dropSpaces(key)
     end
   end
   spaces[key] = nil
+  M.dropChurches(key)
 end
 
 moveSpaces = function(xf)
@@ -594,7 +601,7 @@ local function playWhoosh(speed, now)
   return false
 end
 
-local function updateWhoosh(now)
+local function updateWhoosh(now, speed)
   for i = #whooshEmitters, 1, -1 do
     local item = whooshEmitters[i]
     if now >= item.expires then
@@ -602,7 +609,6 @@ local function updateWhoosh(now)
       table.remove(whooshEmitters, i)
     end
   end
-  local speed = listenerSpeed(now)
   local under = underBridge(listener.x, listener.y, listener.z)
   if under and not wasUnderBridge and speed >= M.WHOOSH_MIN_SPEED_MS and now - whooshLast >= M.WHOOSH_COOLDOWN_S then
     if playWhoosh(speed, now) then whooshLast = now end
@@ -610,15 +616,302 @@ local function updateWhoosh(now)
   wasUnderBridge = under
 end
 
+-- Village soundscape (DE village immersion):
+-- 1. Church bells: consumes optional `data.deChurches` ([x, y, z, radius], ...). On clock hour change
+--    (including 07:00 / 12:00 / 18:00), plays a 3D SFXEmitter strike at the nearest church within radius
+--    (at most once per BELL_COOLDOWN_S = 30 s, volume attenuated by distance).
+-- 2. Cobblestone tire roll: 2D speed-scaled looping SFXEmitter fading in on cobblestone / paving_stones
+--    surfaces (reads game surface/groundModel if exposed, falling back to navgraph speedProfileAt
+--    surface / rough flag on non-highway village/urban streets).
+M.BELL_FILE = '/levels/beamng_earth/art/sound/church_bell.wav'
+M.COBBLE_FILE = '/levels/beamng_earth/art/sound/cobble_roll_loop.wav'
+M.BELL_COOLDOWN_S = 30
+M.BELL_MAX_VOL = 0.75
+M.BELL_LENGTH_S = 3.5
+M.BELL_HOURS = { [7] = true, [12] = true, [18] = true }
+M.COBBLE_GAIN = 0.45
+M.COBBLE_MIN_SPEED_MS = 1.5
+M.COBBLE_FULL_SPEED_MS = 16.0
+M.COBBLE_FADE_S = 0.35
+
+local churches = {}          -- tile key -> { { x, y, z, radius }, ... }
+local bellEmitters = {}
+local prevBellHour = nil
+local lastBellAt = -math.huge
+local cobbleEm = nil
+local cobbleVol = 0
+local cobbleAt = nil
+M.muted = false
+M.bellCount = 0
+M.cobbleVol = 0
+
+function M.setMuted(on)
+  M.muted = on == true
+end
+
+local function isMuted()
+  if M.muted then return true end
+  local bs = (extensions and extensions.beamngEarth_settings) or rawget(_G, 'beamngEarth_settings')
+  if type(bs) == 'table' and type(bs.get) == 'function' then
+    local okA, a = pcall(bs.get, 'ambientSound')
+    if okA and a == false then return true end
+    local okM, m = pcall(bs.get, 'muteAudio')
+    if okM and m == true then return true end
+    local okMu, mu = pcall(bs.get, 'audioMuted')
+    if okMu and mu == true then return true end
+  end
+  local gs = rawget(_G, 'settings')
+  if type(gs) == 'table' and type(gs.getValue) == 'function' then
+    local okV, mv = pcall(gs.getValue, 'AudioMasterVol')
+    local num = okV and tonumber(mv) or nil
+    if num and num <= 0.001 then return true end
+  end
+  return false
+end
+
+function M.onChurches(key, list)
+  if type(list) ~= 'table' or #list == 0 then
+    churches[key] = nil
+    return
+  end
+  local out = {}
+  for _, c in ipairs(list) do
+    if type(c) == 'table' and tonumber(c[1]) and tonumber(c[2]) then
+      out[#out + 1] = {
+        tonumber(c[1]),
+        tonumber(c[2]),
+        tonumber(c[3]) or 0,
+        math.max(1.0, tonumber(c[4]) or 450.0),
+      }
+    end
+  end
+  churches[key] = #out > 0 and out or nil
+end
+
+function M.dropChurches(key)
+  churches[key] = nil
+end
+
+moveChurches = function(xf)
+  for _, list in pairs(churches) do
+    for _, c in ipairs(list) do
+      c[1], c[2], c[3] = xf:apply(c[1], c[2], c[3])
+    end
+  end
+end
+
+-- Pure: convert BeamNG core_environment.getTimeOfDay() table to clock hour in [0, 24) (0.0 -> 12:00 noon).
+function M.clockHour(tod)
+  if type(tod) ~= 'table' or type(tod.time) ~= 'number' then return nil end
+  return (tod.time * 24 + 12) % 24
+end
+
+-- Pure: bell scheduler returns true only on integer clock hour change and past BELL_COOLDOWN_S.
+function M.shouldRingBell(prevHour, curHour, now, lastRingAt)
+  if prevHour == nil or curHour == nil then return false end
+  local ph = math.floor(tonumber(prevHour) or 0) % 24
+  local ch = math.floor(tonumber(curHour) or 0) % 24
+  if ph == ch then return false end
+  if lastRingAt ~= nil and now ~= nil and (now - lastRingAt) < M.BELL_COOLDOWN_S then
+    return false
+  end
+  return true, M.BELL_HOURS[ch] and 'angelus' or 'hour'
+end
+
+-- Pure: distance attenuation for church bell volume.
+function M.bellVolume(dist, radius)
+  local r = tonumber(radius) or 0
+  local d = tonumber(dist) or math.huge
+  if r <= 0 or d > r then return 0 end
+  local t = math.max(0, 1 - d / r)
+  return M.BELL_MAX_VOL * t * t
+end
+
+local function currentClockHour()
+  local env = rawget(_G, 'core_environment')
+  if type(env) ~= 'table' or type(env.getTimeOfDay) ~= 'function' then return nil end
+  local ok, tod = pcall(env.getTimeOfDay)
+  if not ok then return nil end
+  return M.clockHour(tod)
+end
+
+local function playBellAt(cx, cy, cz, vol, now)
+  if not (createObject and Sim and FS and FS.fileExists and FS:fileExists(M.BELL_FILE)) then return false end
+  local ok, emitter = pcall(function()
+    local e = Sim.upcast(createObject('SFXEmitter'))
+    if not e then return nil end
+    local m = MatrixF(true)
+    m:setPosition(vec3(cx, cy, cz))
+    e:setTransform(m)
+    e:setField('fileName', 0, M.BELL_FILE)
+    e:setField('playOnAdd', 0, '1')
+    e:setField('is3D', 0, '1')
+    e:setField('isLooping', 0, '0')
+    e:setField('volume', 0, tostring(vol))
+    e.canSave = false
+    e:registerObject('bngEarthChurchBell_' .. (Engine and Engine.generateUUID and Engine.generateUUID() or tostring(now)))
+    e:play()
+    if e.setVolumePitchCT then pcall(e.setVolumePitchCT, e, vol, 1, 0, 0) end
+    return e
+  end)
+  if ok and emitter then
+    bellEmitters[#bellEmitters + 1] = { object = emitter, expires = now + M.BELL_LENGTH_S }
+    M.bellCount = M.bellCount + 1
+    return true
+  end
+  return false
+end
+
+local function updateVillageBells(now)
+  for i = #bellEmitters, 1, -1 do
+    local item = bellEmitters[i]
+    if now >= item.expires then
+      if item.object and simObjectExists and simObjectExists(item.object) then pcall(item.object.delete, item.object) end
+      table.remove(bellEmitters, i)
+    end
+  end
+  if not next(churches) then
+    prevBellHour = nil
+    return
+  end
+  local curHour = currentClockHour()
+  if curHour == nil then return end
+  if prevBellHour == nil then
+    prevBellHour = curHour
+    return
+  end
+  local shouldRing = M.shouldRingBell(prevBellHour, curHour, now, lastBellAt)
+  prevBellHour = curHour
+  if not shouldRing or isMuted() then return end
+
+  local bestC, bestDist = nil, math.huge
+  for _, list in pairs(churches) do
+    for _, c in ipairs(list) do
+      local d = math.sqrt((listener.x - c[1]) ^ 2 + (listener.y - c[2]) ^ 2)
+      if d <= c[4] and d < bestDist then
+        bestDist = d
+        bestC = c
+      end
+    end
+  end
+  if not bestC then return end
+  local vol = M.bellVolume(bestDist, bestC[4])
+  if vol > 0.01 and playBellAt(bestC[1], bestC[2], bestC[3], vol, now) then
+    lastBellAt = now
+  end
+end
+
+-- Pure: speed-scaled cobblestone tire-roll volume & pitch.
+function M.cobbleParams(speedMs)
+  local s = math.max(0, tonumber(speedMs) or 0)
+  if s < M.COBBLE_MIN_SPEED_MS then return 0, 0.75 end
+  local t = math.max(0, math.min(1, (s - M.COBBLE_MIN_SPEED_MS) / (M.COBBLE_FULL_SPEED_MS - M.COBBLE_MIN_SPEED_MS)))
+  return M.COBBLE_GAIN * (0.20 + 0.80 * t), 0.75 + 0.45 * t
+end
+
+-- Surface detection: check engine groundModel if exposed; otherwise gate on navgraph surface/rough on non-highway streets.
+local COBBLE_CLASSES = {
+  residential = true, living_street = true, unclassified = true,
+  service = true, pedestrian = true, tertiary = true, secondary = true,
+}
+
+function M.isCobbleSurface(x, y, z)
+  local veh = getPlayerVehicle and getPlayerVehicle(0)
+  if veh and type(veh.getGroundModelName) == 'function' then
+    local ok, gm = pcall(veh.getGroundModelName, veh)
+    if ok and type(gm) == 'string' then
+      local low = gm:lower()
+      if low:find('cobble', 1, true) or low:find('paving', 1, true) or low:find('sett', 1, true) then
+        return true
+      end
+      return false
+    end
+  end
+  local b = rawget(_G, 'be')
+  if b and type(b.getGroundModelAt) == 'function' then
+    local ok, gm = pcall(b.getGroundModelAt, b, vec3(x, y, z))
+    if ok and type(gm) == 'string' then
+      local low = gm:lower()
+      if low:find('cobble', 1, true) or low:find('paving', 1, true) or low:find('sett', 1, true) then
+        return true
+      end
+      return false
+    end
+  end
+  local ng = extensions and extensions.beamngEarth_navgraph
+  if ng and type(ng.speedProfileAt) == 'function' then
+    local ok, prof = pcall(ng.speedProfileAt, x, y, z)
+    if ok and type(prof) == 'table' and (prof.distance or math.huge) <= 15 then
+      if type(prof.surface) == 'string' then
+        local sv = prof.surface:lower()
+        return sv == 'cobble' or sv == 'cobblestone' or sv == 'paving_stones' or sv == 'sett'
+      end
+      if prof.rough == true and not prof.highway and (prof.roadClass == nil or COBBLE_CLASSES[tostring(prof.roadClass):lower()]) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+local function updateCobbleRoll(now, speed)
+  local dt = cobbleAt and math.min(math.max(0, now - cobbleAt), 0.5) or 0
+  cobbleAt = now
+  local onCobble = (not isMuted()) and M.isCobbleSurface(listener.x, listener.y, listener.z)
+  local wantVol, pitch = 0, 0.75
+  if onCobble then
+    wantVol, pitch = M.cobbleParams(speed)
+  end
+  local step = math.max(M.COBBLE_GAIN, cobbleVol) * dt / math.max(0.05, M.COBBLE_FADE_S)
+  if cobbleVol < wantVol then
+    cobbleVol = math.min(wantVol, cobbleVol + step)
+  else
+    cobbleVol = math.max(wantVol, cobbleVol - step)
+  end
+  M.cobbleVol = cobbleVol
+  if cobbleEm and simObjectExists and not simObjectExists(cobbleEm) then cobbleEm = nil end
+  if cobbleVol > 0.001 and not cobbleEm then
+    if createObject and Sim and FS and FS.fileExists and FS:fileExists(M.COBBLE_FILE) then
+      local ok, emitter = pcall(function()
+        local e = Sim.upcast(createObject('SFXEmitter'))
+        if not e then return nil end
+        e:setTransform(MatrixF(true))
+        e:setField('fileName', 0, M.COBBLE_FILE)
+        e:setField('playOnAdd', 0, '1')
+        e:setField('is3D', 0, '0')
+        e:setField('isLooping', 0, '1')
+        e:setField('volume', 0, tostring(cobbleVol))
+        e.canSave = false
+        e:registerObject('bngEarthCobbleRoll')
+        e:play()
+        if e.setVolumePitchCT then pcall(e.setVolumePitchCT, e, cobbleVol, pitch, 0, 0) end
+        return e
+      end)
+      if ok and emitter then cobbleEm = emitter end
+    end
+  end
+  if cobbleEm then
+    if cobbleVol <= 0.001 and wantVol <= 0 then
+      pcall(cobbleEm.delete, cobbleEm)
+      cobbleEm = nil
+    else
+      if cobbleEm.setVolumePitchCT then pcall(cobbleEm.setVolumePitchCT, cobbleEm, cobbleVol, pitch, 0, 0) end
+    end
+  end
+end
+
 -- Every frame (core.lua): the cloud made again when the listener has moved or the tiles near it changed; the room
 -- tone follows the listener. Another anchor's tiles go (a teleport), but a rebase's ghosts. sea: sea.lua (the rivers).
 function M.update(anchorId, sea)
   listener.x, listener.y, listener.z = SFXSystem.getPositionXYZ()
+  local now = os.clockhp()
+  local speed = listenerSpeed(now)
   updateRivers(anchorId, sea, listener.x, listener.y)
   updateRain()
-  updateWhoosh(os.clockhp())
+  updateWhoosh(now, speed)
+  updateVillageBells(now)
+  updateCobbleRoll(now, speed)
   if not next(tiles) and not current then return end
-  local now = os.clockhp()
   for k, t in pairs(tiles) do
     if (t.ghost and now - t.ghost > M.GHOST_MAX_S) or (not t.ghost and not t.geo and t.anchor ~= anchorId) then
       tiles[k] = nil
@@ -645,6 +938,13 @@ function M.clear()
     if item.object and simObjectExists and simObjectExists(item.object) then pcall(item.object.delete, item.object) end
   end
   whooshEmitters, wasUnderBridge, whooshLast, prevListener = {}, false, -math.huge, nil
+  for _, item in ipairs(bellEmitters) do
+    if item.object and simObjectExists and simObjectExists(item.object) then pcall(item.object.delete, item.object) end
+  end
+  bellEmitters, churches, prevBellHour, lastBellAt = {}, {}, nil, -math.huge
+  M.bellCount = 0
+  if cobbleEm and simObjectExists and simObjectExists(cobbleEm) then pcall(cobbleEm.delete, cobbleEm) end
+  cobbleEm, cobbleVol, cobbleAt, M.cobbleVol = nil, 0, nil, 0
   tiles, dirty, builtAt, biome, current = {}, false, nil, nil, nil
   setRoomtone(nil)
   local af = forest()
@@ -666,7 +966,7 @@ function M.status()
   return { tiles = n, nodes = M.nodes, builds = M.builds, buildMs = M.buildMs, wind = current and current[1],
     roomtone = current and current[2], ribbons = M.ribbons,
     ribbonMs = M.ribbonMs, ribbonBuilds = M.ribbonBuilds, spacesMade = M.spacesMade, shoreRibbons = M.shoreRibbons,
-    rain = M.rainVol, whooshes = M.whooshCount }
+    rain = M.rainVol, whooshes = M.whooshCount, bells = M.bellCount, cobble = M.cobbleVol }
 end
 
 return M

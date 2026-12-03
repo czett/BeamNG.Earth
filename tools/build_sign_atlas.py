@@ -723,10 +723,30 @@ def i_bus_lane(p):
     p.poly([(-.84, -.72), (.84, -.72), (.84, -.60), (-.84, -.60)], WHITE)
 
 
+def priority_next(pen, _f):
+    """Priority at the next intersection (DE Zeichen 301): warning triangle with white field, thick upward arrow crossed by bar."""
+    warn_frame(pen, WHITE)
+    pen.poly([(-0.08, -0.52), (-0.08, 0.14), (0.0, 0.32), (0.08, 0.14), (0.08, -0.52)], BLACK)
+    pen.line([(-0.38, -0.18), (0.38, -0.18)], 0.09, BLACK, round_ends=False)
+
+
+def no_motor_vehicles(p):
+    """Prohibition of motor vehicles (DE Zeichen 260): motorcycle above, passenger car below."""
+    for cx in (-0.22, 0.22):
+        p.disc((cx, 0.19), 0.10, BLACK)
+        p.disc((cx, 0.19), 0.055, p.inner)
+    p.line([(-0.22, 0.19), (-0.06, 0.35), (0.14, 0.35), (0.22, 0.19)], 0.055, BLACK)
+    p.line([(0.12, 0.41), (0.22, 0.19)], 0.045, BLACK)
+    p.disc((-0.02, 0.55), 0.065, BLACK)
+    p.line([(-0.08, 0.35), (-0.02, 0.49)], 0.09, BLACK)
+    car_rear(p, BLACK, lambda q: (q[0] * 0.58, q[1] * 0.58 - 0.30))
+
+
 DRAW = {
     "prio.main_road": main_road(False), "prio.main_road_end": main_road(True), "prio.give_way": give_way, "prio.stop": stop,
-    "prio.oncoming": priority_oncoming, "prio.over_oncoming": priority_over,
-    "reg.no_entry": no_entry, "reg.no_vehicles": ring(lambda p: None), "reg.no_overtaking": ring(no_overtaking),
+    "prio.oncoming": priority_oncoming, "prio.over_oncoming": priority_over, "prio.priority_next": priority_next,
+    "reg.no_entry": no_entry, "reg.no_vehicles": ring(lambda p: None), "reg.no_motor_vehicles": ring(no_motor_vehicles),
+    "reg.no_overtaking": ring(no_overtaking),
     "reg.no_overtaking_end": lambda p, f: grey_end(p, lambda q: car_pair(q, BLACK, BLACK)),
     "reg.no_parking": no_park_field, "reg.no_stopping": no_stop_field,
     "reg.end_restrictions": lambda p, f: grey_end(p, lambda q: None),
@@ -802,6 +822,7 @@ def field_dependent(table):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--webp", action="store_true", help="Write lossless .webp instead of .png")
     ap.add_argument("--out", default=OUT)
     a = ap.parse_args()
     table = roles()
@@ -820,9 +841,14 @@ def main():
         return 1
     if a.check:
         return 0
-    path = os.path.join(a.out, f"bne_signs_{table['atlas']}.color.png")
-    sheet(table).quantize(colors=224, dither=Image.NONE).save(path, optimize=True)
-    print(path, os.path.getsize(path) // 1024, "KB (then tools/mod_textures_dds.py)")
+    if a.webp:
+        path = os.path.join(a.out, f"bne_signs_{table['atlas']}.color.webp")
+        sheet(table).save(path, format="WEBP", lossless=True, method=6)
+        print(path, os.path.getsize(path) // 1024, "KB")
+    else:
+        path = os.path.join(a.out, f"bne_signs_{table['atlas']}.color.png")
+        sheet(table).quantize(colors=224, dither=Image.NONE).save(path, optimize=True)
+        print(path, os.path.getsize(path) // 1024, "KB (then tools/mod_textures_dds.py)")
     return 0
 
 

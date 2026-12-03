@@ -419,7 +419,43 @@ def table(signs, z_ground, z_road, sys_row):
     return np.ascontiguousarray(out)
 
 
-def build_tile(md, frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True, country=None):
+def _near_roads_for_synthetic(frame, box, context, left_hand):
+    """Build `(fid, spec, pts)` road tuples from `context` for `sto_signs.synthetic_sign_nodes`."""
+    if context is None:
+        return []
+    x0, y0, x1, y1 = box
+    m = speedsigns.MARGIN_M
+    la, lo, _ = frame.enu_to_geodetic(np.array([x0 - m, x1 + m]), np.array([y0 - m, y1 + m]), 0.0)
+    out = []
+    seen = set()
+    try:
+        keys = mapcells.cells_for_bbox(float(la.min()), float(lo.min()), float(la.max()), float(lo.max()))
+    except Exception:
+        return []
+    for key in keys:
+        try:
+            feats = context.cell(key)
+        except Exception:
+            continue
+        if feats is None or not len(feats):
+            continue
+        specs = signroads.cell_specs(feats, getattr(context, "urban", None), getattr(context, "widths", None), left_hand)
+        for i, sp in enumerate(specs):
+            if sp is None:
+                continue
+            fid = str(feats.ids[i])
+            if fid in seen:
+                continue
+            seen.add(fid)
+            for ring in roads.ground_parts(feats, i):
+                if len(ring) < 2:
+                    continue
+                e, n = mapgeom.enu_xy(feats, frame, ring)
+                out.append((fid, sp, np.column_stack([e, n])))
+    return out
+
+
+def build_tile(md, frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True, country=None, near_roads=None):
     """The mesh (signstream.write_tile's) of road tile (tx, ty)'s road signs, or None (none)."""
     sys_row = system(country)
     if sys_row is None:
@@ -428,16 +464,36 @@ def build_tile(md, frame, tx, ty, elev, context, decks=(), left_hand=False, mph=
     signs = place(md, frame, box, context, left_hand, mph, sys_row)
     signs = supported(signs, sys_row)
     keep = [k for k in range(len(signs)) if not exitsigns._on_deck(signs[k, :2], decks, 1.5)]
-    if not keep:
+    signs = signs[keep] if keep else np.zeros((0, 11))
+
+    synth_rows = np.zeros((0, 10), dtype=np.float64)
+    if (country or "").upper() == "DE":
+        import de_enhancer
+        if de_enhancer.enabled():
+            from de_street_enhancer import sto_signs
+            nr = near_roads if near_roads is not None else _near_roads_for_synthetic(frame, box, context, left_hand)
+            syn_nodes = sto_signs.synthetic_sign_nodes(md, frame, box, nr)
+            if syn_nodes:
+                synth_rows = sto_signs.synthetic_nodes_to_mesh_rows(syn_nodes, frame, elev, sys_row, country="DE")
+
+    if not len(signs) and not len(synth_rows):
         return None
-    signs = signs[keep]
-    pts = np.vstack([signs[:, 0:2], signs[:, 6:8]])
-    la, lo, _ = frame.enu_to_geodetic(pts[:, 0], pts[:, 1], 0.0)
-    h = np.asarray(elev(la, lo), np.float64).ravel()
-    z = np.asarray(frame.geodetic_to_enu(la, lo, h)[2], np.float64).ravel()
-    n = len(signs)
+
+    if len(signs):
+        pts = np.vstack([signs[:, 0:2], signs[:, 6:8]])
+        la, lo, _ = frame.enu_to_geodetic(pts[:, 0], pts[:, 1], 0.0)
+        h = np.asarray(elev(la, lo), np.float64).ravel()
+        z = np.asarray(frame.geodetic_to_enu(la, lo, h)[2], np.float64).ravel()
+        n = len(signs)
+        mesh_rows = table(signs, z[:n], z[n:], sys_row)
+    else:
+        mesh_rows = np.zeros((0, 10), dtype=np.float64)
+
+    if len(synth_rows):
+        mesh_rows = np.ascontiguousarray(np.vstack([mesh_rows, synth_rows]), dtype=np.float64)
+
     roles = tables()[0]
-    p, t, uv, mi = fast._ef.road_sign_mesh(table(signs, z[:n], z[n:], sys_row), roles["cols"], roles["rows"],
+    p, t, uv, mi = fast._ef.road_sign_mesh(mesh_rows, roles["cols"], roles["rows"],
                                            [float(box[0]), float(box[1]), 0.0])
     if not len(t):
         return None

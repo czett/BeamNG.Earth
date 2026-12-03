@@ -551,6 +551,7 @@ local function dropTile(key)
   if t.deRoadworks then M._speedCameras.dropKey(key) end
   if t.fuel then require('beamngEarth/gasstations').dropKey(key) end
   if t.sound then require('beamngEarth/ambience').dropSpaces(key) end
+  if t.deChurches then require('beamngEarth/ambience').dropChurches(key) end
   if t.wells then require('beamngEarth/pumpjacks').dropKey(key) end
   if t.turbines then require('beamngEarth/windturbines').dropKey(key) end
   if t.busStops then require('beamngEarth/navgraph').dropBusStops(key) end
@@ -1306,6 +1307,10 @@ local function geoRows(key, t, data, replacing, merging)
     if t.sound and amb.placeSpaces then amb.placeSpaces(key, flat) else amb.onSpaces(key, flat) end
     t.sound = true
   end
+  if type(data.deChurches) == 'table' and data.deChurches[1] and not (merging and t.deChurches) then
+    require('beamngEarth/ambience').onChurches(key, M.mapRows(pl, data.deChurches, 1))
+    t.deChurches = true
+  end
 end
 
 -- The mesh parts of geotile t queued (each its placement's, made by update); t.exactShape[what]: its exact variant.
@@ -2018,6 +2023,10 @@ function M.onTile(msg, currentAnchor, a)
   if type(data.sound) == 'table' and data.sound[1] then    -- tunnels' and bridges' sound spaces (ambience.lua)
     require('beamngEarth/ambience').onSpaces(key, data.sound)
     tiles[key].sound = true
+  end
+  if type(data.deChurches) == 'table' and data.deChurches[1] then
+    require('beamngEarth/ambience').onChurches(key, data.deChurches)
+    tiles[key].deChurches = true
   end
   if type(data.deFaces) == 'table' then
     M._deEnh.retain(key, data.deFaces)

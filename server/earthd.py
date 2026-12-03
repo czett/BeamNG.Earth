@@ -3796,13 +3796,14 @@ class Server:
         de_streets_blob = None
         de_speed_cameras = []
         de_roadworks = []
+        de_churches = []
         if self.out_dir is not None and self.vfs_dir is not None:
             _de_ground = lambda x, y: (
                 np.zeros(0, np.float64)
                 if len(x) == 0
                 else roadmeshmod.drawn_ground(anchor.frame, drawn, np.c_[x, y], self.anchor_q(anchor))
             )
-            st_face, de_streets_blob, de_yard_rows = de_enhancer.finish_streets_and_yards(
+            st_face, de_streets_blob, de_yard_rows, de_churches = de_enhancer.finish_streets_and_yards(
                 self.mapdata,
                 anchor.frame,
                 tx,
@@ -3840,6 +3841,11 @@ class Server:
             )
             if de_rest_props:
                 props = (props or []) + de_rest_props
+            de_landscape_props = de_enhancer.build_landscape(
+                self.mapdata, anchor.frame, tx, ty, box, _de_ground, existing_props=props, de_detail=de_detail
+            )
+            if de_landscape_props:
+                props = (props or []) + de_landscape_props
         return roadsmod.write_tile(self.out_dir, self.vfs_dir, aid, tx, ty, chunks, walks if self.sidewalks else None,
                                    mesh, dmesh, bld, props, wires, park, tunnel_mesh=tmesh, fuel=fuel,
                                    rail_mesh=rmesh, guardrail_rows=guardrail_rows, garage_sound=garage_sound,
@@ -3855,7 +3861,8 @@ class Server:
                                    de_shops=de_shops_blob,
                                    de_faces=(de_faces_map or None),
                                    de_speed_cameras=de_speed_cameras,
-                                   de_roadworks=de_roadworks)
+                                   de_roadworks=de_roadworks,
+                                   de_churches=de_churches)
 
     def set_dej(self, on):
         """The settings page's German junction signs switch (message german_junctions): True when it changed (the road
