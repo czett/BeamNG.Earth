@@ -61,6 +61,13 @@ angular.module('beamng.apps')
     '</svg>'
   }
 
+  // German traffic-sign-recognition badge: red ring, pulses only while overspeeding.
+  var TSR_BADGE =
+    '<span ng-if="tsrLabel" ng-class="{\'is-overspeed\': overspeed}" class="bng-tsr-badge" ' +
+      'style="display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 5px;' +
+      'border-radius:var(--bng-corners-1,4px);background:#ffffff;border:3px solid #d92d20;color:#111827;' +
+      'font-size:10px;font-weight:800;line-height:1;white-space:nowrap;' + NUM + '">{{ tsrLabel }}</span>'
+
   var CTRL_BAR =
     '<div class="bng-nav-ctrls" style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">' +
       '<button type="button" ng-click="cycleDesign($event)" title="Switch navigation HUD design (Maps / Minimap / Advisor)" style="' + CTRL_BTN + '">' +
@@ -79,6 +86,7 @@ angular.module('beamng.apps')
   return {
     template:
       '<div class="bngApp" style="width:100%;height:100%;background:transparent;overflow:visible;' + FONT + '">' +
+        '<style>@keyframes bngTsrPulse{0%{opacity:1}50%{opacity:0.4}100%{opacity:1}}.bng-tsr-badge.is-overspeed{animation:bngTsrPulse 0.8s ease-in-out infinite;}</style>' +
 
         // ============================================================
         // DESIGN 1: gmaps_card (Google Maps / CarPlay Turn Card — Always Visible, Zero Shadow)
@@ -126,7 +134,17 @@ angular.module('beamng.apps')
               '<span style="opacity:0.4;">&middot;</span>' +
               '<span style="color:var(--bng-cool-gray-300,#b4b8c2);">{{ arrivalClock }}</span>' +
             '</div>' +
-            speedSignSvg(36) +
+            '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' + TSR_BADGE + speedSignSvg(36) + '</div>' +
+          '</div>' +
+
+          // ACTIVE / IDLE: Trip A footer strip
+          '<div ng-if="tripDistText" style="display:flex;align-items:center;gap:6px;padding:3px 12px;background:rgba(0,0,0,0.34);color:var(--bng-cool-gray-300,#b4b8c2);font-size:10.5px;border-top:1px solid rgba(255,255,255,0.08);' + NUM + '">' +
+            '<span style="font-weight:700;color:var(--bng-off-white,#f0f0f0);">Trip A {{ tripDistText }}</span>' +
+            '<span style="opacity:0.4;">&middot;</span>' +
+            '<span>{{ tripAvg }}</span>' +
+            '<span ng-if="rangeText" style="opacity:0.4;">&middot;</span>' +
+            '<span ng-if="rangeText">{{ rangeText }}</span>' +
+            '<span ng-if="cameraAlertText" style="margin-left:auto;color:var(--bng-orange-b400,#ff6600);font-weight:700;">{{ cameraAlertText }}</span>' +
           '</div>' +
 
           // IDLE CRUISE STATE (Always visible)
@@ -145,7 +163,7 @@ angular.module('beamng.apps')
                 '<div style="font-size:13.5px;font-weight:700;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cruiseTitle }}</div>' +
                 '<div style="font-size:11px;color:var(--bng-cool-gray-300,#b4b8c2);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cruiseSub }}</div>' +
               '</div>' +
-              speedSignSvg(36) +
+              '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' + TSR_BADGE + speedSignSvg(36) + '</div>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -259,6 +277,7 @@ angular.module('beamng.apps')
               '<text x="18" y="18.6" text-anchor="middle" dominant-baseline="central" ng-attr-fill="{{ limitSvgText }}" ' +
                 'font-family="Overpass, sans-serif" font-size="13.5" font-weight="800">{{ limitBadgeText || "--" }}</text>' +
             '</svg>' +
+            TSR_BADGE +
 
             '<div style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;">' +
               '<div ng-if="nav.active" ng-style="bannerStyle" style="width:34px;height:34px;border-radius:var(--bng-corners-1,4px);display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0;">' +
@@ -281,6 +300,14 @@ angular.module('beamng.apps')
               '<div style="font-size:13px;font-weight:800;color:var(--bng-orange-b400,#ff6600);">{{ nav.active ? etaText : speedText }}</div>' +
               '<div style="font-size:10.5px;font-weight:600;color:var(--bng-cool-gray-300,#b4b8c2);">{{ nav.active ? remText : "CRUISE" }}</div>' +
             '</div>' +
+          '</div>' +
+          '<div ng-if="tripDistText || cameraAlertText" style="display:flex;align-items:center;gap:6px;padding:3px 10px;background:rgba(0,0,0,0.28);border-top:1px solid rgba(255,255,255,0.09);font-size:10.5px;color:var(--bng-cool-gray-300,#b4b8c2);' + NUM + '">' +
+            '<span ng-if="tripDistText" style="font-weight:700;color:var(--bng-off-white,#f0f0f0);">Trip A {{ tripDistText }}</span>' +
+            '<span ng-if="tripDistText" style="opacity:0.4;">&middot;</span>' +
+            '<span ng-if="tripAvg">{{ tripAvg }}</span>' +
+            '<span ng-if="rangeText" style="opacity:0.4;">&middot;</span>' +
+            '<span ng-if="rangeText">{{ rangeText }}</span>' +
+            '<span ng-if="cameraAlertText" style="margin-left:auto;color:var(--bng-orange-b400,#ff6600);font-weight:700;">{{ cameraAlertText }}</span>' +
           '</div>' +
         '</div>' +
 
@@ -309,6 +336,14 @@ angular.module('beamng.apps')
       scope.limitSvgFill = '#262b33'
       scope.limitSvgStroke = '#48515e'
       scope.limitSvgText = '#9aa2b0'
+      scope.tsrLabel = ''
+      scope.tsrKind = ''
+      scope.overspeed = false
+      scope.cameraAlertText = ''
+      scope.tripDistText = ''
+      scope.tripInstant = ''
+      scope.tripAvg = ''
+      scope.rangeText = ''
       scope.bannerStyle = { background: '#14532d' }
       scope.dockBannerStyle = { background: '#14532d', width: '236px' }
       scope.subBannerStyle = { background: '#0e3c20' }
@@ -733,6 +768,34 @@ angular.module('beamng.apps')
           scope.limitSvgStroke = '#48515e'
           scope.limitSvgText = '#9aa2b0'
         }
+
+        // TSR sign + overspeed, upcoming camera, trip A computer
+        var tsrState = nav.tsr || null
+        var sign = tsrState && tsrState.sign ? tsrState.sign : null
+        scope.tsrKind = sign ? (sign.kind || '') : ''
+        scope.tsrLabel = sign
+          ? (sign.unlimited ? 'Autobahn ∞' : (sign.label != null ? String(sign.label) : ''))
+          : ''
+        scope.overspeed = !!(tsrState && tsrState.overspeed && tsrState.overspeed.alert)
+
+        var ca = nav.cameraAlert || null
+        if (ca && ca.dist != null) {
+          var caDist = Math.round((Number(ca.dist) || 0) / 25) * 25
+          scope.cameraAlertText = (ca.kind === 'roadworks' ? 'Baustelle' : 'Blitzer') + ' ' + caDist + ' m'
+        } else {
+          scope.cameraAlertText = ''
+        }
+
+        var trip = nav.trip || null
+        var evKind = !!(trip && trip.kind === 'ev')
+        var consumptionUnit = evKind ? ' kWh/100km' : ' L/100km'
+        var inst = trip ? Number(trip.instant) || 0 : 0
+        scope.tripInstant = inst > 0 ? inst.toFixed(1) + consumptionUnit : '--' + consumptionUnit
+        var avg = trip ? Number(trip.avg) || 0 : 0
+        scope.tripAvg = avg > 0 ? avg.toFixed(1) + consumptionUnit : '--' + consumptionUnit
+        var tripDist = trip && trip.a ? Number(trip.a.distKm) || 0 : 0
+        scope.tripDistText = tripDist.toFixed(1) + ' km'
+        scope.rangeText = (trip && trip.rangeKm != null) ? 'Range ' + Math.round(Number(trip.rangeKm) || 0) + ' km' : ''
 
         var seq = Number(nav.chimeSeq) || 0
         if (lastChimeSeq >= 0 && seq > lastChimeSeq && nav.chimeEnabled) {

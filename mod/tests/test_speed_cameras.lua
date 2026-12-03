@@ -222,6 +222,35 @@ do
   beamngEarth_api = origApi
 end
 
+-- 12. Directional upcoming camera / roadworks alert (read-only, does not enforce)
+do
+  speedCameras.clear()
+  speedCameras.onRows('g:alert', {
+    { 'cam_near', 0, 100, 50, 0, 3.0, 50, 0, 0, 0, 1, 0 },
+    { 'cam_far', 0, 300, 50, 0, 3.0, 70, 0, 0, 0, 1, 0 },
+  })
+  -- Player at the origin facing north (+y): both gates are aligned, the near one wins.
+  local ahead = speedCameras.upcomingAlert(0, 0, 0, 1, 600)
+  T.check(ahead and ahead.kind == 'camera' and ahead.limit == 50
+    and math.abs(ahead.dist - 100) < 1e-6 and ahead.x == 0 and ahead.y == 100,
+    'upcomingAlert returns the nearest aligned camera ahead with dist & limit')
+
+  speedCameras.clear()
+  speedCameras.onRows('g:alert', { { 'cam_near', 0, 100, 50, 0, 3.0, 50, 0, 0, 0, 1, 0 } })
+  T.check(speedCameras.upcomingAlert(0, 200, 0, 1, 600) == nil, 'upcomingAlert ignores a gate behind')
+  speedCameras.clear()
+  speedCameras.onRows('g:alert', { { 'cam_side', 100, 0, 50, 0, 3.0, 50, 0, 0, 0, 1, 0 } })
+  T.check(speedCameras.upcomingAlert(0, 0, 0, 1, 600) == nil, 'upcomingAlert ignores a misaligned gate (>25 deg)')
+
+  speedCameras.clear()
+  speedCameras.onRoadworks('g:rwalert', { { 'rw_alert', 0, 120, 0, 200, 4.0, 30 } })
+  local rw = speedCameras.upcomingAlert(0, 0, 0, 1, 600)
+  T.check(rw and rw.kind == 'roadworks' and rw.limit == 30
+    and math.abs(rw.dist - 120) < 1e-6 and rw.x == 0 and rw.y == 120,
+    'upcomingAlert returns the roadworks zone start with kind roadworks')
+  speedCameras.clear()
+end
+
 settings.set('expDeStreetImmersion', false)
 speedCameras.clear()
 T.done('test_speed_cameras')
