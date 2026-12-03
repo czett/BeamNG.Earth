@@ -110,6 +110,8 @@ M.LIGHT = { range = 36, inner = 50, outer = 130, brightness = 8.0, color = '1 0.
 
 M.HIGH_MAST = { range = 70, inner = 70, outer = 150, brightness = 12.0, color = '1 0.82 0.60 1', drop = 0.12, tilt = 0 }
 M.LANTERN = { range = 20, inner = 65, outer = 150, brightness = 4.0, color = '1 0.68 0.12 1', drop = 0.12, tilt = 0 }
+-- Warm-amber (~2400K) overhead tunnel light fixtures, active 24/7 inside tunnel=yes bores.
+M.TUNNEL_LIGHT = { range = 28, inner = 60, outer = 145, brightness = 6.5, color = '1 0.68 0.24 1', drop = 0.08, tilt = 0 }
 
 local lastCheck = -1e9
 local shown = {}         -- material name -> the factor and nits set (set again only when they change)
@@ -134,6 +136,7 @@ M.night = nil            -- the state applied (nil: none yet)
 M.duskOrNight = nil      -- true when sun elevation indicates dusk or night (street lamps active)
 M.errors = 0
 local lenses = {}        -- road tile key -> { {x, y, z}, ... }
+local tunnelLights = {}  -- road tile key -> { {x, y, z, yaw, false, false, true, range, brightness, color}, ... }
 -- other lights' places: name -> function returning { {x, y, z}, ... } (gasstations.lua: the pump islands under their canopy)
 M.providers = {}
 local pool = {}          -- { id, at (lens table or nil) }
@@ -254,9 +257,35 @@ end
 
 function M.dropKey(key) lenses[key] = nil end
 
+-- Warm-amber overhead tunnel light descriptors (roads.lua `data.deTunnelLights`).
+function M.onTunnelLights(key, items)
+  if type(items) ~= 'table' then tunnelLights[key] = nil; return end
+  local out = {}
+  for _, it in ipairs(items) do
+    if type(it) == 'table' then
+      local x = tonumber(it[1] or it.x)
+      local y = tonumber(it[2] or it.y)
+      local z = tonumber(it[3] or it.z)
+      if x and y and z then
+        local yaw = tonumber(it[4] or it.yaw)
+        local range = tonumber(it[5] or it.range) or M.TUNNEL_LIGHT.range
+        local bright = tonumber(it[6] or it.brightness) or M.TUNNEL_LIGHT.brightness
+        local color = tostring(it[7] or it.color or M.TUNNEL_LIGHT.color)
+        out[#out + 1] = { x, y, z, yaw, false, false, true, range, bright, color }
+      end
+    end
+  end
+  tunnelLights[key] = #out > 0 and out or nil
+end
+
+function M.dropTunnelLights(key) tunnelLights[key] = nil end
+
 -- Origin rebase (core.lua finishRebase): p_new = R*p + t.
 function M.transform(xf)
   for _, list in pairs(lenses) do
+    for _, l in ipairs(list) do l[1], l[2], l[3] = xf:apply(l[1], l[2], l[3]) end
+  end
+  for _, list in pairs(tunnelLights) do
     for _, l in ipairs(list) do l[1], l[2], l[3] = xf:apply(l[1], l[2], l[3]) end
   end
   for _, e in ipairs(pool) do e.at = nil end           -- (placed again at the next step)
@@ -264,10 +293,12 @@ end
 
 -- Pure: the n nearest lenses (and providers' places) to (x, y) within r (their tables, nearest first). With a heading
 -- (fx, fy) (unit): those within `around` all round, the others only within VIEW_COS of it.
-function M.nearest(x, y, r, n, fx, fy, around)
+function M.nearest(x, y, r, n, fx, fy, around, includeStreet, includeTunnel)
   local cand, r2 = {}, r * r
   local limit = math.max(0, math.floor(n))
   if limit == 0 then return cand end
+  local wantStreet = (includeStreet ~= false)
+  local wantTunnel = (includeTunnel ~= false)
   local a2 = (around or r) ^ 2
   local function consider(l)
     local dx, dy = l[1] - x, l[2] - y
@@ -297,12 +328,19 @@ function M.nearest(x, y, r, n, fx, fy, around)
       end
     end
   end
-  for _, list in pairs(lenses) do
-    for _, l in ipairs(list) do consider(l) end
+  if wantStreet then
+    for _, list in pairs(lenses) do
+      for _, l in ipairs(list) do consider(l) end
+    end
+    for _, fn in pairs(M.providers) do
+      local ok, pts = pcall(fn)
+      if ok and type(pts) == 'table' then for _, l in ipairs(pts) do consider(l) end end
+    end
   end
-  for _, fn in pairs(M.providers) do
-    local ok, pts = pcall(fn)
-    if ok and type(pts) == 'table' then for _, l in ipairs(pts) do consider(l) end end
+  if wantTunnel then
+    for _, list in pairs(tunnelLights) do
+      for _, l in ipairs(list) do consider(l) end
+    end
   end
   table.sort(cand, function(a, b) return a[2] < b[2] end)
   local out = {}
@@ -331,17 +369,17 @@ local function place(e, l)
   local o = scenetree.findObjectById(e.id)
   if not o then return end
   if l then
-    local L = l[6] and M.HIGH_MAST or l[5] and M.LANTERN or M.LIGHT
-    -- Reapply on reuse: a light previously serving a lantern can serve a stock lamp.
-    if e.profile ~= L then
-      for field, value in pairs({ range = L.range, innerAngle = L.inner, outerAngle = L.outer,
-                                  brightness = L.brightness, color = L.color }) do
+    local L = l[7] and M.TUNNEL_LIGHT or l[6] and M.HIGH_MAST or l[5] and M.LANTERN or M.LIGHT
+    -- Reapply on reuse: a light previously serving a lantern can serve a stock lamp or tunnel fixture.
+    if e.profile ~= L or l[7] then
+      for field, value in pairs({ range = l[8] or L.range, innerAngle = L.inner, outerAngle = L.outer,
+                                  brightness = l[9] or L.brightness, color = l[10] or L.color }) do
         o:setField(field, 0, tostring(value))
       end
       e.profile = L
     end
     if l[4] then                                        -- (its forward, local y: down, tilted toward the road)
-      local a, t = math.rad(l[4]), math.rad(L.tilt)
+      local a, t = math.rad(l[4]), math.rad(L.tilt or 0)
       local c, s = math.cos(a), math.sin(a)
       local q = quatFromDir(vec3(c * math.sin(t), s * math.sin(t), -math.cos(t)), vec3(c, s, 0))
       o:setPosRot(l[1], l[2], l[3] - L.drop, q.x, q.y, q.z, q.w)
@@ -356,8 +394,8 @@ local function place(e, l)
   e.at = l
 end
 
-local function stepLights(night)
-  if not night then
+local function stepLights(streetOn, tunnelOn)
+  if not streetOn and not tunnelOn then
     for _, e in ipairs(pool) do if e.at then place(e, nil) end end
     return
   end
@@ -372,7 +410,7 @@ local function stepLights(night)
   local cap = math.min(math.max(0, math.floor(M.LIGHTS_MAX)), M.HARD_LIGHTS_CAP)
   local reach = math.min(M.NEAR_M, M.STREET_LAMP_MAX_M)
   local around = math.min(M.AROUND_M or reach, reach)
-  local want = M.nearest(cx, cy, reach, cap, fx, fy, around)
+  local want = M.nearest(cx, cy, reach, cap, fx, fy, around, streetOn, tunnelOn)
   local made = 0
   while #pool < #want and made < M.MAKE_PER_STEP do
     local id = newLight()
@@ -413,9 +451,11 @@ function M.update()
       apply(false, nil, scale)
     end
   end
-  if now - lastLights >= M.LIGHTS_S and (M.duskOrNight or M.night or #pool > 0) then
+  local streetOn = (M.duskOrNight == true or M.night == true)
+  local tunnelOn = next(tunnelLights) ~= nil
+  if now - lastLights >= M.LIGHTS_S and (streetOn or tunnelOn or #pool > 0) then
     lastLights = now
-    local ok = pcall(stepLights, M.duskOrNight == true or M.night == true)
+    local ok = pcall(stepLights, streetOn, tunnelOn)
     if not ok then M.errors = M.errors + 1 end
   end
 end
@@ -427,14 +467,15 @@ function M.reset()
     local o = scenetree.findObjectById(e.id)
     if o then o:delete() end
   end
-  pool, lenses = {}, {}
+  pool, lenses, tunnelLights = {}, {}, {}
 end
 
 function M.status()
-  local on, n = 0, 0
+  local on, n, tn = 0, 0, 0
   for _, e in ipairs(pool) do if e.at then on = on + 1 end end
   for _, list in pairs(lenses) do n = n + #list end
-  return { night = M.night, step = M.nightStep, errors = M.errors, lights = #pool, lit = on, lenses = n }
+  for _, list in pairs(tunnelLights) do tn = tn + #list end
+  return { night = M.night, step = M.nightStep, errors = M.errors, lights = #pool, lit = on, lenses = n, tunnelLights = tn }
 end
 
 return M

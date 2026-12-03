@@ -691,8 +691,10 @@ def encode_streets_and_furniture_mesh(
     ground=None,
     rl_plan=None,
     te_plan=None,
+    bt_plan=None,
 ) -> bytes | None:
     """Encode batched `destreets.cdae` containing street signs + German transit stops, parking, landmarks & micro-props."""
+    from . import bridges_tunnels_de
     from . import furniture_de
     from . import landmarks_de
     from . import parking_de
@@ -704,7 +706,8 @@ def encode_streets_and_furniture_mesh(
     has_lm = lm_plan is not None and lm_plan.has_any
     has_rl = rl_plan is not None and rl_plan.has_any
     has_te = te_plan is not None and te_plan.has_any
-    if (not posts and not has_furn and not has_park and not has_lm and not has_rl and not has_te) or not atlas_mat or not uv_map:
+    has_bt = bt_plan is not None and bt_plan.has_any
+    if (not posts and not has_furn and not has_park and not has_lm and not has_rl and not has_te and not has_bt) or not atlas_mat or not uv_map:
         return None
     mats = [METAL_MATERIAL, atlas_mat] + ([fuel_mat] if fuel_mat else [])
     fuel_mat_idx = 2 if fuel_mat else None
@@ -760,6 +763,8 @@ def encode_streets_and_furniture_mesh(
         rail_and_landmarks.bake(mb, rl_plan, ground, uv_map=uv_map)
     if has_te:
         town_edge_de.bake(mb, te_plan, ground, uv_map=uv_map)
+    if has_bt:
+        bridges_tunnels_de.bake(mb, bt_plan, ground, uv_map=uv_map)
 
     if mb.empty():
         return None
@@ -777,6 +782,8 @@ def encode_streets_and_furniture_mesh(
             rail_and_landmarks.bake(macro_mb, rl_plan, ground, uv_map=uv_map)
         if has_te:
             town_edge_de.bake(macro_mb, te_plan, ground, uv_map=uv_map)
+        if has_bt:
+            bridges_tunnels_de.bake(macro_mb, bt_plan, ground, uv_map=uv_map)
         if not macro_mb.empty() and len(macro_mb.tris) < len(mb.tris):
             r_macro = macro_mb.bounding_radius()
             lod_px = max(180.0, min(5000.0, 3500.0 * r_macro / 160.0))

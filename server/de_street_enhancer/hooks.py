@@ -4,6 +4,7 @@ import logging
 import math
 import numpy as np
 
+from . import bridges_tunnels_de
 from . import classifier
 from . import furniture_de
 from . import landmarks_de
@@ -312,16 +313,23 @@ def build_streets_and_yards(
         if te_plan.prop_rows and isinstance(props, list):
             props.extend(list(r) for r in te_plan.prop_rows)
 
+        bt_plan = bridges_tunnels_de.plan_bridges_and_tunnels(
+            md, frame, box, near_roads, ground=ground, level=level, fast_pass=fast_pass, existing_props=props
+        )
+        if bt_plan.prop_rows and isinstance(props, list):
+            props.extend(list(r) for r in bt_plan.prop_rows)
+
         has_lm = lm_plan is not None and lm_plan.has_any
         has_rl = rl_plan is not None and rl_plan.has_any
         has_te = te_plan is not None and te_plan.has_any
-        if posts or furn_plan.has_any or park_plan.has_any or has_lm or has_rl or has_te:
+        has_bt = bt_plan is not None and bt_plan.has_any
+        if posts or furn_plan.has_any or park_plan.has_any or has_lm or has_rl or has_te or has_bt:
             entries: list[tuple[str, object]] = [
                 (f"street|{variant}|{name}", ("street", name, variant))
                 for p in posts
                 for name, _d, _z, variant in p.blades
             ]
-            if furn_plan.has_any or has_lm or has_rl or has_te:
+            if furn_plan.has_any or has_lm or has_rl or has_te or has_bt:
                 entries.append((furniture_de.FURNITURE_SWATCH_KEY, ("swatch", None, None)))
             if furn_plan.has_any:
                 for stop in furn_plan.bus_stops:
@@ -330,6 +338,8 @@ def build_streets_and_yards(
                 entries.append((parking_de.PARKING_SWATCH_KEY, ("park_swatch", None, None)))
             if has_rl:
                 entries.extend(rail_and_landmarks.get_sign_entries(rl_plan))
+            if has_bt:
+                entries.extend(bridges_tunnels_de.get_sign_entries(bt_plan))
 
             fuel_entries: list[tuple[str, object]] = [
                 (
@@ -351,6 +361,8 @@ def build_streets_and_yards(
                     return texture_atlas.render_fuel_pylon(a.brand_key, a.brand_label, a.e10, a.e5, a.diesel)
                 if kind in ("railstation", "de265"):
                     return rail_and_landmarks.render_sign_slot(item)
+                if kind == "de327":
+                    return bridges_tunnels_de.render_sign_slot(item)
                 return texture_atlas.render_street_plate(a, variant=b)
 
             mat_name, _dds, vfs_tex, uv_map, _img = texture_atlas.pack_atlas(
@@ -390,6 +402,7 @@ def build_streets_and_yards(
                     ground=ground,
                     rl_plan=rl_plan,
                     te_plan=te_plan,
+                    bt_plan=bt_plan,
                 )
                 if street_blob is not None:
                     street_face = {mat_name: {"texture": vfs_tex, "emissive": False}}
@@ -598,3 +611,25 @@ def build_calming_and_turning(
             md, frame, box, near_roads, ground=ground, cells=cells, level=level, fast_pass=fast_pass
         ),
     }
+
+
+def build_bridges_and_tunnels(
+    md,
+    frame,
+    tx,
+    ty,
+    box: tuple[float, float, float, float],
+    near_roads: list,
+    ground=None,
+    de_detail=None,
+) -> dict[str, list]:
+    """Build German bridge railings/abutments/piers and tunnel portals/DE:327/lights descriptors."""
+    import de_enhancer
+
+    if not near_roads and md is None:
+        return {"railings": [], "abutments": [], "piers": [], "portals": [], "tunnel_lights": []}
+    level, fast_pass = de_enhancer.normalize_detail(de_detail)
+    plan = bridges_tunnels_de.plan_bridges_and_tunnels(
+        md, frame, box, near_roads, ground=ground, level=level, fast_pass=fast_pass
+    )
+    return bridges_tunnels_de.bridge_descriptors(plan)

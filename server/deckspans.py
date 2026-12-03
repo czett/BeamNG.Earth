@@ -249,6 +249,44 @@ def line_dist(xy, x, y):
     return float(np.min(dnp.hypot(a[:, 0] + t * ab[:, 0] - x, a[:, 1] + t * ab[:, 1] - y)))
 
 
+def bridge_metadata(xy, abut_bits=0, bkind=0, joints=()):
+    """Return procedural pier, abutment, and railing style metadata for a bridge span polyline `xy` (k, 2)."""
+    arr = np.asarray(xy, dtype=np.float64)
+    if arr.ndim != 2 or len(arr) < 2:
+        return {"piers": [], "abutments": [], "railing_style": "steel", "length_m": 0.0}
+    seg = dnp.hypot(np.diff(arr[:, 0]), np.diff(arr[:, 1]))
+    cum = np.r_[0.0, np.cumsum(seg)]
+    total = float(cum[-1])
+    piers = []
+    for u in joints or ():
+        u_f = float(u)
+        if u_f <= 0.0 or u_f >= total:
+            continue
+        idx = int(np.searchsorted(cum, u_f, side="right")) - 1
+        idx = max(0, min(len(arr) - 2, idx))
+        s0, s1 = float(cum[idx]), float(cum[idx + 1])
+        t = (u_f - s0) / max(s1 - s0, 1e-6)
+        p = arr[idx] + (arr[idx + 1] - arr[idx]) * t
+        dv = arr[idx + 1] - arr[idx]
+        yaw = round(math.degrees(dmath.atan2(float(dv[1]), float(dv[0]))) % 360.0, 1)
+        piers.append({"x": round(float(p[0]), 2), "y": round(float(p[1]), 2), "u": round(u_f, 1), "yaw": yaw})
+    abutments = []
+    if int(abut_bits) & 1:
+        dv = arr[1] - arr[0]
+        yaw = round(math.degrees(dmath.atan2(float(dv[1]), float(dv[0]))) % 360.0, 1)
+        abutments.append({"x": round(float(arr[0, 0]), 2), "y": round(float(arr[0, 1]), 2), "yaw": yaw, "is_start": True})
+    if int(abut_bits) & 2:
+        dv = arr[-2] - arr[-1]
+        yaw = round(math.degrees(dmath.atan2(float(dv[1]), float(dv[0]))) % 360.0, 1)
+        abutments.append({"x": round(float(arr[-1, 0]), 2), "y": round(float(arr[-1, 1]), 2), "yaw": yaw, "is_start": False})
+    return {
+        "piers": piers,
+        "abutments": abutments,
+        "railing_style": "concrete" if int(bkind) == 1 else "steel",
+        "length_m": round(total, 1),
+    }
+
+
 def message(aid, x, y, pieces, radius=RADIUS_M):
     """The deck_spans message for the car at (x, y) of anchor aid from the pieces [(fid, xy)] round it: the chains
     that come within radius, nearest first (MAX_SPANS of them), coordinates rounded to 0.1 m."""

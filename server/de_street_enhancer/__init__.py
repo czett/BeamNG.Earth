@@ -236,6 +236,7 @@ def put_cached_tile(
 __all__ = [
     "PACKAGE_VERSION",
     "TileDiskCache",
+    "bridges_tunnels_de",
     "compute_tile_content_hash",
     "enabled",
     "get_cached_tile",
