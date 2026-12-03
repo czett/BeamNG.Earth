@@ -27,6 +27,66 @@ local M = {}
 M._deEnh = require('beamngEarth/deEnhancer')
 M._speedCameras = require('beamngEarth/speedCameras')
 
+-- Strict two-tier visibility & spatial-hash eviction (Phase C3):
+--   - Micro-props (street signs, shop fascias, hedges, fences, guide posts, catenary masts, benches, bollards)
+--     capped and spatially evicted beyond MAX_MICRO_PROP_M (420 m).
+--   - Skyline landmarks (church bells/steeples, wind turbines, power pylons, telecom masts) retained to MAX_SKYLINE_M (2,500 m).
+M.MAX_MICRO_PROP_M = 420
+M.MAX_SKYLINE_M = 2500
+M.MICRO_GRID_M = 128
+
+local microGrid = {}          -- cellKey -> { [tileKey] = true }
+local tileMicroCells = {}     -- tileKey -> { cellKey, ... }
+local activeMicroTiles = {}   -- tileKey -> true (only tiles within MAX_MICRO_PROP_M)
+local evictedMicroTiles = {}  -- tileKey -> true (evicted from per-frame iteration)
+
+local function microUnindex(key)
+  local cells = tileMicroCells[key]
+  if cells then
+    for _, ck in ipairs(cells) do
+      local bucket = microGrid[ck]
+      if bucket then
+        bucket[key] = nil
+        if next(bucket) == nil then microGrid[ck] = nil end
+      end
+    end
+    tileMicroCells[key] = nil
+  end
+  activeMicroTiles[key] = nil
+  evictedMicroTiles[key] = nil
+end
+
+function M.registerMicroTile(key, cx, cy, half)
+  microUnindex(key)
+  if not cx or not cy then return end
+  local h = half or ((M.TILE_M or 256) * 0.5)
+  local g = M.MICRO_GRID_M
+  local x0, x1 = math.floor((cx - h) / g), math.floor((cx + h - 1e-6) / g)
+  local y0, y1 = math.floor((cy - h) / g), math.floor((cy + h - 1e-6) / g)
+  local cells = {}
+  for gx = x0, x1 do
+    for gy = y0, y1 do
+      local ck = gx .. '_' .. gy
+      local bucket = microGrid[ck]
+      if not bucket then bucket = {}; microGrid[ck] = bucket end
+      bucket[key] = true
+      cells[#cells + 1] = ck
+    end
+  end
+  tileMicroCells[key] = cells
+  activeMicroTiles[key] = true
+end
+
+function M.activeMicroTileCount()
+  local n = 0
+  for _ in pairs(activeMicroTiles) do n = n + 1 end
+  return n
+end
+
+function M.isMicroTileVisible(key)
+  return activeMicroTiles[key] == true
+end
+
 M.MATERIAL_FILES = { '/levels/west_coast_usa/art/road/main.materials.json',
   '/levels/beamng_earth/art/shapes/beamngEarth/fr_traffic/main.materials.json',
   '/levels/beamng_earth/art/shapes/beamngEarth/de_autobahn/de_autobahn.materials.json',   -- the German Autobahn signs (deautobahn)
@@ -282,6 +342,113 @@ local function buildingsGroup()
 end
 
 -- Objects of a previous Lua state deleted. Returns how many.
+function M.evictMicroTiles(px, py)
+  if not px or not py then return 0, 0 end
+  local deEnh = M._deEnh
+  local deOn = deEnh and deEnh.isEnabled and deEnh.isEnabled()
+  local halfTile = (M.TILE_M or 256) * 0.5
+  local maxR = M.MAX_MICRO_PROP_M + halfTile
+  local maxR2 = maxR * maxR
+  local evicted, activated = 0, 0
+
+  -- 1) Evict active micro-tiles beyond MAX_MICRO_PROP_M + halfTile
+  local toEvict = nil
+  for key in pairs(activeMicroTiles) do
+    local t = tiles[key]
+    if not t or not t.cx then
+      toEvict = toEvict or {}
+      toEvict[#toEvict + 1] = key
+    else
+      local dx, dy = px - t.cx, py - t.cy
+      local d2 = dx * dx + dy * dy
+      if d2 > maxR2 then
+        for _, w in ipairs({ 'destreets', 'deshops' }) do
+          local id = t[w]
+          if id then
+            local hk = '_' .. w .. 'Hidden'
+            if t[hk] ~= true then
+              local o = scenetree.findObjectById(id)
+              if o then o:setHidden(true) end
+              t[hk] = true
+            end
+          end
+        end
+        toEvict = toEvict or {}
+        toEvict[#toEvict + 1] = key
+      elseif deOn then
+        for _, w in ipairs({ 'destreets', 'deshops' }) do
+          local id = t[w]
+          if id then
+            local lim = math.min(deEnh.cullDistance(w) or 160, M.MAX_MICRO_PROP_M) + halfTile
+            local hide = d2 > lim * lim
+            local hk = '_' .. w .. 'Hidden'
+            if t[hk] ~= hide then
+              local o = scenetree.findObjectById(id)
+              if o then o:setHidden(hide) end
+              t[hk] = hide
+            end
+          end
+        end
+      end
+    end
+  end
+  if toEvict then
+    for _, key in ipairs(toEvict) do
+      activeMicroTiles[key] = nil
+      if tiles[key] then evictedMicroTiles[key] = true end
+      evicted = evicted + 1
+    end
+  end
+
+  -- 2) Re-activate evicted micro-tiles in spatial-hash cells within MAX_MICRO_PROP_M
+  if next(evictedMicroTiles) ~= nil then
+    local g = M.MICRO_GRID_M
+    local reach = maxR
+    local gx0, gx1 = math.floor((px - reach) / g), math.floor((px + reach) / g)
+    local gy0, gy1 = math.floor((py - reach) / g), math.floor((py + reach) / g)
+    for gx = gx0, gx1 do
+      for gy = gy0, gy1 do
+        local bucket = microGrid[gx .. '_' .. gy]
+        if bucket then
+          for key in pairs(bucket) do
+            if evictedMicroTiles[key] then
+              local t = tiles[key]
+              if t and t.cx then
+                local dx, dy = px - t.cx, py - t.cy
+                local d2 = dx * dx + dy * dy
+                if d2 <= maxR2 then
+                  evictedMicroTiles[key] = nil
+                  activeMicroTiles[key] = true
+                  activated = activated + 1
+                  if deOn then
+                    for _, w in ipairs({ 'destreets', 'deshops' }) do
+                      local id = t[w]
+                      if id then
+                        local lim = math.min(deEnh.cullDistance(w) or 160, M.MAX_MICRO_PROP_M) + halfTile
+                        local hide = d2 > lim * lim
+                        local hk = '_' .. w .. 'Hidden'
+                        if t[hk] ~= hide then
+                          local o = scenetree.findObjectById(id)
+                          if o then o:setHidden(hide) end
+                          t[hk] = hide
+                        end
+                      end
+                    end
+                  end
+                end
+              else
+                evictedMicroTiles[key] = nil
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  return evicted, activated
+end
+
 function M.sweep()
   if not scenetree.MissionGroup then return 0 end
   local n = 0
@@ -561,6 +728,7 @@ local function dropTile(key)
   if t.busStops then require('beamngEarth/navgraph').dropBusStops(key) end
   if t.deliveryPoints then require('beamngEarth/navgraph').dropDeliveryPoints(key) end
   sea.release(t.waterguard)
+  microUnindex(key)
   tiles[key] = nil
 end
 
@@ -784,24 +952,12 @@ local function updateCollideRange()
       end
       t.cq = nil
     end
-    if deOn and pos and t.cx and (t.destreets or t.deshops) then
-      local dx, dy = pos.x - t.cx, pos.y - t.cy
-      local d2 = dx * dx + dy * dy
-      local halfTile = (M.TILE_M or 256) * 0.5
-      for _, w in ipairs({ 'destreets', 'deshops' }) do
-        local id = t[w]
-        if id then
-          local lim = (deEnh.cullDistance(w) or 160) + halfTile
-          local hide = d2 > lim * lim
-          local hk = '_' .. w .. 'Hidden'
-          if t[hk] ~= hide then
-            local o = scenetree.findObjectById(id)
-            if o then o:setHidden(hide) end
-            t[hk] = hide
-          end
-        end
-      end
+    if deOn and pos and t.cx and (t.destreets or t.deshops) and not tileMicroCells[key] then
+      M.registerMicroTile(key, t.cx, t.cy, (M.TILE_M or 256) * 0.5)
     end
+  end
+  if pos and (next(activeMicroTiles) ~= nil or next(evictedMicroTiles) ~= nil) then
+    M.evictMicroTiles(pos.x, pos.y)
   end
   if dropped and #newColliders > 0 then
     local keep = {}
@@ -4105,6 +4261,7 @@ function M.clear()
   deleteQ = {}
   M._deEnh.clearAll()
   walkQ, parked = {}, {}
+  microGrid, tileMicroCells, activeMicroTiles, evictedMicroTiles = {}, {}, {}, {}
   if collisionDirty then be:reloadCollision(); M.collisionRebuilt() end
 end
 
@@ -4137,6 +4294,7 @@ function M.reset()
   held, parked, newColliders, swapQuiet = {}, {}, {}, nil     -- (walkQ entries of objects gone with the level)
   collisionDirty, deletesDirty, dirtyAt, extBoxes, farDeletes = false, false, {}, {}, {}
   behindState.dir, behindState.slowMs, behindState.x = nil, 0, nil
+  microGrid, tileMicroCells, activeMicroTiles, evictedMicroTiles = {}, {}, {}, {}
 end
 
 -- On / off (the settings page, through core.setRoadsEnabled, which asks the server for the tiles

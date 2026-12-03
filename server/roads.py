@@ -13381,13 +13381,63 @@ def sound_boxes(chunks):
     return out + rows.ravel().tolist()
 
 
+FOREST_BATCHED_GROUPS = frozenset({
+    "catmast", "catmast_eu", "catpost", "catpost_eu",
+    "fence", "chainlink", "sub_fence", "fr_fence_hedge", "fr_hedge", "de_hedge",
+    "kantstolpe", "eu_marker_de", "guide_post", "guidepost", "de_guide_post",
+    "crosswalk", "de_crosswalk", "bollard", "de_bollard",
+    "bench", "bench_metal",
+})
+
+
+def is_forest_batched_group(group: str | None) -> bool:
+    """Return True if *group* is a repeating linear/point prop routed through Forest batching."""
+    if not group:
+        return False
+    g = str(group)
+    return (
+        g in FOREST_BATCHED_GROUPS
+        or g.startswith("eu_marker_")
+        or g.startswith("eu_chevron_")
+        or g.startswith("fr_fence_")
+        or g.startswith("de_fence")
+    )
+
+
+def batch_forest_props(props) -> list[list]:
+    """Normalize repeating linear/point prop items into flat Forest rows."""
+    out = []
+    for r in props or ():
+        if isinstance(r, dict):
+            g = r.get("group")
+            if not g:
+                continue
+            out.append([
+                str(g),
+                float(r.get("x", 0.0)),
+                float(r.get("y", 0.0)),
+                float(r.get("z", 0.0)),
+                float(r.get("yaw", 0.0)),
+                float(r.get("scale", 1.0)),
+                float(r.get("height", 1.0)),
+                float(r.get("rank", 0.0)),
+            ])
+        elif isinstance(r, (list, tuple)) and len(r) >= 4:
+            row = list(r)
+            if len(row) < 8:
+                defaults = [0.0, 1.0, 1.0, 0.0]
+                row.extend(defaults[len(row) - 4:])
+            out.append(row)
+    return out
+
+
 def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None, deck_mesh=None, bld=None,
                props=None, wires=None, park=None, tunnel_mesh=None, fuel=None,
                rail_mesh=None, garage_sound=(), wells=(), guardrail_rows=None, custom_entries=None, decals=True,
                bld_none=False, barrier_mesh=None, barrier_chunks=(), turbines=(), signs=None, towns=None,
                walk_ground=None, speed_traps=(), bus_col=None,
                de_streets=None, de_shops=None, de_faces=None, de_speed_cameras=(), de_roadworks=(),
-               de_churches=(), b3dmr_mat_rev=None):
+               de_churches=(), b3dmr_mat_rev=None, forest_props=None):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -13528,9 +13578,11 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
             cdae.write(os.path.join(out_dir, shape), wm[0], wm[1], uvs=wm[2], material=wm[3], tri_materials=wm[4],
                        object_name="wires")
             data["wire"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
-    if props:                       # furniture.place's rows: Forest items (trees.lua), groups by index
-        groups = sorted({r[0] for r in props})
-        data["props"] = {"groups": groups, "items": [[groups.index(r[0])] + r[1:] for r in props]}
+    batched_props = batch_forest_props(props) + batch_forest_props(forest_props)
+    if batched_props:               # furniture.place's rows & repeating linear/point props: Forest items (trees.lua)
+        groups = sorted({r[0] for r in batched_props})
+        g_idx = {g: i for i, g in enumerate(groups)}
+        data["props"] = {"groups": groups, "items": [[g_idx[r[0]]] + r[1:] for r in batched_props]}
         if towns:
             data["townsigns"] = {g: towns[g] for g in groups if g in towns}
     if park:                        # parking.py's spots [x, y, z, heading] for the stock parked cars (parking.lua)
