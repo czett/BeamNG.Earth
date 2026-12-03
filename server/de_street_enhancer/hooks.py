@@ -571,3 +571,30 @@ def build_road_identity(
             md, frame, box, near_roads, ground=ground, level=level, fast_pass=fast_pass
         ),
     }
+
+
+def build_calming_and_turning(
+    md,
+    frame,
+    tx,
+    ty,
+    box: tuple[float, float, float, float],
+    near_roads: list,
+    ground=None,
+    cells=None,
+    de_detail=None,
+) -> dict[str, list[dict]]:
+    """Build German town-entry traffic calming islands and cul-de-sac turning circles."""
+    import de_enhancer
+
+    if not near_roads:
+        return {"calming_islands": [], "turning_circles": []}
+    level, fast_pass = de_enhancer.normalize_detail(de_detail)
+    return {
+        "calming_islands": sto_signs.plan_calming_islands(
+            md, frame, box, near_roads, ground=ground, cells=cells, level=level, fast_pass=fast_pass
+        ),
+        "turning_circles": sto_signs.plan_turning_circles(
+            md, frame, box, near_roads, ground=ground, cells=cells, level=level, fast_pass=fast_pass
+        ),
+    }

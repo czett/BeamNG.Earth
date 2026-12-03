@@ -11801,6 +11801,41 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 walks.append({"disc": {"ring": inner_, "apex": inner_.mean(0), "mat": 7,
                                        "h": roundabouts.SPLIT_CURB_H + roundabouts.SPLIT_CURB_W * 0.015, "dome": 0.0},
                               "fid": "splitter"})
+    if roads:
+        try:
+            import de_enhancer
+            if de_enhancer.enabled() and de_enhancer.in_germany(frame, own_box):
+                from de_street_enhancer import sto_signs as _de_sto
+                _nr_de = [(fid, sp, pts[:, :2]) for fid, sp, pts, _ in roads]
+                for _ci in _de_sto.plan_calming_islands(None, frame, own_box, _nr_de, ground=ground, cells=cells):
+                    out_ = np.asarray(_ci["outline"], dtype=np.float64)
+                    if walks is not None and len(out_) >= 3:
+                        mid_ = offset_polyline(np.vstack([out_[-1:], out_, out_[:2]]), roundabouts.SPLIT_CURB_W / 2)[1:-1]
+                        band_ = simplify(np.vstack([mid_, mid_[:1]]), tol=0.05)
+                        for piece in clip_polyline(band_, *wexact):
+                            run = densify(piece, spacing=2.0)
+                            if len(run) >= 2:
+                                walks.append({"pts": run, "side": 1, "caps": (False, False), "ramps": [],
+                                              "w": roundabouts.SPLIT_CURB_W, "fid": "calming_island",
+                                              "h": roundabouts.SPLIT_CURB_H, "brick": True, "mat": 7})
+                        inner_ = offset_polyline(np.vstack([out_[-1:], out_, out_[:2]]), roundabouts.SPLIT_CURB_W)[1:-1]
+                        if _box_meets(inner_, wexact):
+                            walks.append({"disc": {"ring": inner_, "apex": inner_.mean(0), "mat": 7,
+                                                   "h": roundabouts.SPLIT_CURB_H + roundabouts.SPLIT_CURB_W * 0.015,
+                                                   "dome": 0.0},
+                                          "fid": "calming_island"})
+                    elif len(out_) >= 3:
+                        _ci_look = _corner_look((_ci["x"], _ci["y"]), roads)
+                        chunks.append({"m": _ci_look["m"], "w": 0.0, "tl": _ci_look["tl"], "p": _ci_look["p"],
+                                       "poly": [[round(float(v), 3) for v in q] for q in out_], "n": []})
+                for _tc in _de_sto.plan_turning_circles(None, frame, own_box, _nr_de, ground=ground, cells=cells):
+                    _tc_poly = np.asarray(_tc["poly"], dtype=np.float64)
+                    if len(_tc_poly) >= 3 and _box_meets(_tc_poly, own_box):
+                        _tc_look = _corner_look((_tc["x"], _tc["y"]), roads)
+                        chunks.append({"m": _tc_look["m"], "w": 0.0, "tl": _tc_look["tl"], "p": _tc_look["p"],
+                                       "poly": [[round(float(v), 3) for v in q] for q in _tc_poly], "n": []})
+        except Exception:
+            pass
     cornered = set()                            # road pairs whose sidewalks meet at a curb return
     if walks is not None:
         for (fid, side), cl in jcuts.items():
