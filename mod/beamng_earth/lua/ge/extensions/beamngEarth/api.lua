@@ -695,4 +695,26 @@ function M._reset()
   content = { kinds = nil, box = nil, n = 0, lastAt = -math.huge, lost = false }
 end
 
+------------------------------------------------------------------------------------------
+-- cockpit infotainment (Phase B2): the current TSR sign, trip computer and upcoming camera
+
+-- The traffic-sign-recognition state (tsr.lua: sign, overspeed, chimeSeq), or nil.
+function M.tsr()
+  local m = mod('tsr')
+  return (m and type(m.state) == 'function') and m.state() or nil
+end
+
+-- The Trip A / Trip B computer state (tripComputer.lua), or nil.
+function M.trip()
+  local m = mod('tripComputer')
+  return (m and type(m.state) == 'function') and m.state() or nil
+end
+
+-- The nearest camera gate or roadworks start ahead of (x, y) facing (fx, fy), or nil.
+function M.speedCameraAlert(x, y, fx, fy, maxDist)
+  local m = mod('speedCameras')
+  return (m and type(m.upcomingAlert) == 'function')
+    and m.upcomingAlert(x, y, fx, fy, maxDist) or nil
+end
+
 return M
