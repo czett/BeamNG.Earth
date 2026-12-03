@@ -13466,13 +13466,45 @@ def batch_forest_props(props) -> list[list]:
     return out
 
 
+def tunnel_light_descriptors(chunks, spacing_m=18.0, min_len_m=35.0, height_offset_m=4.85):
+    """Return warm-amber overhead tunnel light descriptors `[x, y, z, yaw_deg, range_m, brightness, color]`
+    for tunnel chunks of length >= `min_len_m`."""
+    out = []
+    for c in chunks or ():
+        if not c.get("tunnel") or c.get("no_tube"):
+            continue
+        pts = np.asarray(c.get("n") or (), dtype=np.float64)
+        if pts.ndim != 2 or len(pts) < 2 or pts.shape[1] < 2:
+            continue
+        seg = dnp.hypot(np.diff(pts[:, 0]), np.diff(pts[:, 1]))
+        cum = np.r_[0.0, np.cumsum(seg)]
+        total = float(cum[-1])
+        if total < float(min_len_m):
+            continue
+        n_lights = max(2, int(math.floor(total / max(float(spacing_m), 4.0))))
+        th = float(c.get("tunnel_h") or height_offset_m)
+        z_off = max(2.5, th - 0.35)
+        for k in range(1, n_lights):
+            s_pos = total * (k / n_lights)
+            idx = int(np.searchsorted(cum, s_pos, side="right")) - 1
+            idx = max(0, min(len(pts) - 2, idx))
+            s0, s1 = float(cum[idx]), float(cum[idx + 1])
+            t = (s_pos - s0) / max(s1 - s0, 1e-6)
+            p = pts[idx] + (pts[idx + 1] - pts[idx]) * t
+            dv = pts[idx + 1, :2] - pts[idx, :2]
+            yaw = round(math.degrees(dmath.atan2(float(dv[1]), float(dv[0]))) % 360.0, 1)
+            pz = float(p[2]) + z_off if len(p) >= 3 else z_off
+            out.append([round(float(p[0]), 2), round(float(p[1]), 2), round(pz, 2), yaw, 28.0, 6.5, "1 0.68 0.24 1"])
+    return out
+
+
 def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None, deck_mesh=None, bld=None,
                props=None, wires=None, park=None, tunnel_mesh=None, fuel=None,
                rail_mesh=None, garage_sound=(), wells=(), guardrail_rows=None, custom_entries=None, decals=True,
                bld_none=False, barrier_mesh=None, barrier_chunks=(), turbines=(), signs=None, towns=None,
                walk_ground=None, speed_traps=(), bus_col=None,
                de_streets=None, de_shops=None, de_faces=None, de_speed_cameras=(), de_roadworks=(),
-               de_churches=(), b3dmr_mat_rev=None, forest_props=None):
+               de_churches=(), de_tunnel_lights=(), de_bridges=(), b3dmr_mat_rev=None, forest_props=None):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -13510,6 +13542,10 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
         data["deRoadworks"] = list(de_roadworks)
     if de_churches:
         data["deChurches"] = list(de_churches)
+    if de_tunnel_lights:
+        data["deTunnelLights"] = list(de_tunnel_lights)
+    if de_bridges:
+        data["deBridges"] = list(de_bridges)
     if road_mesh is not None:
         x0, y0, _, _ = tile_bbox(tx, ty)
         shape = f"road_{aid}_{tx}_{ty}.cdae"

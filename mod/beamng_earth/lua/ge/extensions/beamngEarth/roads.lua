@@ -39,6 +39,17 @@ local microGrid = {}          -- cellKey -> { [tileKey] = true }
 local tileMicroCells = {}     -- tileKey -> { cellKey, ... }
 local activeMicroTiles = {}   -- tileKey -> true (only tiles within MAX_MICRO_PROP_M)
 local evictedMicroTiles = {}  -- tileKey -> true (evicted from per-frame iteration)
+local bridgeDescriptors = {}  -- tileKey -> data.deBridges (railings/abutments/piers/portals)
+
+function M.getBridgeDescriptors(key)
+  return bridgeDescriptors[key]
+end
+
+function M.bridgeDescriptorCount()
+  local n = 0
+  for _ in pairs(bridgeDescriptors) do n = n + 1 end
+  return n
+end
 
 local function microUnindex(key)
   local cells = tileMicroCells[key]
@@ -712,6 +723,8 @@ local function dropTile(key)
   if t.props then require('beamngEarth/trees').dropKey((key:gsub(':', ':p', 1))) end
   if t.guardrails then require('beamngEarth/trees').dropKey((key:gsub(':', ':g', 1))) end
   if t.props then require('beamngEarth/nightlights').dropKey(key) end
+  if t.deTunnelLights then require('beamngEarth/nightlights').dropTunnelLights(key) end
+  if t.deBridges then bridgeDescriptors[key] = nil end
   if t.park then require('beamngEarth/parking').dropKey(key) end
   if t.speedTraps then speedtraps.dropKey(key) end
   if t.deSpeedCameras then M._speedCameras.dropKey(key) end
@@ -2202,6 +2215,14 @@ function M.onTile(msg, currentAnchor, a)
   if type(data.deChurches) == 'table' and data.deChurches[1] then
     require('beamngEarth/ambience').onChurches(key, data.deChurches)
     tiles[key].deChurches = true
+  end
+  if type(data.deTunnelLights) == 'table' and data.deTunnelLights[1] then
+    require('beamngEarth/nightlights').onTunnelLights(key, data.deTunnelLights)
+    tiles[key].deTunnelLights = true
+  end
+  if type(data.deBridges) == 'table' then
+    bridgeDescriptors[key] = data.deBridges
+    tiles[key].deBridges = true
   end
   if type(data.deRailCrossings) == 'table' and data.deRailCrossings[1] then
     require('beamngEarth/ambience').onCrossings(key, data.deRailCrossings)
@@ -4279,7 +4300,7 @@ function M.clear()
   deleteQ = {}
   M._deEnh.clearAll()
   walkQ, parked = {}, {}
-  microGrid, tileMicroCells, activeMicroTiles, evictedMicroTiles = {}, {}, {}, {}
+  microGrid, tileMicroCells, activeMicroTiles, evictedMicroTiles, bridgeDescriptors = {}, {}, {}, {}, {}
   if collisionDirty then be:reloadCollision(); M.collisionRebuilt() end
 end
 
@@ -4312,7 +4333,7 @@ function M.reset()
   held, parked, newColliders, swapQuiet = {}, {}, {}, nil     -- (walkQ entries of objects gone with the level)
   collisionDirty, deletesDirty, dirtyAt, extBoxes, farDeletes = false, false, {}, {}, {}
   behindState.dir, behindState.slowMs, behindState.x = nil, 0, nil
-  microGrid, tileMicroCells, activeMicroTiles, evictedMicroTiles = {}, {}, {}, {}
+  microGrid, tileMicroCells, activeMicroTiles, evictedMicroTiles, bridgeDescriptors = {}, {}, {}, {}, {}
 end
 
 -- On / off (the settings page, through core.setRoadsEnabled, which asks the server for the tiles
