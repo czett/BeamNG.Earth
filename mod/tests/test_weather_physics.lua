@@ -101,6 +101,27 @@ T.check(scaled and scaled.model.staticFrictionCoefficient <= 0.96 and scaled.mod
 local before = calls
 T.check(WP.restore() == true and calls - before >= #WP.GROUND_NAMES, 'restore re-applies the snapshots')
 
+-- engine shape: be.getGroundModel returns { data = <ground_model userdata/table> }, not a bare table
+local wrapped = {}
+be = {
+  setGroundModel = function(_, name, model) wrapped[#wrapped + 1] = { name = name, model = model } end,
+  getGroundModel = function(_, name) return { data = { name = name, staticFrictionCoefficient = 0.96, slidingFrictionCoefficient = 0.67 } } end,
+}
+WP.reset()
+WP.setApplyEnabled(true)
+WP.update(2.0, { tempC = 15, rainMmH = 8, wetness = 0.4 })
+local w = wrapped[#wrapped]
+T.check(w and w.model.staticFrictionCoefficient and w.model.staticFrictionCoefficient <= 0.96,
+  'the { data = model } engine shape is read and scaled')
+
+-- a stale server seed (wetness0 constant between 10-minute reports) must not stop the road drying
+WP.reset()
+WP.setApplyEnabled(false)
+local ds = WP.update(0.5, { tempC = 22, rainMmH = 0, wetness = 0.6, speedKph = 0 })
+for _ = 1, 60 do ds = WP.update(0.5, { tempC = 22, rainMmH = 0, wetness = 0.6, speedKph = 0 }) end
+T.check(ds.wetness < 0.5, 'a stale seed does not floor the wetness for ever')
+WP.setApplyEnabled(true)
+
 -- not available: no writes, counted as skipped
 be = nil
 WP.reset()

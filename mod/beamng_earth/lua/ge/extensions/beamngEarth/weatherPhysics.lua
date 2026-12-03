@@ -23,6 +23,54 @@ local function copyTable(t)
   return out
 end
 
+-- The engine's ground_model fields (core/environment.lua submitGroundModel's knownAttributes).
+local GM_FIELDS = {
+  'name', 'roughnessCoefficient', 'defaultDepth', 'staticFrictionCoefficient', 'slidingFrictionCoefficient',
+  'hydrodynamicFriction', 'stribeckVelocity', 'strength', 'collisiontype', 'fluidDensity',
+  'flowConsistencyIndex', 'flowBehaviorIndex', 'dragAnisotropy', 'skidMarks', 'shearStrength',
+}
+
+-- be:getGroundModel / getGroundModelByID return { data = <ground_model userdata> }; the userdata's
+-- fields are readable directly (core/environment.lua dumpGroundModels) and it is what setGroundModel wants.
+local function rawModel(raw)
+  if type(raw) == 'table' and raw.data ~= nil then return raw.data end
+  if type(raw) == 'table' or type(raw) == 'userdata' then return raw end
+  return nil
+end
+
+local function readFields(raw)
+  local d = rawModel(raw)
+  if not d then return nil end
+  local out = {}
+  for _, f in ipairs(GM_FIELDS) do
+    local ok, v = pcall(function() return d[f] end)
+    if ok and v ~= nil then out[f] = v end
+  end
+  if next(out) == nil and type(d) == 'userdata' then
+    -- older/newer bindings may expose the fields only through as_table()
+    local ok, t = pcall(function() return d:as_table() end)
+    if ok and type(t) == 'table' then
+      for _, f in ipairs(GM_FIELDS) do if t[f] ~= nil then out[f] = t[f] end end
+    end
+  end
+  return next(out) and out or nil
+end
+
+-- Build the model setGroundModel expects: a ground_model userdata when the engine exposes the
+-- constructor (in-game), else a plain table (luajit tests / older builds).
+local function buildModel(fields)
+  if type(ground_model) == 'function' then
+    local ok, gm = pcall(ground_model)
+    if ok and gm ~= nil then
+      for _, f in ipairs(GM_FIELDS) do
+        if fields[f] ~= nil then pcall(function() gm[f] = fields[f] end) end
+      end
+      return gm
+    end
+  end
+  return copyTable(fields)
+end
+
 -- Snapshot every ground model we own: by ID (the engine's authoritative data, hydrated with the
 -- level's groundModels/*.json), with be.getGroundModel as a fallback for tests/older builds.
 local function snapshotGroundModels(be)
@@ -32,16 +80,17 @@ local function snapshotGroundModels(be)
     local n = tonumber(count) or -1
     for i = 0, n do
       local ok, gm = pcall(be.getGroundModelByID, be, i)
-      local data = ok and type(gm) == 'table' and (gm.data or gm) or nil
-      local name = type(data) == 'table' and data.name or nil
-      if type(name) == 'string' then prev[name:upper()] = copyTable(data) end
+      local fields = ok and readFields(gm) or nil
+      local name = fields and fields.name
+      if type(name) == 'string' then prev[name:upper()] = fields end
     end
   end
   if type(be.getGroundModel) == 'function' then
     for _, name in ipairs(M.GROUND_NAMES) do
       if not prev[name] then
-        local ok, data = pcall(be.getGroundModel, be, name)
-        if ok and type(data) == 'table' then prev[name] = copyTable(data) end
+        local ok, raw = pcall(be.getGroundModel, be, name)
+        local fields = ok and readFields(raw) or nil
+        if fields then prev[name] = fields end
       end
     end
   end
@@ -168,10 +217,17 @@ function M.step(state, dt, env)
   local tgtWet = M.wetnessStep(curWet, dt, env.rainMmH, env.tempC, env.windMs)
   local tgtSnow = M.snowCover(env.snowCmH)
   -- Seed from the server's 3-hour history (wetness0/snowCover): joining mid-storm starts wet, not dry.
+  -- Only on the first update or when the history rises, so a stale seed cannot stop the road drying.
   local seedWet = tonumber(env.wetness)
-  if seedWet then tgtWet = math.max(tgtWet, clamp(seedWet, 0, 1)) end
   local seedSnow = tonumber(env.snowCover)
-  if seedSnow then tgtSnow = math.max(tgtSnow, clamp(seedSnow, 0, 1)) end
+  if seedWet then seedWet = clamp(seedWet, 0, 1) end
+  if seedSnow then seedSnow = clamp(seedSnow, 0, 1) end
+  if seedWet and (state.seeded ~= true or seedWet > (tonumber(state.serverWetness) or 0) + 0.1) then
+    tgtWet = math.max(tgtWet, seedWet)
+  end
+  if seedSnow and (state.seeded ~= true or seedSnow > (tonumber(state.serverSnow) or 0) + 0.1) then
+    tgtSnow = math.max(tgtSnow, seedSnow)
+  end
   local newWet = curWet + (tgtWet - curWet) * k
   local newSnow = curSnow + (tgtSnow - curSnow) * k
   local ev = evaluate(env, newWet, newSnow)
@@ -187,6 +243,9 @@ function M.step(state, dt, env)
   new.aquaplane = ev.aquaplane
   new.blackIce = ev.blackIce
   new.warning = ev.warning
+  new.seeded = true
+  if seedWet then new.serverWetness = seedWet end
+  if seedSnow then new.serverSnow = seedSnow end
   new.t = (tonumber(state.t) or 0) + dt
   new.applyT = tonumber(state.applyT) or 0
   return new
@@ -256,7 +315,8 @@ function M.applyGroundModels(state)
       model.slidingFrictionCoefficient = 0.67 * grip
     end
     model.name = model.name or name
-    local ok, err = pcall(be.setGroundModel, be, name, model)
+    local gm = buildModel(model)
+    local ok, err = pcall(be.setGroundModel, be, name, gm)
     if ok then
       any = true
     else
@@ -274,7 +334,7 @@ function M.restore()
   if not (type(be) == 'table' and type(be.setGroundModel) == 'function') then return false end
   if not M._prev then return false end
   for name, prev in pairs(M._prev) do
-    pcall(be.setGroundModel, be, name, prev)
+    pcall(be.setGroundModel, be, name, buildModel(prev))
   end
   M._prev = nil
   return true
