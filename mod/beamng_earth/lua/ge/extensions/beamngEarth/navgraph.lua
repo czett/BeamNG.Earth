@@ -854,6 +854,36 @@ playerForwardHalo = function()
   return 0, nil
 end
 
+local function extendBoxWithForwardHalo(b, hx, hy, haloM)
+  if not b or not haloM or haloM <= 0 then return b end
+  local ex1, ey1, ex2, ey2 = b[1], b[2], b[3], b[4]
+  if hx > 0.1 then ex2 = ex2 + haloM * hx elseif hx < -0.1 then ex1 = ex1 + haloM * hx end
+  if hy > 0.1 then ey2 = ey2 + haloM * hy elseif hy < -0.1 then ey1 = ey1 + haloM * hy end
+  return { ex1, ey1, ex2, ey2 }
+end
+
+local function findCurvedRoadAhead(ax, ay, ahx, ahy, alo, ahi, pz, closestFn, skipJunctionFn)
+  -- Probe multiple distances and lateral offsets along the forward horizon cone so curving rural/secondary
+  -- roads (e.g., B 472 / Kochelstrasse) are found reliably without stranding traffic behind the player.
+  local fracs = { 0.5, 0.75, 0.25, 0.9, 0.15 }
+  local lats = { 0, 25, -25, 55, -55 }
+  local lx, ly = -ahy, ahx
+  for _, lat in ipairs(lats) do
+    for _, frac in ipairs(fracs) do
+      local dist = alo + (ahi - alo) * frac
+      local cx, cy = ax + ahx * dist + lx * lat, ay + ahy * dist + ly * lat
+      local rT = closestFn(cx, cy, pz)
+      if rT and rT.dist <= 35 then
+        local isLink = rT.isLink == true or (type(rT.roadClass) == 'string' and rT.roadClass:sub(-5) == '_link')
+        if not isLink and (not skipJunctionFn or not skipJunctionFn(cx, cy)) then
+          return rT, cx, cy, dist, (lat ~= 0 or frac ~= 0.5)
+        end
+      end
+    end
+  end
+  return nil, nil, nil, nil, false
+end
+
 -- Pure: where a respawned car goes, (x, y, dirX, dirY, min m, max m) for gameplay_traffic.forceTeleport, or nil for
 -- behind the camera: ahead of a player at (px, py) moving (vx, vy) m/s faster than AHEAD_MS, AHEAD_M along the way but
 -- no farther than the block b's edge guard (GUARD_M + a margin) in that direction; nil too when that leaves no room.
@@ -1197,6 +1227,8 @@ local function guard(b, all, lag)
           local fx, fy, fdx, fdy, flo, fhi, fz
           if pp and pu and psp >= M.AHEAD_MS and not all then
             local pdx, pdy = pu.x / psp, pu.y / psp
+            local playerRoad = (map and map.getMap) and closestRoad(pp.x, pp.y, pp.z) or nil
+            local playerOnHwy = (playerRoad ~= nil and playerRoad.highway == true)
             local function tryOncoming()
               if not M.ONCOMING then return false end
               local okO, x, y, ddx, ddy, rz = pcall(M.oncomingSpot, pp.x, pp.y, pdx, pdy, b, M.rules.rightHandDrive,
@@ -1209,30 +1241,46 @@ local function guard(b, all, lag)
             end
             local function tryForwardHwy()
               local hax, hay, hahx, hahy, halo, hahi = M.horizonSpawnWindow(
-                pp.x, pp.y, pdx, pdy, b, cp and cp.x, cp and cp.y, true)
+                pp.x, pp.y, pdx, pdy, b, cp and cp.x, cp and cp.y, playerOnHwy)
               if not hax then return false end
-              local offs = { 0.5, 0.75, 0.25 }
-              local anyRejected = false
-              for _, frac in ipairs(offs) do
-                local dist = halo + (hahi - halo) * frac
-                local cx, cy = hax + hahx * dist, hay + hahy * dist
-                if not M.nearCut(cx, cy, openCuts, 120) then
-                  local tr = map and map.getMap and closestRoad(cx, cy, pp.z) or nil
-                  if tr and M.isValidHighwaySpawnCandidate(tr, hahx, hahy) then
-                    local shx, shy = M.snapRoadTangent(hahx, hahy, tr)
-                    if not M.headingToCut(cx, cy, shx, shy, openCuts, M.highwayCutReach(32, 0)) then
-                      local slo, shi = halo, hahi
-                      if anyRejected then
-                        slo, shi = math.max(halo, dist - 15), math.min(hahi, dist + 15)
+              if playerOnHwy then
+                local offs = { 0.5, 0.75, 0.25 }
+                local anyRejected = false
+                for _, frac in ipairs(offs) do
+                  local dist = halo + (hahi - halo) * frac
+                  local cx, cy = hax + hahx * dist, hay + hahy * dist
+                  if not M.nearCut(cx, cy, openCuts, 120) then
+                    local tr = map and map.getMap and closestRoad(cx, cy, pp.z) or nil
+                    if tr and M.isValidHighwaySpawnCandidate(tr, hahx, hahy) then
+                      local shx, shy = M.snapRoadTangent(hahx, hahy, tr)
+                      if not M.headingToCut(cx, cy, shx, shy, openCuts, M.highwayCutReach(32, 0)) then
+                        local slo, shi = halo, hahi
+                        if anyRejected then
+                          slo, shi = math.max(halo, dist - 15), math.min(hahi, dist + 15)
+                        end
+                        fx, fy, fdx, fdy, flo, fhi, fz = cx - shx * dist, cy - shy * dist, shx, shy, slo, shi, tr.z or pp.z
+                        return true
                       end
-                      fx, fy, fdx, fdy, flo, fhi, fz = cx - shx * dist, cy - shy * dist, shx, shy, slo, shi, tr.z or pp.z
-                      return true
                     end
                   end
+                  anyRejected = true
                 end
-                anyRejected = true
+                return false
+              else
+                if not (map and map.getMap) then return false end
+                local tr, cx, cy, dist, narrowed = findCurvedRoadAhead(
+                  hax, hay, hahx, hahy, halo, hahi, pp.z, closestRoad, nil)
+                if tr then
+                  local shx, shy = M.snapRoadTangent(hahx, hahy, tr)
+                  local slo, shi = halo, hahi
+                  if narrowed then
+                    slo, shi = math.max(halo, dist - 15), math.min(hahi, dist + 15)
+                  end
+                  fx, fy, fdx, fdy, flo, fhi, fz = cx - shx * dist, cy - shy * dist, shx, shy, slo, shi, tr.z or pp.z
+                  return true
+                end
+                return false
               end
-              return false
             end
             if M.ONCOMING then
               oncomingTurn = not oncomingTurn
@@ -3529,7 +3577,12 @@ function M.updateTrafficDirector(dtReal, player, box)
             and M.shouldRecycleBehind(p.x, p.y, px, py, hx, hy) then
           local playerRoad = (map and map.getMap) and closestRoad(px, py, pz) or nil
           local playerOnHwy = (playerRoad ~= nil and playerRoad.highway == true)
-          local ax, ay, ahx, ahy, alo, ahi = M.horizonSpawnWindow(px, py, hx, hy, activeBox, camX, camY, playerOnHwy)
+          local pSp = player and math.sqrt((player.vx or 0) ^ 2 + (player.vy or 0) ^ 2) or 0
+          local hwyActiveBox = playerOnHwy and extendBoxWithForwardHalo(activeBox, hx, hy, (pSp >= 12.0) and (M.FAST_HALO_M or 0) or 0) or activeBox
+          local ax, ay, ahx, ahy, alo, ahi = M.horizonSpawnWindow(px, py, hx, hy, hwyActiveBox, camX, camY, playerOnHwy)
+          if not ax and playerOnHwy then
+            ax, ay, ahx, ahy, alo, ahi = M.horizonSpawnWindow(px, py, hx, hy, activeBox, camX, camY, false)
+          end
           if ax and gt.forceTeleport and not nearJunction(ax, ay, M.HORIZON_JUNCTION_CLEAR_M) then
             local mid = (alo + ahi) * 0.5
             local sx, sy = ax + ahx * mid, ay + ahy * mid
@@ -3548,6 +3601,22 @@ function M.updateTrafficDirector(dtReal, player, box)
                   else
                     targetRoad = rT
                   end
+                else
+                  -- Rural/secondary road may curve off the straight tangent: search along the forward cone.
+                  local rC, cxC, cyC, distC, narrowedC = findCurvedRoadAhead(
+                    ax, ay, ahx, ahy, alo, ahi, pz, closestRoad,
+                    function(qx, qy) return nearJunction(qx, qy, M.HORIZON_JUNCTION_CLEAR_M) end)
+                  if rC then
+                    if rC.highway == true then
+                      wantHwy = true
+                    else
+                      targetRoad = rC
+                      sx, sy, mid = cxC, cyC, distC
+                      if narrowedC then
+                        alo, ahi = math.max(alo, distC - 15), math.min(ahi, distC + 15)
+                      end
+                    end
+                  end
                 end
               end
               if not skipRecycle and wantHwy then
@@ -3555,7 +3624,11 @@ function M.updateTrafficDirector(dtReal, player, box)
                 if playerOnHwy then
                   hax, hay, hahx, hahy, halo, hahi = ax, ay, ahx, ahy, alo, ahi
                 else
-                  hax, hay, hahx, hahy, halo, hahi = M.horizonSpawnWindow(px, py, hx, hy, activeBox, camX, camY, true)
+                  local hb2 = extendBoxWithForwardHalo(activeBox, hx, hy, (pSp >= 12.0) and (M.FAST_HALO_M or 0) or 0)
+                  hax, hay, hahx, hahy, halo, hahi = M.horizonSpawnWindow(px, py, hx, hy, hb2, camX, camY, true)
+                  if not hax then
+                    hax, hay, hahx, hahy, halo, hahi = M.horizonSpawnWindow(px, py, hx, hy, activeBox, camX, camY, false)
+                  end
                 end
                 local foundHwy = false
                 if hax then
@@ -3815,14 +3888,22 @@ local function setupTraffic(gt, c)
   if gt.setTrafficVars then
     pcall(gt.setTrafficVars, { enableRespawn = false })
   end
+  return ok
 end
 
-local function startTraffic()
-  started = true
-  M.restoreChoice()       -- freeroam's own spawn time has passed
+local function startTraffic(hasRoads)
   local c = M.choice
+  -- If traffic is requested but the first clipped navgraph had zero road edges (local road tiles not ready yet),
+  -- wait for the next non-empty navgraph apply instead of permanently locking started = true with 0 traffic.
+  if c.traffic and hasRoads == false then return false end
+  M.restoreChoice()       -- freeroam's own spawn time has passed
   local gt = c.traffic and trafficSystem() or nil
-  if gt and gt.getState() ~= 'on' then setupTraffic(gt, c) end
+  if gt and gt.getState() ~= 'on' then
+    local ok = setupTraffic(gt, c)
+    if not ok then return false end
+  end
+  started = true
+  return true
 end
 
 -- The traffic set up again with the new place's vehicles when a graph of another region comes (a teleport from
@@ -4442,7 +4523,8 @@ function M.update(aid, b, gov)
   if okA then
     dirty, foreign = false, false
     applied = { anchor = aid, serial = graph.serial, box = b and { b[1], b[2], b[3], b[4] } or {} }
-    if not started then startTraffic() end
+    local hasRoads = pre == nil or ((pre[2] or 0) > 0 and (pre[3] or 0) > 0)
+    if not started then startTraffic(hasRoads) end
     if respawnAll then
       respawnAll = false
       local gt = gameplay_traffic

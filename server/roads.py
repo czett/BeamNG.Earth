@@ -1931,6 +1931,7 @@ def suppress_photo_faults():
 def _note_photo_miss():
     _PHOTO_MISS_TL.count = getattr(_PHOTO_MISS_TL, "count", 0) + 1
     if not getattr(_PHOTO_MISS_TL, "skip", 0):
+        _PHOTO_MISS_TL.revisit_count = getattr(_PHOTO_MISS_TL, "revisit_count", 0) + 1
         import revisit
         revisit.fault()
 
@@ -2328,6 +2329,13 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
     k = _street_spec_key(urban_fn, widths, left_hand)     # (franceroads / europewalks on: their own; off: as before)
     got = memo.get(k)
     if got is None:             # (the measured widths on the specs without them: those are asked for too, _bridge_reach)
+        ps_now = feats.__dict__.get("_photo_surface")
+        short_memo = feats.__dict__.get("_road_specs_short")
+        if short_memo is not None and ps_now is not None and ps_now[1] is not None and time.monotonic() < ps_now[1]:
+            entry = short_memo.get(k)
+            if entry is not None and entry[1] == id(ps_now) and entry[2] == ps_now[1]:
+                _note_photo_miss()
+                return _passage_widths(feats, list(entry[0]))
         keep = True             # (specs made while a download failed are not remembered: asked again, PR #634)
         import germanroads
         extra = (widths is not None, bool(left_hand)) + ((franceroads.VERSION,) if franceroads.ON else ()) + (
@@ -2351,10 +2359,13 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
             import revisit
             f0 = revisit.thread_faults()
             m0 = getattr(_PHOTO_MISS_TL, "count", 0)
+            r0 = getattr(_PHOTO_MISS_TL, "revisit_count", 0)
             towns = [] if widths is None and urban_fn is not None else None
             got = (_road_specs(feats, urban_fn, left_hand, towns) if widths is None else
                    _measured_widths(feats, road_specs(feats, urban_fn, None, left_hand), widths))
-            clean = revisit.thread_faults() == f0 and getattr(_PHOTO_MISS_TL, "count", 0) == m0
+            photo_misses = getattr(_PHOTO_MISS_TL, "count", 0) - m0
+            other_faults = (revisit.thread_faults() - f0) - (getattr(_PHOTO_MISS_TL, "revisit_count", 0) - r0)
+            clean = other_faults <= 0 and photo_misses == 0
             if urban_fn is None and clean and _facts_key(feats, "specs", extra) is not None:
                 # (their stored form only where it is kept)
                 _facts_store(feats, "specs", extra, [None if sp is None else _spec_json(sp) for sp in got])
@@ -2365,6 +2376,12 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
                         _FACTS_MEM[mk] = (list(got), towns)
                         while len(_FACTS_MEM) > FACTS_MEM_KEPT:
                             _FACTS_MEM.popitem(last=False)
+            elif other_faults <= 0 and photo_misses > 0:
+                ps_after = feats.__dict__.get("_photo_surface")
+                if ps_after is not None and ps_after[1] is not None and time.monotonic() < ps_after[1]:
+                    feats.__dict__.setdefault("_road_specs_short", {})[k] = (got, id(ps_after), ps_after[1])
+                    if towns is not None and len(towns) == len(feats):
+                        memo.setdefault(tk, towns)
         if keep:
             got = memo.setdefault(k, got)
             if towns is not None and len(towns) == len(feats):
@@ -13084,20 +13101,20 @@ class GeoTracker:
                     r_segs = (float(car_s), self._route_segs_cache)
 
         rp_workers = int(getattr(getattr(getattr(conn, "s", None), "road_pool", None), "workers", 0) or 0)
+        deck_keys = set(getattr(self, "deck_first", None) or ())
         if s > HIGH_SPEED_MS:
             limit = max(BUILD_PER_POSE, min(BUILD_PER_POSE_FAST, max(BUILD_PER_POSE, rp_workers * 2)))
-        elif s >= CORRIDOR_MS:
+        elif s >= CORRIDOR_MS or deck_keys:
             limit = max(BUILD_PER_POSE, min(BUILD_PER_POSE_FAST, max(BUILD_PER_POSE, rp_workers)))
         else:
-            limit = BUILD_PER_POSE
-        pending_jobs = []
-        self._pending = (pending_jobs, conn, aid, loop, build, limit)
+            limit = max(BUILD_PER_POSE, min(BUILD_PER_POSE_FAST, rp_workers)) if rp_workers else BUILD_PER_POSE
+        collected = []
+        seen_k = set()
 
-        def start(k, content, skin, make):
-            self._start_job(conn, aid, loop, build, k, content, skin, make, now)
-
-        def enqueue(k, content, skin, make):
-            pending_jobs.append((k, content, skin, make))
+        def collect(k, content, skin, make):
+            if k not in seen_k:
+                seen_k.add(k)
+                collected.append((k, content, skin, make))
 
         def stuck():
             for k in list(self.building):
@@ -13112,21 +13129,105 @@ class GeoTracker:
         fast.require(588, "road_geo")
         fast._ef.road_geo(
             self, conn, aid, frame, (x, y), velocity, tuple(view) if view else None, foci, tree,
-            ground_busy, now, start, stuck, functools.partial(self._drop_tile, conn, aid),
-            route_pts=r_pts, route_segs=r_segs, build_limit=limit, enqueue=enqueue,
+            ground_busy, now, collect, stuck, functools.partial(self._drop_tile, conn, aid),
+            route_pts=r_pts, route_segs=r_segs, build_limit=limit, enqueue=collect,
         )
+        # Proactively ensure missing upcoming bridge tiles (deck_first) enter the queue even below CORRIDOR_MS.
+        for dk in deck_keys:
+            if (dk not in seen_k and dk not in self.building
+                    and self.retry.get(dk, 0.0) <= now
+                    and (dk not in self.sent or dk not in self.skins)):
+                seen_k.add(dk)
+                collected.append((dk, dk not in self.sent, dk not in self.skins, "auto" if dk not in self.sent else None))
+        ranked_keys, urgent_keys = self.rank_forward_corridor(
+            frame, (float(x), float(y)), velocity, [item[0] for item in collected],
+            deck_keys=deck_keys, corridor_m=1200.0, view=view,
+        )
+        by_key = {item[0]: item for item in collected}
+        ordered = [by_key[k] for k in ranked_keys if k in by_key]
+        self._urgent_keys = set(urgent_keys)
+        fwd_building = getattr(self, "forward_pending", set())
+        fwd_building = (fwd_building & self.building) | urgent_keys
+        self.forward_pending = fwd_building
+        pending_jobs = []
+        for item in ordered:
+            k, content, skin, make = item
+            if len(self.building) < limit and k not in self.building and self.retry.get(k, 0.0) <= now:
+                self._start_job(conn, aid, loop, build, k, content, skin, make, now, urgent=(k in urgent_keys))
+            elif k not in self.building:
+                pending_jobs.append(item)
+        self._pending = (pending_jobs, conn, aid, loop, build, limit)
         if self.__dict__.get("short_due"):
             self._forget_left_shorts(now)
 
-    def _start_job(self, conn, aid, loop, build, k, content, skin, make, now):
+    @staticmethod
+    def rank_forward_corridor(frame, pos, vel, keys, deck_keys=(), corridor_m=1200.0, view=None):
+        """Strictly rank road geotile keys so upcoming bridges and the 0..corridor_m forward driving corridor
+        always precede peripheral behind/side ring tiles, regardless of speed.
+        Returns (ordered_keys, urgent_key_set)."""
+        if not keys:
+            return [], set()
+        import geotiles
+        px, py = float(pos[0]), float(pos[1])
+        vx, vy = (float(vel[0]), float(vel[1])) if vel else (0.0, 0.0)
+        sp = math.hypot(vx, vy)
+        hx = hy = None
+        if sp >= 1.5:
+            hx, hy = vx / sp, vy / sp
+        elif view and len(view) >= 2:
+            dx, dy = float(view[0]) - px, float(view[1]) - py
+            d = math.hypot(dx, dy)
+            if d >= 1e-3:
+                hx, hy = dx / d, dy / d
+        deck_set = set(deck_keys or ())
+        centres = [geotiles.centre(k[0], k[1]) for k in keys]
+        lats = np.asarray([c[0] for c in centres], dtype=np.float64)
+        lons = np.asarray([c[1] for c in centres], dtype=np.float64)
+        ex, ey, _ = frame.geodetic_to_enu(lats, lons, np.zeros(len(keys), dtype=np.float64))
+        scored = []
+        urgent = set()
+        for idx, k in enumerate(keys):
+            dx = float(ex[idx]) - px
+            dy = float(ey[idx]) - py
+            dist = math.hypot(dx, dy)
+            if k in deck_set:
+                urgent.add(k)
+                along = (dx * hx + dy * hy) if hx is not None else dist
+                scored.append((0, max(0.0, along), dist, idx, k))
+                continue
+            if hx is not None:
+                along = dx * hx + dy * hy
+                cross = abs(dx * hy - dy * hx)
+                # Forward driving corridor: 0..corridor_m ahead (plus half-tile overlap behind bumper)
+                if -140.0 <= along <= float(corridor_m) and cross <= max(280.0, 0.45 * max(along, 0.0) + 180.0):
+                    urgent.add(k)
+                    scored.append((1, max(0.0, along), cross, idx, k))
+                elif dist <= 320.0 and along >= -200.0:
+                    scored.append((2, dist, cross, idx, k))
+                else:
+                    # Peripheral ring: side before behind, nearer first
+                    behind_pen = 1 if along < -140.0 else 0
+                    scored.append((3 + behind_pen, dist, cross, idx, k))
+            else:
+                if dist <= 320.0:
+                    urgent.add(k)
+                    scored.append((1, dist, 0.0, idx, k))
+                else:
+                    scored.append((3, dist, 0.0, idx, k))
+        scored.sort()
+        return [item[4] for item in scored], urgent
+
+    def _start_job(self, conn, aid, loop, build, k, content, skin, make, now, urgent=False):
         if (self.swap is not None and skin and getattr(conn, "road_patch", False)
                 and (k in self.swap_held or k in self.swap_prior or k in self.swap_acquired)):
             content, make = True, "auto"
             self.redo.add(k)
         tile_build = build
         if getattr(getattr(conn, "s", None), "roadstate", None) is not None:
-            tile_build = functools.partial(build, local_skin=getattr(conn, "road_patch", False),
+            tile_build = functools.partial(tile_build, local_skin=getattr(conn, "road_patch", False),
                                            deck_follow=self.deck_follow.get(k))
+        if urgent and getattr(build, "_supports_urgent", False):
+            tile_build = functools.partial(tile_build, urgent=True)
         if self.swap is not None and skin and getattr(conn, "road_patch", False):
             self.swap_required.add(k)
         self.building.add(k)
@@ -13186,13 +13287,17 @@ class GeoTracker:
         if aid != self.aid or not jobs:
             return
         now = (getattr(self, "clock", None) or time.monotonic)() if now is None else now
+        urgent_keys = getattr(self, "_urgent_keys", ())
         while jobs and len(self.building) < limit:
             k, content, skin, make = jobs.pop(0)
             if k in self.building or self.retry.get(k, 0.0) > now:
                 continue
-            self._start_job(conn, aid, loop, build, k, content, skin, make, now)
+            self._start_job(conn, aid, loop, build, k, content, skin, make, now, urgent=(k in urgent_keys))
 
     def _built(self, conn, aid, key, fut, content, skin, make, loop=None, gen=None, epoch=None):
+        fwd = getattr(self, "forward_pending", None)
+        if fwd is not None:
+            fwd.discard(key)
         import geotiles
         left = (epoch is not None and self.swap is not None and getattr(conn, "road_patch", False)
                 and skin and key not in self.swap_required and key not in self.info)

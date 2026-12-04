@@ -104,8 +104,16 @@ local function tileLook(color, normal, dsize, near, far)
   l.detailDistances = '0 0 150 250'
   return l
 end
+local function asphaltLook()
+  local l = look('asphalt/asphalt/t_asphalt', 4, 'asphalt/macro_asphalt/t_macro_asphalt', 32, 0.65)
+  l.detailDistances = '0 0 150 250'
+  l.baseColorDetailStrength = '0.65 0.25'
+  l.normalDetailStrength = '1 0.45'
+  l.baseColorMacroStrength = '0.22 0.14'
+  return l
+end
 M.LOOKS = {
-  bngEarthGroundAsphalt = look('asphalt/asphalt/t_asphalt', 4, 'asphalt/macro_asphalt/t_macro_asphalt', 32, 0.3),
+  bngEarthGroundAsphalt = asphaltLook(),
   bngEarthGroundGrass = look('grass/t_grass_01/t_grass_01', 2, 'grass/t_macro_grass/t_macro_grass', 64),
   bngEarthGroundDusty = look('soil/dirt_loose_dusty/t_dirt_loose_dusty', 2, 'soil/macro_clumply/t_macro_clumpy', 64),
   bngEarthGroundLoose = look('soil/t_gravel/t_gravel', 2, 'soil/macro_clumply/t_macro_clumpy', 64),

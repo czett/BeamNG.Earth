@@ -331,7 +331,49 @@ function M.look(g, inp)
     w = min(M.YAW_MAX, max(-M.YAW_MAX, d / (inp.clock - g.thetaT)))
   end
   if v >= M.MOVE_MIN then g.theta, g.thetaT = th, inp.clock end
-  if not th or #spans == 0 then g.danger, g.dNow, g.riding = nil, nil, {}; return nil end
+  if not th or #spans == 0 then g.danger, g.dNow, g.riding, g.aheadKeys = nil, nil, {}, nil; return nil end
+  -- Proactively collect missing bridge geotile keys in the 0..1200 m forward corridor so the server
+  -- prioritizes them before the car gets close enough to brake.
+  local aheadList, aheadSeen = nil, nil
+  local dirX, dirY = cos(th), sin(th)
+  local grid = inp.grid or M.pointGrid(inp.deckAt)
+  local PROACTIVE_M = 1200
+  if grid then
+    for i = 1, #spans do
+      local sp = spans[i]
+      local b = sp.box
+      local mx, my = 0.5 * (b[1] + b[3]), 0.5 * (b[2] + b[4])
+      local rx, ry = mx - x, my - y
+      local along = rx * dirX + ry * dirY
+      local cross = abs(rx * dirY - ry * dirX)
+      if along >= -60 and along <= PROACTIVE_M and cross <= max(280, 0.35 * max(0, along) + 160) then
+        local pts = sp.pts
+        local checkIdx = sp.n >= 3 and { 1, floor((sp.n + 1) * 0.5), sp.n } or { 1, sp.n }
+        for _, pi in ipairs(checkIdx) do
+          local sx, sy = pts[2 * pi - 1], pts[2 * pi]
+          local ix, iy = grid.xy(sx, sy)
+          local st, tk = grid.at(floor(ix), floor(iy))
+          if st == 'missing' and type(tk) == 'string' and tk:match('^g%d+_') and not (aheadSeen and aheadSeen[tk]) then
+            aheadSeen = aheadSeen or {}
+            aheadSeen[tk] = true
+            aheadList = aheadList or {}
+            local d = sqrt((sx - x) ^ 2 + (sy - y) ^ 2)
+            aheadList[#aheadList + 1] = { d = d, key = tk }
+          end
+        end
+      end
+    end
+    if aheadList and #aheadList > 1 then
+      table.sort(aheadList, function(a, b) return a.d < b.d end)
+    end
+  end
+  if aheadList then
+    local out = {}
+    for i = 1, min(#aheadList, 8) do out[i] = aheadList[i].key end
+    g.aheadKeys = out
+  else
+    g.aheadKeys = nil
+  end
   local L = v * v / (2 * M.A) + M.STOP_M + v * M.LEAD_S
   if v >= M.HIGH_SPEED_MS then
     L = max(L, min(400, max(M.LOOK_FAST_MIN_M, v * 9)))
@@ -361,7 +403,7 @@ function M.look(g, inp)
   -- onPath: every span the path drives onto, a predicted entry too (its level asked again at every look, near it the
   -- abutment's height decides: Codex review 2026-11-15, a road under a bridge once taken far off kept for good)
   local riding, onPath, best = {}, {}, nil
-  local groundAt, grid = inp.groundAt, inp.grid or M.pointGrid(inp.deckAt)
+  local groundAt = inp.groundAt
   -- where the path drives onto span sp: its sample kin, direction, along-span m there; nil if it does not
   local function enter(sp)
     for k = 1, n do
@@ -503,11 +545,29 @@ function M.fell(g, inp)
   return ep.safe
 end
 
--- The road geotile keys the guard waits on now (pose.deckWait), or nil.
+-- The road geotile keys the guard waits on now (pose.deckWait): active danger first, plus proactive
+-- forward-corridor missing bridge keys (up to 8), or nil.
 function M.waitKeys(g)
+  local out, seen = nil, nil
   local dg = g.danger
-  if not dg or type(dg.key) ~= 'string' or not dg.key:match('^g%d+_') then return nil end
-  return { dg.key }
+  if dg and type(dg.key) == 'string' and dg.key:match('^g%d+_') then
+    out = { dg.key }
+    seen = { [dg.key] = true }
+  end
+  local ak = g.aheadKeys
+  if ak then
+    for i = 1, #ak do
+      local k = ak[i]
+      if type(k) == 'string' and k:match('^g%d+_') and not (seen and seen[k]) then
+        out = out or {}
+        seen = seen or {}
+        seen[k] = true
+        out[#out + 1] = k
+        if #out >= 8 then break end
+      end
+    end
+  end
+  return out
 end
 
 -- Is the guard holding the car or has it at rest at a gap (pose.guardHold: the server on every core meanwhile)?

@@ -1453,7 +1453,7 @@ class Tracker:
             res = fut.result()
         except Exception as e:      # map data not at hand: the next pose asks again
             import logging
-            logging.getLogger("earthd.navgraph").debug("navgraph %s: %s: %s", centre, type(e).__name__, e)
+            logging.getLogger("earthd.navgraph").warning("navgraph %s: %s: %s", centre, type(e).__name__, e)
             return
         if res is None:
             return

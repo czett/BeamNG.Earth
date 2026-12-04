@@ -80,8 +80,8 @@
     "detailDistances": [
       0,
       0,
-      50,
-      80
+      150,
+      250
     ],
     "macroDistances": [
       0,
@@ -90,12 +90,12 @@
       1500
     ],
     "baseColorDetailStrength": [
-      0.3,
-      0.08
+      0.65,
+      0.25
     ],
     "normalDetailStrength": [
       1,
-      0.3
+      0.45
     ],
     "roughnessDetailStrength": [
       1,
@@ -106,8 +106,8 @@
       0.2
     ],
     "baseColorMacroStrength": [
-      0.12,
-      0.08
+      0.22,
+      0.14
     ],
     "normalMacroStrength": [
       0.5,

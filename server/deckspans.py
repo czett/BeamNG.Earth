@@ -391,3 +391,43 @@ class Spans:
         self.sent = (aid, msg["cx"], msg["cy"], msg["spans"], msg["abut"], now)
         self.stats["sent"] += 1
         return msg
+
+    def ahead_tile_keys(self, aid, frame, x, y, vel, corridor_m=RADIUS_M, half_width_m=280.0, view=None):
+        """Proactively return road geotile keys (gx, gy) of known bridges in the 0..corridor_m forward driving cone.
+        Fast O(cached pieces) scan on the event loop; no I/O."""
+        if aid != self.aid or frame is None or not self.cells:
+            return set()
+        vx, vy = (float(vel[0]), float(vel[1])) if vel else (0.0, 0.0)
+        sp = math.hypot(vx, vy)
+        if sp >= 1.5:
+            hx, hy = vx / sp, vy / sp
+        elif view and len(view) >= 2:
+            dx, dy = float(view[0]) - float(x), float(view[1]) - float(y)
+            d = math.hypot(dx, dy)
+            if d < 1e-3:
+                return set()
+            hx, hy = dx / d, dy / d
+        else:
+            return set()
+        import geotiles
+        hit_pts = []
+        for pieces in self.cells.values():
+            for _fid, xy in pieces:
+                if xy is None or len(xy) == 0:
+                    continue
+                rx = xy[:, 0] - float(x)
+                ry = xy[:, 1] - float(y)
+                along = rx * hx + ry * hy
+                cross = np.abs(rx * hy - ry * hx)
+                ok = (along >= -60.0) & (along <= float(corridor_m)) & (cross <= np.maximum(half_width_m, 0.35 * np.maximum(along, 0.0) + 160.0))
+                if np.any(ok):
+                    pts = xy[ok]
+                    for pt in (pts[0], pts[len(pts) // 2], pts[-1]):
+                        hit_pts.append((float(pt[0]), float(pt[1]), 0.0))
+        if not hit_pts:
+            return set()
+        lla = geotiles.world_to_geodetic(frame, np.asarray(hit_pts, dtype=np.float64))
+        out = set()
+        for la, lo in zip(lla[0], lla[1]):
+            out.add(geotiles.tile_of(float(la), float(lo)))
+        return out

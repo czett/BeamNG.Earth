@@ -2047,6 +2047,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         )
         if de_landscape_props:
             props = (props or []) + de_landscape_props
+        mark("de_enhancer")
     P.de_streets, P.de_shops, P.de_faces = de_streets_blob, de_shops_blob, (de_faces_map or None)
     P.de_speed_cameras = de_speed_cameras
     P.de_roadworks = de_roadworks

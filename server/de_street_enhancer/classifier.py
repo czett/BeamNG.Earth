@@ -211,6 +211,8 @@ def _point_in_ring(pt: np.ndarray, ring: np.ndarray) -> bool:
         return False
     x = ring_arr[:, 0]
     y = ring_arr[:, 1]
+    if px < float(x.min()) or px > float(x.max()) or py < float(y.min()) or py > float(y.max()):
+        return False
     x_next = np.roll(x, -1)
     y_next = np.roll(y, -1)
     cond = (y > py) != (y_next > py)

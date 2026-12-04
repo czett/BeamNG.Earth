@@ -483,29 +483,43 @@ M.OPAQUE = { 'road_asphalt_2lane', 'italy_cobblestone' }
 M.NO_SHADOW = { 'road_asphalt_2lane', 'italy_cobblestone', 'm_gm_concrete_plain' }
 
 M.SURFACE_PROFILES = {
-  autobahn_asphalt  = { groundType = 'ASPHALT',     friction = 1.00, roughness = 0.14, baseColorFactor = '0.96 0.96 0.98 1' },
-  weathered_asphalt = { groundType = 'ASPHALT_OLD', friction = 0.90, roughness = 0.42, baseColorFactor = '0.84 0.84 0.86 1' },
-  concrete          = { groundType = 'CONCRETE',    friction = 0.96, roughness = 0.22, baseColorFactor = '0.92 0.92 0.90 1' },
-  paving_stones     = { groundType = 'COBBLESTONE', friction = 0.85, roughness = 0.45, baseColorFactor = '0.92 0.90 0.88 1' },
-  cobble            = { groundType = 'COBBLESTONE', friction = 0.78, roughness = 0.58, baseColorFactor = '0.90 0.88 0.85 1' },
-  gravel            = { groundType = 'GRAVEL',      friction = 0.72, roughness = 0.68, baseColorFactor = '0.90 0.88 0.84 1' },
-  dirt              = { groundType = 'DIRT',        friction = 0.60, roughness = 0.82, baseColorFactor = '0.82 0.78 0.72 1' },
-  mud               = { groundType = 'MUD',         friction = 0.45, roughness = 0.88, baseColorFactor = '0.70 0.64 0.58 1' },
-  sand              = { groundType = 'SAND',        friction = 0.52, roughness = 0.75, baseColorFactor = '0.95 0.90 0.78 1' },
-  rock              = { groundType = 'ROCK',        friction = 0.78, roughness = 0.85, baseColorFactor = '0.85 0.85 0.85 1' },
-  grass             = { groundType = 'GRASS',       friction = 0.55, roughness = 0.75, baseColorFactor = '0.75 0.85 0.68 1' },
+  autobahn_asphalt  = { material = 'road_asphalt_2lane',    groundType = 'ASPHALT',     friction = 1.00, roughness = 0.14, baseColorFactor = '0.96 0.96 0.98 1' },
+  weathered_asphalt = { material = 'road_asphalt_2lane',    groundType = 'ASPHALT_OLD', friction = 0.90, roughness = 0.42, baseColorFactor = '0.84 0.84 0.86 1' },
+  concrete          = { material = 'm_gm_concrete_plain',   groundType = 'CONCRETE',    friction = 0.96, roughness = 0.22, baseColorFactor = '0.92 0.92 0.90 1' },
+  paving_stones     = { material = 'italy_cobblestone',     groundType = 'COBBLESTONE', friction = 0.85, roughness = 0.45, baseColorFactor = '0.92 0.90 0.88 1' },
+  cobble            = { material = 'italy_cobblestone',     groundType = 'COBBLESTONE', friction = 0.78, roughness = 0.58, baseColorFactor = '0.90 0.88 0.85 1' },
+  gravel            = { material = 'bne_dirt_gravel',       groundType = 'GRAVEL',      friction = 0.72, roughness = 0.68, baseColorFactor = '0.90 0.88 0.84 1' },
+  dirt              = { material = 'bne_dirt_variation_01', groundType = 'DIRT',        friction = 0.60, roughness = 0.82, baseColorFactor = '0.82 0.78 0.72 1' },
+  mud               = { material = 'm_dirt_road',           groundType = 'MUD',         friction = 0.45, roughness = 0.88, baseColorFactor = '0.70 0.64 0.58 1' },
+  sand              = { material = 'm_dirt_road',           groundType = 'SAND',        friction = 0.52, roughness = 0.75, baseColorFactor = '0.95 0.90 0.78 1' },
+  rock              = { material = 'm_dirt_road',           groundType = 'ROCK',        friction = 0.78, roughness = 0.85, baseColorFactor = '0.85 0.85 0.85 1' },
+  grass             = { material = 'm_dirt_road',           groundType = 'GRASS',       friction = 0.55, roughness = 0.75, baseColorFactor = '0.75 0.85 0.68 1' },
+}
+
+M.CLASS_SURFACE_MAP = {
+  motorway      = 'autobahn_asphalt',
+  motorway_link = 'autobahn_asphalt',
+  trunk         = 'autobahn_asphalt',
+  trunk_link    = 'autobahn_asphalt',
+  primary       = 'weathered_asphalt',
+  secondary     = 'weathered_asphalt',
+  tertiary      = 'weathered_asphalt',
+  unclassified  = 'weathered_asphalt',
+  residential   = 'weathered_asphalt',
+  service       = 'weathered_asphalt',
+  track         = 'gravel',
 }
 
 M.MATERIAL_SURFACE_MAP = {
-  road_asphalt_2lane   = 'autobahn_asphalt',
-  italy_cobblestone    = 'cobble',
-  m_gm_concrete_plain  = 'concrete',
-  bne_dirt_gravel      = 'gravel',
+  road_asphalt_2lane    = 'autobahn_asphalt',
+  italy_cobblestone     = 'cobble',
+  m_gm_concrete_plain   = 'concrete',
+  bne_dirt_gravel       = 'gravel',
   bne_dirt_variation_01 = 'dirt',
   bne_dirt_variation_02 = 'dirt',
   bne_dirt_variation_03 = 'dirt',
   bne_dirt_variation_04 = 'dirt',
-  m_dirt_road          = 'dirt',
+  m_dirt_road           = 'dirt',
 }
 
 M.MATERIAL_GROUND_TYPES = {
@@ -522,14 +536,21 @@ M.MATERIAL_GROUND_TYPES = {
 
 function M.surfaceProfileFor(chunk)
   if type(chunk) ~= 'table' then return nil end
-  local pkey = chunk.surf_profile or M.MATERIAL_SURFACE_MAP[chunk.m]
+  local pkey = chunk.surf_profile
+    or (chunk.m and M.MATERIAL_SURFACE_MAP[chunk.m])
+    or (chunk.cls and M.CLASS_SURFACE_MAP[chunk.cls])
+    or (chunk.highway and M.CLASS_SURFACE_MAP[chunk.highway])
   local base = pkey and M.SURFACE_PROFILES[pkey] or nil
   if not base and not chunk.gt then return nil end
+  local mat = (type(chunk.m) == 'string' and chunk.m ~= '') and chunk.m
+    or (base and base.material) or 'road_asphalt_2lane'
   return {
     profile = pkey or 'custom',
+    material = mat,
     groundType = chunk.gt or (base and base.groundType) or 'ASPHALT',
     friction = tonumber(chunk.friction) or (base and base.friction) or 1.0,
     roughness = tonumber(chunk.roughness) or (base and base.roughness) or 0.14,
+    baseColorFactor = (base and base.baseColorFactor) or '0.96 0.96 0.98 1',
   }
 end
 
@@ -856,16 +877,17 @@ end
 
 -- Pure: the DecalRoad fields of a chunk (name, value), in order.
 function M.fieldsFor(chunk)
+  local prof = (chunk.gt or chunk.surf_profile or chunk.cls or chunk.highway or not chunk.m or chunk.m == '')
+    and M.surfaceProfileFor(chunk) or nil
+  local mat = (type(chunk.m) == 'string' and chunk.m ~= '') and chunk.m
+    or (prof and prof.material) or 'road_asphalt_2lane'
   local out = {
-    { 'material', chunk.m }, { 'textureLength', tostring(chunk.tl or 10) },
+    { 'material', mat }, { 'textureLength', tostring(chunk.tl or 10) },
     { 'renderPriority', tostring(chunk.p or 20) }, { 'drivability', '-1' }, { 'improvedSpline', 'true' },
     { 'overObjects', 'false' }, { 'distanceFade', M.FADE }, { 'decalBias', '0.1' },
   }
-  if chunk.gt or chunk.surf_profile then
-    local prof = M.surfaceProfileFor(chunk)
-    if prof and prof.groundType then
-      out[#out + 1] = { 'groundType', prof.groundType }
-    end
+  if (chunk.gt or chunk.surf_profile or chunk.cls or chunk.highway) and prof and prof.groundType then
+    out[#out + 1] = { 'groundType', prof.groundType }
   end
   return out
 end
@@ -932,6 +954,37 @@ local function behindTile(p, t, extra)
   return M.behindBy(p, dir, t.cx, t.cy, M.TILE_M * 0.5) >= M.BEHIND_M + (((extra or 0) > 0) and M.BEHIND_HYST_M or 0)
 end
 
+M.DECK_AHEAD_M = 1200
+
+local function isBridgePart(what)
+  return what == 'deck' or what == 'tunnel' or what == 'b3dmr_deck'
+end
+
+-- Bridge/tunnel colliders in the 0..DECK_AHEAD_M forward corridor (or close all-round) are never parked,
+-- even on curved roads or below FAST_MS, so deckguard sees them ready before braking is ever needed.
+function M.deckAheadNear(t, extra)
+  if not t or not t.cx then return true end
+  local veh = getPlayerVehicle and getPlayerVehicle(0)
+  if not veh then return true end
+  local p = veh:getPosition()
+  local dx, dy = t.cx - p.x, t.cy - p.y
+  local d = math.sqrt(dx * dx + dy * dy)
+  local pad = (extra or 0) + M.TILE_M * 0.71
+  if d <= math.max(lastRadius, M.COLLIDE_M[1]) + pad then return true end
+  local dir = orderDir or M.behindDir() or lastDir
+  if dir then
+    local along = dx * dir.x + dy * dir.y
+    local cross = math.abs(dx * dir.y - dy * dir.x)
+    if along >= -M.TILE_M and along <= M.DECK_AHEAD_M + pad
+        and cross <= math.max(320, 0.45 * math.max(0, along) + M.TILE_M) then
+      return true
+    end
+  elseif d <= M.COLLIDE_M[2] + pad then
+    return true
+  end
+  return false
+end
+
 -- Is tile t's centre within the collision radius of the player? (no car or no centre: yes)
 function M.collideNear(t, extra)
   if not t or not t.cx then return true end
@@ -987,7 +1040,7 @@ local function updateCollideRange()
     for _, q in ipairs(parked) do
       local t = tiles[q.key]
       if t then
-        if M.collideNear(t) then walkQ[#walkQ + 1] = q else keep[#keep + 1] = q end
+        if M.collideNear(t) or (isBridgePart(q.what) and M.deckAheadNear(t)) then walkQ[#walkQ + 1] = q else keep[#keep + 1] = q end
       end
     end
     parked = keep
@@ -1006,14 +1059,19 @@ local function updateCollideRange()
       elseif M.collideNear(t, M.TILE_M) then t.colDirty = nil; markDirty('tileNear') end
     end
     if t.cq and not M.collideNear(t, M.UNCOLLIDE_M) then
+      local keepCq = nil
       for what, q in pairs(t.cq) do
-        if t[what] then
-          farDeletes[t[what]] = true; dropped = dropped or {}; dropped[t[what]] = true
-          deleteQ[#deleteQ + 1] = t[what]; t[what] = nil
+        if isBridgePart(what) and M.deckAheadNear(t, M.UNCOLLIDE_M) then
+          keepCq = keepCq or {}; keepCq[what] = q
+        else
+          if t[what] then
+            farDeletes[t[what]] = true; dropped = dropped or {}; dropped[t[what]] = true
+            deleteQ[#deleteQ + 1] = t[what]; t[what] = nil
+          end
+          if not t.ghost then parked[#parked + 1] = q end   -- a ghost's queue entries are the old frame's
         end
-        if not t.ghost then parked[#parked + 1] = q end   -- a ghost's queue entries are the old frame's
       end
-      t.cq = nil
+      t.cq = keepCq
     end
     if deOn and pos and t.cx and (t.destreets or t.deshops) and not tileMicroCells[key] then
       M.registerMicroTile(key, t.cx, t.cy, (M.TILE_M or 256) * 0.5)
@@ -1553,7 +1611,7 @@ local function queueGeoPart(key, t, what, lean, leanRail)
     renderOnly = what == 'wire' or what == 'signs' or what == 'destreets' or what == 'deshops'
       or (lean and what:sub(1, 3) == 'bld' and what ~= 'bldcol') or (leanRail and isRailDrawn(what)) }
   if not q.renderOnly then t.colWant[what] = true end
-  if q.renderOnly or M.collideNear(t) then walkQ[#walkQ + 1] = q else parked[#parked + 1] = q end
+  if q.renderOnly or M.collideNear(t) or (isBridgePart(what) and M.deckAheadNear(t)) then walkQ[#walkQ + 1] = q else parked[#parked + 1] = q end
 end
 
 local function queueGeoParts(key, t, onlyWhats)
@@ -3446,7 +3504,8 @@ local function drainWalkQ(gov)
           if t and t.cx and not t.ghost and (not e.tile or e.tile == t) then
             local dx, dy = t.cx - p.x, t.cy - p.y
             local d = math.sqrt(dx * dx + dy * dy)
-            if d <= urgentReach and d < urgentColDist and (not dir or dx * dir.x + dy * dir.y > -M.TILE_M / 2) then
+            local deckReach = math.max(urgentReach, M.DECK_AHEAD_M + M.TILE_M * 0.71)
+            if d <= deckReach and d < urgentColDist and (not dir or dx * dir.x + dy * dir.y > -M.TILE_M / 2) then
               urgentColIdx, urgentColDist = i, d
             end
           end

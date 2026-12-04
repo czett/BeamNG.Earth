@@ -308,7 +308,10 @@ def _collect_parking_polys(
             lat0, lon0, _ = frame.enu_to_geodetic(cx, cy, 0.0)
             dlat = half / 111320.0
             dlon = half / (111320.0 * max(0.2, math.cos(math.radians(float(lat0)))))
-            cells = list(mapcells.cells_for_bbox(float(lat0) - dlat, float(lon0) - dlon, float(lat0) + dlat, float(lon0) + dlon))
+            bx0, by0, bx1, by1 = float(box[0]) - 45.0, float(box[1]) - 45.0, float(box[2]) + 45.0, float(box[3]) + 45.0
+            la_min, lo_min = float(lat0) - dlat, float(lon0) - dlon
+            la_max, lo_max = float(lat0) + dlat, float(lon0) + dlon
+            cells = list(mapcells.cells_for_bbox(la_min, lo_min, la_max, lo_max))
             seen: set[str] = set()
             for cell_key in cells:
                 try:
@@ -323,9 +326,27 @@ def _collect_parking_polys(
                 surf_arr = feats.attrs.get("surface")
                 ids_arr = getattr(feats, "ids", None)
                 kind_arr = getattr(feats, "kind", None)
+                lonlat = getattr(feats, "lonlat", None)
+                part_off = getattr(feats, "part_off", None)
+                ring_off = getattr(feats, "ring_off", None)
+                coord_off = getattr(feats, "coord_off", None)
                 for i in range(len(feats)):
                     if kind_arr is not None and int(kind_arr[i]) != mapgeom.POLYGON:
                         continue
+                    if lonlat is not None and part_off is not None and ring_off is not None and coord_off is not None:
+                        p0, p1 = int(part_off[i]), int(part_off[i + 1])
+                        if p1 <= p0:
+                            continue
+                        r0, r1 = int(ring_off[p0]), int(ring_off[p1])
+                        if r1 <= r0:
+                            continue
+                        c0, c1 = int(coord_off[r0]), int(coord_off[r1])
+                        if c1 <= c0:
+                            continue
+                        pts_ll = lonlat[c0:c1]
+                        if (float(pts_ll[:, 0].max()) < lo_min or float(pts_ll[:, 0].min()) > lo_max
+                                or float(pts_ll[:, 1].max()) < la_min or float(pts_ll[:, 1].min()) > la_max):
+                            continue
                     cls_v = str(cls_arr[i] or "").lower() if cls_arr is not None else ""
                     tags = _parse_tags(tags_arr[i] if tags_arr is not None else None)
                     am = str(tags.get("amenity", "")).lower()
@@ -346,7 +367,11 @@ def _collect_parking_polys(
                         continue
                     e, n = mapgeom.enu_xy(feats, frame, np.asarray(parts[0][0], np.float64))
                     arr = _finite_2d(np.column_stack((e, n)), min_pts=3)
-                    if arr is not None and _poly_area(arr) >= MIN_LOT_AREA_M2:
+                    if arr is None:
+                        continue
+                    if float(arr[:, 0].max()) < bx0 or float(arr[:, 0].min()) > bx1 or float(arr[:, 1].max()) < by0 or float(arr[:, 1].min()) > by1:
+                        continue
+                    if _poly_area(arr) >= MIN_LOT_AREA_M2:
                         out.append((fid, arr))
         except Exception:
             pass

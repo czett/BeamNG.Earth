@@ -1107,11 +1107,13 @@ class SlotPool:
         self.cls, self.low_cls = int(cls), int(low_cls)
         self.slots = [RespawningPool(name, 1, *args, **kwargs) for _ in range(self.workers)]
         self.lane = sched.lane(lane or name, self.workers, adaptive, False) if sched is not None else None
+        self._urgent = collections.deque()                             # Tier -1: forward corridor / bridges / initial navgraph
         self._queue = (collections.deque(), collections.deque())       # (normal, low)
         self._mid = collections.deque()
         self._queue_cv = threading.Condition()
         self._closing = False
         self._active_slots = 0
+        self._urgent_active = 0
         self._mid_active = 0
         self._low_active = 0
         self._low_pauses = set()
@@ -1163,6 +1165,15 @@ class SlotPool:
             return any(k == prefix or (isinstance(k, tuple) and k and k[0] == prefix)
                        for k in self._low_pauses)
 
+    @property
+    def urgent_pending(self):
+        return len(self._urgent) + self._urgent_active
+
+    def submit_urgent(self, fn, *args, **kwargs):
+        """Strict top-priority Tier-0 submission (forward driving corridor, upcoming bridges, initial navgraph)."""
+        self._last_high_at = time.monotonic()
+        return self._submit(fn, args, kwargs, None, -1)
+
     def submit(self, fn, *args, **kwargs):
         self._last_high_at = time.monotonic()
         return self._submit(fn, args, kwargs, None, 0)
@@ -1211,7 +1222,9 @@ class SlotPool:
                 with self._count_lock:
                     self.inflight += 1
                 fut.add_done_callback(self._done)
-                if tier <= 0:
+                if tier < 0:
+                    self._urgent.append((fut, fn, args, kwargs, make_args, where))
+                elif tier == 0:
                     self._queue[0].append((fut, fn, args, kwargs, make_args, where))
                 elif tier == 1:
                     self._mid.append((now, fut, fn, args, kwargs, make_args, where))
@@ -1220,7 +1233,7 @@ class SlotPool:
                 self._queue_cv.notify_all()
             return fut
         import fast
-        raw_cls = self.low_cls if tier >= 2 else self.cls
+        raw_cls = self.low_cls if tier >= 2 else (0 if tier < 0 else self.cls)
         cls, place = fast._ef.sched_classify(fn, args, raw_cls)
         if tier >= 2:
             cls = max(cls, self.low_cls)
@@ -1249,13 +1262,16 @@ class SlotPool:
     def _pick_local_job(self):
         """Under self._queue_cv: pick next runnable (tier, item) or compute wait timeout (None = wait indefinitely)."""
         now = time.monotonic()
+        # Strict forward-corridor / bridge priority: urgent Tier-0 jobs always run before trees, peripheral roads, or low jobs.
+        if self._urgent:
+            return -1, self._urgent.popleft(), 0.0
         if self._low_eligible(now):
             return 2, self._queue[1].popleft()[1:], 0.0
         if self._mid:
             aged = (now - self._mid[0][0]) >= self.MID_AGING_S
-            # On multi-worker pools, keep at least 1 slot for Tier 0 when roads are queued,
-            # while guaranteeing Tier 1 (_mid: trees, navgraph) 1 active slot + aging promotion.
-            mid_cap = max(1, self.workers - (1 if self._queue[0] and self.workers > 1 else 0))
+            # While peripheral Tier-0 roads are queued on multi-worker pools, cap Tier-1 (_mid: trees) to 1 active slot
+            # so workers - 1 slots remain dedicated to roads while guaranteeing trees never starve.
+            mid_cap = 1 if (self._queue[0] and self.workers > 1) else self.workers
             if aged and self._mid_active < mid_cap:
                 self.mid_promotions += 1
                 return 1, self._mid.popleft()[1:], 0.0
@@ -1301,12 +1317,14 @@ class SlotPool:
                     tier, item, timeout = self._pick_local_job()
                     if item is not None:
                         self._active_slots += 1
-                        if tier == 1:
+                        if tier < 0:
+                            self._urgent_active += 1
+                        elif tier == 1:
                             self._mid_active += 1
                         elif tier == 2:
                             self._low_active += 1
                         break
-                    if self._closing and not (self._queue[0] or self._mid or self._queue[1]):
+                    if self._closing and not (self._urgent or self._queue[0] or self._mid or self._queue[1]):
                         return
                     self._queue_cv.wait(timeout=timeout)
             fut, fn, args, kwargs, make_args, where = item
@@ -1320,7 +1338,9 @@ class SlotPool:
             finally:
                 with self._queue_cv:
                     self._active_slots = max(0, self._active_slots - 1)
-                    if tier == 1:
+                    if tier < 0:
+                        self._urgent_active = max(0, self._urgent_active - 1)
+                    elif tier == 1:
                         self._mid_active = max(0, self._mid_active - 1)
                     elif tier == 2:
                         self._low_active = max(0, self._low_active - 1)
@@ -1413,6 +1433,8 @@ class SlotPool:
         with self._queue_cv:
             self._closing = True
             if cancel_futures:
+                while self._urgent:
+                    self._urgent.popleft()[0].cancel()
                 while self._queue[0]:
                     self._queue[0].popleft()[0].cancel()
                 while self._mid:

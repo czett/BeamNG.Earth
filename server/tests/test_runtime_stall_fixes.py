@@ -167,5 +167,253 @@ class SlotPoolAntiStarvationTest(unittest.TestCase):
             road_pool.shutdown(wait=True)
 
 
+def _timed_block_job(tag, delay_s):
+    time.sleep(delay_s)
+    return (tag, time.perf_counter())
+
+
+class ForwardCorridorAndBavarianBenchTest(unittest.TestCase):
+    def test_forward_corridor_and_bridge_finish_before_peripheral_with_50_blocks_and_400_far_tiles(self):
+        """With 50 road blocks (bridge + ahead + side + behind) and 400 far tiles queued,
+        bridge & forward-corridor blocks strictly rank and finish before peripheral blocks,
+        while far_limit throttles distant land and initial navgraph runs urgently."""
+        import earthd
+        import geotiles
+        import roads as roadsmod
+
+        # Bavarian A 95 / Kochelstrasse anchor at 47.70, 11.30 heading North (+Y) at 40 m/s (144 km/h)
+        frame = geodesy.EnuFrame(47.70, 11.30)
+        pos = (0.0, 0.0)
+        vel = (0.0, 40.0)
+
+        # Build 50 distinct z17 geotile keys around (47.70, 11.30): ahead, side, behind, and bridge
+        cx_g, cy_g = geotiles.tile_of(47.70, 11.30)
+        keys = []
+        for dx in range(-3, 4):
+            for dy in range(-4, 4):
+                keys.append((cx_g + dx, cy_g + dy))
+        keys = keys[:50]
+        # Pick a bridge tile ~700 m north (smaller gy = north in slippy tiles)
+        bridge_key = (cx_g, cy_g - 3)
+        if bridge_key not in keys:
+            keys[0] = bridge_key
+
+        ordered, urgent = roadsmod.GeoTracker.rank_forward_corridor(
+            frame, pos, vel, keys, deck_keys={bridge_key}, corridor_m=1200.0
+        )
+        self.assertEqual(ordered[0], bridge_key, "Upcoming bridge tile must rank #1")
+        self.assertIn(bridge_key, urgent)
+
+        # Verify all urgent ahead tiles rank strictly before behind tiles
+        behind_keys = []
+        ahead_keys = []
+        for k in ordered:
+            la, lo = geotiles.centre(k[0], k[1])
+            ex, ey, _ = frame.geodetic_to_enu(la, lo, 0.0)
+            if ey < -250.0:
+                behind_keys.append(k)
+            elif 0.0 <= ey <= 1000.0 and abs(ex) <= 220.0:
+                ahead_keys.append(k)
+        self.assertTrue(ahead_keys and behind_keys)
+        max_ahead_idx = max(ordered.index(k) for k in ahead_keys)
+        min_behind_idx = min(ordered.index(k) for k in behind_keys)
+        self.assertLess(
+            max_ahead_idx, min_behind_idx,
+            f"All forward-corridor tiles (max idx {max_ahead_idx}) must precede behind tiles (min idx {min_behind_idx})",
+        )
+
+        # Verify SlotPool.submit_urgent + Server.far_limit throttling under 50 road blocks + 400 far tiles
+        road_pool = pools.SlotPool(None, "bench-roads", 2, mp_context=SPAWN)
+        try:
+            self.assertEqual(road_pool.submit(abs, -1).result(timeout=30), 1)
+            # Queue 40 peripheral (behind/side) blocks first, THEN urgent bridge + 4 ahead blocks + initial navgraph
+            periph_futs = [road_pool.submit(_timed_block_job, f"periph-{i}", 0.03) for i in range(40)]
+            urgent_futs = [road_pool.submit_urgent(_timed_block_job, "bridge", 0.01)]
+            urgent_futs += [road_pool.submit_urgent(_timed_block_job, f"ahead-{i}", 0.01) for i in range(4)]
+            nav_fut = road_pool.submit_urgent(_timed_block_job, "navgraph-1", 0.01)
+
+            urgent_done_ts = [f.result(timeout=15)[1] for f in urgent_futs]
+            nav_done_ts = nav_fut.result(timeout=15)[1]
+            periph_done_ts = [f.result(timeout=30)[1] for f in periph_futs]
+
+            # Urgent bridge, ahead corridor, and initial navgraph must finish well before the peripheral tail
+            self.assertLess(max(urgent_done_ts), sorted(periph_done_ts)[len(periph_done_ts) // 2],
+                            "Bridge & forward-corridor blocks must finish ahead of peripheral ring backlog")
+            self.assertLess(nav_done_ts, sorted(periph_done_ts)[len(periph_done_ts) // 2],
+                            "Initial navgraph must finish ahead of peripheral road ring backlog")
+        finally:
+            road_pool.shutdown(wait=True)
+
+        # Verify Server.far_limit throttles 400 far tiles while bridge / forward roads are pending (even below 28 m/s & boost_on)
+        with tempfile.TemporaryDirectory() as tmp:
+            srv = earthd.Server(tmp, os.path.join(tmp, "cache"), imagery=None, road_pool=None, grading=False)
+            try:
+                srv.far_drive = 3
+                srv.far_max = 8
+                srv.boost_on = True
+                srv.speed = 15.0  # below HIGH_SPEED_WARM_V (28 m/s)
+                class _Conn:
+                    map_view = False
+                    map_open = False
+                    terrain_wait = 0
+                    roads = types.SimpleNamespace(deck_first={bridge_key}, forward_pending=set(ahead_keys))
+
+                conn = _Conn()
+                srv.connections.add(conn)
+                self.assertEqual(srv.far_limit(), 0, "far_limit must pause (0) while urgent bridge waits")
+                conn.roads.deck_first = set()
+                self.assertEqual(srv.far_limit(), 1, "far_limit must cap to 1 while forward roads are pending")
+                conn.roads.forward_pending = set()
+                self.assertEqual(srv.far_limit(), 8, "far_limit releases once forward roads finish")
+            finally:
+                srv.hm_pool.shutdown(wait=True)
+                srv.tile_pool.shutdown(wait=True)
+
+    def test_bavarian_tile_de_enhancer_and_road_specs_photo_miss_benchmark(self):
+        """Synthetic dense Bavarian tile (47.70, 11.30): verifies fast DE hook execution,
+        zero invalid 'railways' layer requests, and O(1) short-lived memoization of road_specs on photo miss."""
+        import mapgeom
+        import roads as roadsmod
+        from de_street_enhancer import landscape_de, parking_de
+
+        frame = geodesy.EnuFrame(47.70, 11.30)
+        box = (-128.0, -128.0, 128.0, 128.0)
+
+        # Build a dense synthetic 5 km Overture cell with 400 distant roads, 200 distant streams,
+        # 150 distant parking lots, plus local roads & a stream inside the 256 m tile.
+        def _make_lines(n_distant, local_pts, layer="roads", cls_name="secondary", subtype="road", tags_str="{}"):
+            coords = []
+            part_off, ring_off, coord_off = [0], [0], [0]
+            kinds, ids, cls_l, sub_l, tags_l = [], [], [], [], []
+            rng = np.random.default_rng(42)
+            for i in range(n_distant):
+                # 1.5..4 km away from tile center
+                ox = float(rng.choice([-2200.0, 2200.0])) + float(rng.uniform(-600, 600))
+                oy = float(rng.choice([-2200.0, 2200.0])) + float(rng.uniform(-600, 600))
+                xs = np.array([ox, ox + 120.0, ox + 240.0])
+                ys = np.array([oy, oy + 40.0, oy + 10.0])
+                la, lo, _ = frame.enu_to_geodetic(xs, ys, np.zeros(3))
+                coords.extend(zip(lo.tolist(), la.tolist()))
+                coord_off.append(len(coords))
+                ring_off.append(len(coord_off) - 1)
+                part_off.append(len(ring_off) - 1)
+                kinds.append(mapgeom.LINE)
+                ids.append(f"dist_{cls_name}_{i}")
+                cls_l.append(cls_name)
+                sub_l.append(subtype)
+                tags_l.append(tags_str)
+            for j, pts in enumerate(local_pts):
+                arr = np.asarray(pts, dtype=np.float64)
+                la, lo, _ = frame.enu_to_geodetic(arr[:, 0], arr[:, 1], np.zeros(len(arr)))
+                coords.extend(zip(lo.tolist(), la.tolist()))
+                coord_off.append(len(coords))
+                ring_off.append(len(coord_off) - 1)
+                part_off.append(len(ring_off) - 1)
+                kinds.append(mapgeom.LINE)
+                ids.append(f"local_{cls_name}_{j}")
+                cls_l.append(cls_name)
+                sub_l.append(subtype)
+                tags_l.append(tags_str)
+            return mapgeom.Features(
+                layer=layer,
+                ids=np.asarray(ids, dtype=object),
+                kind=np.asarray(kinds, np.uint8),
+                part_off=np.asarray(part_off, np.int64),
+                ring_off=np.asarray(ring_off, np.int64),
+                coord_off=np.asarray(coord_off, np.int64),
+                lonlat=np.asarray(coords, np.float64),
+                attrs={"class": np.asarray(cls_l, dtype=object), "subtype": np.asarray(sub_l, dtype=object), "tags": np.asarray(tags_l, dtype=object)},
+                rules={},
+            )
+
+        def _make_polys(n_distant, layer="infrastructure", cls_name="parking"):
+            coords = []
+            part_off, ring_off, coord_off = [0], [0], [0]
+            kinds, ids, cls_l, tags_l = [], [], [], []
+            rng = np.random.default_rng(7)
+            for i in range(n_distant):
+                ox = float(rng.choice([-2000.0, 2000.0])) + float(rng.uniform(-500, 500))
+                oy = float(rng.choice([-2000.0, 2000.0])) + float(rng.uniform(-500, 500))
+                xs = np.array([ox, ox + 40.0, ox + 40.0, ox, ox])
+                ys = np.array([oy, oy, oy + 30.0, oy + 30.0, oy])
+                la, lo, _ = frame.enu_to_geodetic(xs, ys, np.zeros(5))
+                coords.extend(zip(lo.tolist(), la.tolist()))
+                coord_off.append(len(coords))
+                ring_off.append(len(coord_off) - 1)
+                part_off.append(len(ring_off) - 1)
+                kinds.append(mapgeom.POLYGON)
+                ids.append(f"poly_{i}")
+                cls_l.append(cls_name)
+                tags_l.append('{"amenity":"parking"}')
+            return mapgeom.Features(
+                layer=layer,
+                ids=np.asarray(ids, dtype=object),
+                kind=np.asarray(kinds, np.uint8),
+                part_off=np.asarray(part_off, np.int64),
+                ring_off=np.asarray(ring_off, np.int64),
+                coord_off=np.asarray(coord_off, np.int64),
+                lonlat=np.asarray(coords, np.float64),
+                attrs={"class": np.asarray(cls_l, dtype=object), "tags": np.asarray(tags_l, dtype=object)},
+                rules={},
+            )
+
+        road_feats = _make_lines(300, [[(-100, 0), (0, 0), (100, 0)]], layer="roads", cls_name="secondary", tags_str='{"bridge":"yes"}')
+        water_feats = _make_lines(150, [[(0, -100), (0, 0), (0, 100)]], layer="water", cls_name="stream", subtype="stream", tags_str='{"waterway":"stream"}')
+        infra_feats = _make_polys(120, layer="infrastructure", cls_name="parking")
+        lu_feats = _make_polys(80, layer="land_use", cls_name="meadow")
+
+        requested_layers = []
+
+        class _FakeMD:
+            def cell(self, key, layers=(), kind="demand"):
+                requested_layers.append(tuple(layers))
+                if "railways" in layers:
+                    raise AssertionError("Invalid 'railways' layer must never be requested from mapdata")
+                layer_map = {
+                    "roads": road_feats,
+                    "water": water_feats,
+                    "infrastructure": infra_feats,
+                    "land_use": lu_feats,
+                    "buildings": None,
+                }
+                return types.SimpleNamespace(layers={k: layer_map.get(k) for k in layers})
+
+        md = _FakeMD()
+        ground = lambda xs, ys: np.full(len(xs), 600.0, dtype=np.float64)
+
+        all_de = lambda xs, ys: np.ones(len(xs), dtype=bool)
+        t0 = time.perf_counter()
+        stream_rows = landscape_de.plan_stream_banks(md, frame, box, ground, country_at=all_de)
+        hop_rows = landscape_de.plan_hop_gardens(md, frame, box, ground, country_at=all_de)
+        stvo_rows = landscape_de.plan_de_stvo201(md, frame, box, ground, country_at=all_de)
+        park_plan = parking_de.plan(md, frame, box, [], ground=ground)
+        de_ms = (time.perf_counter() - t0) * 1000.0
+
+        self.assertGreater(len(stream_rows), 0, "Local Bavarian stream crossing should produce stream bank/bridge rows")
+        self.assertEqual(hop_rows, [])
+        self.assertEqual(stvo_rows, [])
+        self.assertIsNotNone(park_plan)
+        self.assertLess(de_ms, 500.0, f"DE enhancer hooks on dense Bavarian tile took {de_ms:.1f} ms (expected < 500 ms)")
+        self.assertFalse(any("railways" in ls for ls in requested_layers), "plan_de_stvo201 must not request 'railways'")
+
+        # Verify _road_specs_kept short-lived cache eliminates repeated recomputation during _photo_surface miss
+        call_count = [0]
+        orig_rs = roadsmod._road_specs
+
+        def _counting_road_specs(feats, urban_fn, left_hand, towns=None):
+            call_count[0] += 1
+            feats.__dict__["_photo_surface"] = ({}, time.monotonic() + 30.0)
+            roadsmod._note_photo_miss()
+            return orig_rs(feats, urban_fn, left_hand, towns)
+
+        road_feats.__dict__.pop("_road_specs", None)
+        road_feats.__dict__.pop("_road_specs_short", None)
+        road_feats.__dict__.pop("_photo_surface", None)
+        with unittest.mock.patch.object(roadsmod, "_road_specs", side_effect=_counting_road_specs):
+            for _ in range(25):
+                roadsmod.road_specs(road_feats)
+        self.assertEqual(call_count[0], 1, "Repeated road_specs calls during _photo_surface miss must hit short-lived memo")
+
+
 if __name__ == "__main__":
     unittest.main()

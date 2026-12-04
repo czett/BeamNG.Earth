@@ -218,17 +218,85 @@ def _dominant_axis(xy: np.ndarray) -> np.ndarray:
     return u
 
 
-def _road_bands_from_cells(cells: Iterable, frame) -> tuple[list[tuple], list[tuple]]:
-    """Return `(ground_bands, bridge_roads)` extracted from `roads` layers."""
+def _box_lonlat_bounds(frame, box: tuple[float, float, float, float], margin_m: float = 50.0) -> tuple[float, float, float, float] | None:
+    """Return `(min_lon, min_lat, max_lon, max_lat)` covering `box` expanded by `margin_m`."""
+    try:
+        x0, y0, x1, y1 = float(box[0]) - margin_m, float(box[1]) - margin_m, float(box[2]) + margin_m, float(box[3]) + margin_m
+        la, lo, _ = frame.enu_to_geodetic(
+            np.array([x0, x1, x1, x0], dtype=np.float64),
+            np.array([y0, y0, y1, y1], dtype=np.float64),
+            np.zeros(4, dtype=np.float64),
+        )
+        return float(np.min(lo)), float(np.min(la)), float(np.max(lo)), float(np.max(la))
+    except Exception:
+        return None
+
+
+def _feat_overlaps_ll(feats, idx: int, ll_box: tuple[float, float, float, float] | None) -> bool:
+    """Fast lon/lat AABB reject for feature `idx` before ENU projection or spec/tag work."""
+    if ll_box is None:
+        return True
+    lonlat = getattr(feats, "lonlat", None)
+    part_off = getattr(feats, "part_off", None)
+    ring_off = getattr(feats, "ring_off", None)
+    coord_off = getattr(feats, "coord_off", None)
+    if lonlat is None or part_off is None or ring_off is None or coord_off is None:
+        return True
+    p0 = int(part_off[idx])
+    p1 = int(part_off[idx + 1])
+    if p1 <= p0:
+        return False
+    r0 = int(ring_off[p0])
+    r1 = int(ring_off[p1])
+    if r1 <= r0:
+        return False
+    c0 = int(coord_off[r0])
+    c1 = int(coord_off[r1])
+    if c1 <= c0:
+        return False
+    pts = lonlat[c0:c1]
+    min_lo, min_la, max_lo, max_la = ll_box
+    if float(pts[:, 0].max()) < min_lo or float(pts[:, 0].min()) > max_lo:
+        return False
+    if float(pts[:, 1].max()) < min_la or float(pts[:, 1].min()) > max_la:
+        return False
+    return True
+
+
+def _xy_overlaps_box(xy: np.ndarray, box: tuple[float, float, float, float] | None, margin_m: float = 0.0) -> bool:
+    if box is None:
+        return True
+    if float(xy[:, 0].max()) < box[0] - margin_m or float(xy[:, 0].min()) > box[2] + margin_m:
+        return False
+    if float(xy[:, 1].max()) < box[1] - margin_m or float(xy[:, 1].min()) > box[3] + margin_m:
+        return False
+    return True
+
+
+def _road_bands_from_cells(
+    cells: Iterable,
+    frame,
+    box: tuple[float, float, float, float] | None = None,
+    margin_m: float = 55.0,
+) -> tuple[list[tuple], list[tuple]]:
+    """Return `(ground_bands, bridge_roads)` extracted from `roads` layers overlapping `box`."""
     ground_bands: list[tuple] = []
     bridge_roads: list[tuple] = []
     seen_ground: set[str] = set()
     seen_bridge: set[str] = set()
+    ll_box = _box_lonlat_bounds(frame, box, margin_m=margin_m) if box is not None else None
     for cd in cells:
         if cd is None:
             continue
         feats = cd.layers.get("roads") if hasattr(cd, "layers") else None
         if feats is None or len(feats) == 0:
+            continue
+        # Only compute specs if at least one road feature overlaps the tile bbox.
+        cand_idx = [
+            i for i in range(len(feats))
+            if int(feats.kind[i]) == mapgeom.LINE and _feat_overlaps_ll(feats, i, ll_box)
+        ]
+        if not cand_idx:
             continue
         try:
             specs = roadsmod.road_specs(feats)
@@ -238,9 +306,7 @@ def _road_bands_from_cells(cells: Iterable, frame) -> tuple[list[tuple], list[tu
         tags_arr = feats.attrs.get("tags") if hasattr(feats, "attrs") else None
         bridge_arr = feats.attrs.get("bridge") if hasattr(feats, "attrs") else None
         ids_arr = getattr(feats, "ids", None)
-        for i in range(len(feats)):
-            if int(feats.kind[i]) != mapgeom.LINE:
-                continue
+        for i in cand_idx:
             sp = specs[i] if i < len(specs) else None
             cls = str(getattr(sp, "cls", "") or (cls_arr[i] if cls_arr is not None else "") or "").lower()
             if cls in _SKIP_ROAD_CLASSES:
@@ -273,14 +339,14 @@ def _road_bands_from_cells(cells: Iterable, frame) -> tuple[list[tuple], list[tu
                 seen_bridge.add(fid)
                 for ring in bridge_rings:
                     xy = _to_enu_xy(feats, frame, ring)
-                    if xy is not None and len(xy) >= 2:
+                    if xy is not None and len(xy) >= 2 and _xy_overlaps_box(xy, box, margin_m):
                         bridge_roads.append((fid, cls, hw, xy))
             elif is_bridge_tag and fid not in seen_bridge:
                 seen_bridge.add(fid)
                 for part in feats.parts(i):
                     for ring in part:
                         xy = _to_enu_xy(feats, frame, ring)
-                        if xy is not None and len(xy) >= 2:
+                        if xy is not None and len(xy) >= 2 and _xy_overlaps_box(xy, box, margin_m):
                             bridge_roads.append((fid, cls, hw, xy))
 
             if fid not in seen_ground:
@@ -293,7 +359,7 @@ def _road_bands_from_cells(cells: Iterable, frame) -> tuple[list[tuple], list[tu
                     parts = []
                 for ring in parts:
                     xy = _to_enu_xy(feats, frame, ring)
-                    if xy is not None and len(xy) >= 2:
+                    if xy is not None and len(xy) >= 2 and _xy_overlaps_box(xy, box, margin_m):
                         a = xy[:-1]
                         ab = xy[1:] - a
                         l2 = np.maximum((ab * ab).sum(1), 1e-12)
@@ -333,39 +399,23 @@ def plan_hop_gardens(md, frame, box: tuple[float, float, float, float], ground, 
     """Plan Bavarian hop garden pole grids (`de_hop_pole`) and trellis string rows (`de_hop_string`)."""
     if md is None:
         return []
-    cells = [_fetch_cell(md, k, ("land_use", "roads", "buildings")) for k in _bbox_cells(frame, box, margin_m=30.0)]
-    cells = [c for c in cells if c is not None]
-    if not cells:
+    cell_keys = _bbox_cells(frame, box, margin_m=30.0)
+    lu_cells = [_fetch_cell(md, k, ("land_use",)) for k in cell_keys]
+    lu_cells = [c for c in lu_cells if c is not None]
+    if not lu_cells:
         return []
 
-    ground_bands, _ = _road_bands_from_cells(cells, frame)
-    bld_paths: list[polygon.Path] = []
-    seen_bld: set[str] = set()
+    ll_box = _box_lonlat_bounds(frame, box, margin_m=30.0)
     hop_polys: list[tuple[str, np.ndarray, list[np.ndarray]]] = []
     seen_hop: set[str] = set()
-
-    for cd in cells:
-        blds = cd.layers.get("buildings") if hasattr(cd, "layers") else None
-        if blds is not None and len(blds):
-            bids = getattr(blds, "ids", None)
-            for i in range(len(blds)):
-                if int(blds.kind[i]) != mapgeom.POLYGON:
-                    continue
-                bid = str(bids[i]) if bids is not None else f"b:{i}"
-                if bid in seen_bld:
-                    continue
-                seen_bld.add(bid)
-                parts = blds.parts(i)
-                if parts and parts[0] and len(parts[0][0]) >= 3:
-                    xy = _to_enu_xy(blds, frame, parts[0][0])
-                    if xy is not None and len(xy) >= 3:
-                        bld_paths.append(polygon.Path(xy))
-
+    for cd in lu_cells:
         lu = cd.layers.get("land_use") if hasattr(cd, "layers") else None
         if lu is not None and len(lu):
             lids = getattr(lu, "ids", None)
             for i in range(len(lu)):
                 if not _is_hop_feature(lu, i):
+                    continue
+                if not _feat_overlaps_ll(lu, i, ll_box):
                     continue
                 fid = str(lids[i]) if lids is not None else f"hop:{i}"
                 if fid in seen_hop:
@@ -375,7 +425,7 @@ def plan_hop_gardens(md, frame, box: tuple[float, float, float, float], ground, 
                 if not parts or not parts[0] or len(parts[0][0]) < 3:
                     continue
                 xy = _to_enu_xy(lu, frame, parts[0][0])
-                if xy is None or len(xy) < 3:
+                if xy is None or len(xy) < 3 or not _xy_overlaps_box(xy, box, margin_m=30.0):
                     continue
                 if len(xy) >= 2 and np.allclose(xy[0], xy[-1]):
                     xy = xy[:-1]
@@ -393,6 +443,30 @@ def plan_hop_gardens(md, frame, box: tuple[float, float, float, float], ground, 
 
     if not hop_polys:
         return []
+
+    cells = [_fetch_cell(md, k, ("roads", "buildings")) for k in cell_keys]
+    cells = [c for c in cells if c is not None]
+    ground_bands, _ = _road_bands_from_cells(cells, frame, box=box, margin_m=35.0)
+    bld_paths: list[polygon.Path] = []
+    seen_bld: set[str] = set()
+    for cd in cells:
+        blds = cd.layers.get("buildings") if hasattr(cd, "layers") else None
+        if blds is not None and len(blds):
+            bids = getattr(blds, "ids", None)
+            for i in range(len(blds)):
+                if int(blds.kind[i]) != mapgeom.POLYGON:
+                    continue
+                if not _feat_overlaps_ll(blds, i, ll_box):
+                    continue
+                bid = str(bids[i]) if bids is not None else f"b:{i}"
+                if bid in seen_bld:
+                    continue
+                seen_bld.add(bid)
+                parts = blds.parts(i)
+                if parts and parts[0] and len(parts[0][0]) >= 3:
+                    xy = _to_enu_xy(blds, frame, parts[0][0])
+                    if xy is not None and len(xy) >= 3 and _xy_overlaps_box(xy, box, margin_m=30.0):
+                        bld_paths.append(polygon.Path(xy))
 
     hop_polys.sort(key=lambda item: item[0])
     x0, y0, x1, y1 = box[:4]
@@ -548,8 +622,8 @@ def plan_stream_banks(md, frame, box: tuple[float, float, float, float], ground,
     if not cells:
         return []
 
-    ground_bands, bridge_roads = _road_bands_from_cells(cells, frame)
-    waterways: list[tuple[str, bool, np.ndarray]] = []
+    ll_box = _box_lonlat_bounds(frame, box, margin_m=45.0)
+    waterways: list[tuple[str, bool, np.ndarray, tuple[float, float, float, float]]] = []
     seen_w: set[str] = set()
     for cd in cells:
         wf = cd.layers.get("water") if hasattr(cd, "layers") else None
@@ -557,6 +631,8 @@ def plan_stream_banks(md, frame, box: tuple[float, float, float, float], ground,
             continue
         wids = getattr(wf, "ids", None)
         for i in range(len(wf)):
+            if not _feat_overlaps_ll(wf, i, ll_box):
+                continue
             is_ww, is_stream = _is_waterway_line(wf, i)
             if not is_ww:
                 continue
@@ -567,12 +643,15 @@ def plan_stream_banks(md, frame, box: tuple[float, float, float, float], ground,
             for part in wf.parts(i):
                 for ring in part:
                     xy = _to_enu_xy(wf, frame, ring)
-                    if xy is not None and len(xy) >= 2:
-                        waterways.append((fid, is_stream, xy))
+                    if xy is not None and len(xy) >= 2 and _xy_overlaps_box(xy, box, margin_m=45.0):
+                        wbb = (float(xy[:, 0].min()), float(xy[:, 1].min()),
+                               float(xy[:, 0].max()), float(xy[:, 1].max()))
+                        waterways.append((fid, is_stream, xy, wbb))
 
     if not waterways:
         return []
 
+    ground_bands, bridge_roads = _road_bands_from_cells(cells, frame, box=box, margin_m=45.0)
     waterways.sort(key=lambda item: item[0])
     pending: list[tuple[str, float, float, float, float]] = []
     bridge_cross_pts: list[np.ndarray] = []
@@ -582,13 +661,27 @@ def plan_stream_banks(md, frame, box: tuple[float, float, float, float], ground,
         b_seg, b_segl, b_cum, b_total = _polyline_metrics(b_xy)
         if b_total < 1.0:
             continue
+        bx0, by0 = float(b_xy[:, 0].min()), float(b_xy[:, 1].min())
+        bx1, by1 = float(b_xy[:, 0].max()), float(b_xy[:, 1].max())
         hits: list[tuple[float, np.ndarray]] = []
-        for _w_fid, _is_s, w_xy in waterways:
+        for _w_fid, _is_s, w_xy, (wx0, wy0, wx1, wy1) in waterways:
+            if bx1 < wx0 or bx0 > wx1 or by1 < wy0 or by0 > wy1:
+                continue
             for bi in range(len(b_xy) - 1):
+                ba, bb = b_xy[bi], b_xy[bi + 1]
+                s_bx0, s_bx1 = (ba[0], bb[0]) if ba[0] <= bb[0] else (bb[0], ba[0])
+                s_by0, s_by1 = (ba[1], bb[1]) if ba[1] <= bb[1] else (bb[1], ba[1])
+                if s_bx1 < wx0 or s_bx0 > wx1 or s_by1 < wy0 or s_by0 > wy1:
+                    continue
                 for wi in range(len(w_xy) - 1):
-                    hit = _seg_intersect(b_xy[bi], b_xy[bi + 1], w_xy[wi], w_xy[wi + 1])
+                    wa, wb = w_xy[wi], w_xy[wi + 1]
+                    if (wa[0] < s_bx0 and wb[0] < s_bx0) or (wa[0] > s_bx1 and wb[0] > s_bx1):
+                        continue
+                    if (wa[1] < s_by0 and wb[1] < s_by0) or (wa[1] > s_by1 and wb[1] > s_by1):
+                        continue
+                    hit = _seg_intersect(ba, bb, wa, wb)
                     if hit is not None:
-                        s_hit = float(b_cum[bi] + np.hypot(*(hit - b_xy[bi])))
+                        s_hit = float(b_cum[bi] + np.hypot(*(hit - ba)))
                         hits.append((s_hit, hit))
         if not hits:
             continue
@@ -619,7 +712,7 @@ def plan_stream_banks(md, frame, box: tuple[float, float, float, float], ground,
                         pending.append((STREAM_BRIDGE_GROUP, qx, qy, yaw, STREAM_BRIDGE_HEIGHT_M))
 
     # 2. Stream bank/edge clusters at 4 m spacing on both banks.
-    for fid, is_stream, raw_xy in waterways:
+    for fid, is_stream, raw_xy, _wbb in waterways:
         if not is_stream:
             continue
         xy = raw_xy[::-1] if tuple(raw_xy[-1]) < tuple(raw_xy[0]) else raw_xy
@@ -673,12 +766,14 @@ def plan_de_stvo201(
     when the generic crossing kit is missing."""
     if md is None:
         return []
-    cells = [_fetch_cell(md, k, ("infrastructure", "roads", "railways")) for k in _bbox_cells(frame, box, margin_m=45.0)]
+    # Note: Overture rail features live in the "roads" layer (subtype="rail"), never a separate
+    # "railways" layer (requesting an unknown layer name in mapdata falls through to canopy GeoTIFF).
+    cells = [_fetch_cell(md, k, ("infrastructure", "roads")) for k in _bbox_cells(frame, box, margin_m=45.0)]
     cells = [c for c in cells if c is not None]
     if not cells:
         return []
 
-    ground_bands, _ = _road_bands_from_cells(cells, frame)
+    ground_bands, _ = _road_bands_from_cells(cells, frame, box=box, margin_m=50.0)
     if not ground_bands:
         return []
 
@@ -710,7 +805,7 @@ def plan_de_stvo201(
 
         for layer_name in ("roads", "railways"):
             feats = cd.layers.get(layer_name) if hasattr(cd, "layers") else None
-            if feats is None or len(feats) == 0:
+            if feats is None or not hasattr(feats, "kind") or len(feats) == 0:
                 continue
             for _lon, _lat, rtags in feats.__dict__.get("_rail_nodes", ()):
                 if str(rtags.get("railway", "")).strip().lower() == "level_crossing":

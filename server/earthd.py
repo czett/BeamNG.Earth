@@ -633,7 +633,7 @@ FAR_ELASTIC = os.environ.get("BNGE_FAR_ELASTIC", "on") != "off"     # ... those 
 
 
 class DynGate:
-    """A semaphore whose limit is read at each acquire (limit(): an int >= 1)."""
+    """A semaphore whose limit is read at each acquire (limit(): an int >= 0; 0 pauses new acquires until raised)."""
 
     def __init__(self, limit):
         self.limit = limit
@@ -642,8 +642,8 @@ class DynGate:
 
     def __enter__(self):
         with self.cv:
-            while self.busy >= max(1, int(self.limit())):
-                self.cv.wait(0.25)          # (the limit can rise meanwhile: the map opened)
+            while self.busy >= max(0, int(self.limit())):
+                self.cv.wait(0.25)          # (the limit can rise meanwhile: the map opened or forward roads cleared)
             self.busy += 1
         return self
 
@@ -2480,11 +2480,14 @@ class Server:
         return False
 
     def _nav_submit(self, serial, busy_now):
-        """Pool submit method for a navgraph build: Tier 1 (never paused by pause_low) when busy or rebuilding."""
+        """Pool submit method for a navgraph build: Tier 1 (never paused by pause_low) when busy or rebuilding;
+        initial graph (serial == 1) when not highway-busy jumps to urgent priority ahead of peripheral road tiles."""
         submit_tier1 = (getattr(self.road_pool, "submit_mid", None)
                         or getattr(self.road_pool, "submit_low", None)
                         or self.road_pool.submit)
-        return submit_tier1 if busy_now or serial > 1 else self.road_pool.submit
+        if busy_now or serial > 1:
+            return submit_tier1
+        return getattr(self.road_pool, "submit_urgent", None) or self.road_pool.submit
 
     def build_navgraph(self, aid, x, y, serial):
         """navgraph.py: the AI road graph around (x, y) of anchor aid, written to the session folder (the
@@ -3060,7 +3063,7 @@ class Server:
             Server.wear_arg(self)), ROAD_TILE_TIMEOUT_S, abandon=lambda: Server.is_abandoned(self, anchor.id))
         return bool(got and got.get("content") and got.get("skin"))
 
-    def build_roads_geo(self, aid, gx, gy, content=True, skin=True, exact=None):
+    def build_roads_geo(self, aid, gx, gy, content=True, skin=True, exact=None, urgent=False):
         """blockworker.roads_geo in a road process: geotile (gx, gy)'s content (once: kept by the mod across
         rebases), anchor aid's skin and exact variants. Its gas station pads kept for the ground's painters. None
         when the anchor is gone. Worker threads (roads.GeoTracker)."""
@@ -3072,12 +3075,19 @@ class Server:
         st = Server.stale_of(self, anchor)
         job = revisitmod.StaleJob(blockworker.roads_geo, st, only=True) if st else blockworker.roads_geo
         lh, mph, buried, lamps, country, gzoom = self.geo_rules(gx, gy)
-        fut = self.road_pool.submit(
+        submit_fn = (getattr(self.road_pool, "submit_urgent", None) or self.road_pool.submit) if urgent else self.road_pool.submit
+        de_arg = Server.de_detail_arg(self)
+        if urgent and isinstance(de_arg, dict) and not de_arg.get("fast"):
+            # Keep urgent bridge / forward-corridor builds lean if speed is climbing or a bridge wait is active.
+            any_deck_wait = any(bool(getattr(getattr(c, "roads", None), "deck_first", None)) for c in (self.connections or ()))
+            if any_deck_wait or getattr(self, "speed", 0.0) >= roadsmod.CORRIDOR_MS:
+                de_arg = dict(de_arg, fast=True)
+        fut = submit_fn(
             job, aid, anchor.lat, anchor.lon, anchor.zooms[0], gx, gy, gzoom, self.out_dir,
             self.vfs_dir, self.sidewalks, DETAIL_ROAD_LIFT if self.near_visual == "detail" else 0.0,
             self.buildings, lh, mph, self.anchor_q(anchor) if skin else None, self.gas_stations, buried, lamps,
             country, content, skin, exact, Server.pole_profile(self), designsmod.enabled(self.dej_on),
-            Server.towns_enabled(self), Server.wear_arg(self), Server.de_detail_arg(self))
+            Server.towns_enabled(self), Server.wear_arg(self), de_arg)
         t0, waited = time.perf_counter(), []
         try:
             res = poolsmod.result_running(fut, ROAD_TILE_TIMEOUT_S, waited, abandon=lambda: Server.is_abandoned(self, aid)
@@ -3114,6 +3124,8 @@ class Server:
             if content and late is not None:    # (built again later if it was not kept: latework.py)
                 late.note(gx, gy)
         return res
+
+    build_roads_geo._supports_urgent = True
 
     def geo_content_key(self, gx, gy, fast_lane=False):
         """The revisit key geotile (gx, gy)'s road content has with this server's settings (blockworker._geo_content_key,
@@ -5626,6 +5638,13 @@ class Server:
                 bare = (1.0 - overlap.share) * (1.0 - far_n / (n * n))
                 if far_n == n * n or (far_only and far_n and bare <= 1.0 - FAR_STANDIN_MIN_SHARE):
                     fill = far
+                    if fill is not None and roadsmod.ROADS_IN_GROUND and self.surface is not None:
+                        try:
+                            fill = surfacemod.paint_square(
+                                np.asarray(fill, np.uint8), anchor.frame, x0, y0, size,
+                                self.surface, self.road_widths, simple=True)
+                        except Exception as e:
+                            log.debug("quick base photo %s: far roads: %s", key, e)
                 elif far_only:
                     return None
                 else:
@@ -6505,18 +6524,53 @@ class Server:
         return self.map_on() or any(c.eye_clearance() > FLY_TEX_EYE_M for c in self.connections
                                     if hasattr(c, "eye_clearance"))
 
+    def _forward_road_state(self):
+        """Return (urgent_bridge_wait, forward_roads_pending) across active connections and road_pool."""
+        bridge_wait = False
+        fwd_pending = False
+        rp = getattr(self, "road_pool", None)
+        if rp is not None and getattr(rp, "urgent_pending", 0) > 0:
+            fwd_pending = True
+        try:
+            conns = tuple(self.connections)
+        except RuntimeError:
+            conns = ()
+        for c in conns:
+            roads = getattr(c, "roads", None)
+            if roads is None:
+                continue
+            df = getattr(roads, "deck_first", None)
+            if df:
+                building = getattr(roads, "building", None) or ()
+                retry = getattr(roads, "retry", None) or {}
+                if any((k in building or k not in retry) for k in df):
+                    bridge_wait = True
+                fwd_pending = True
+            if getattr(roads, "forward_pending", None):
+                fwd_pending = True
+        return bridge_wait, fwd_pending
+
     def far_limit(self):
         """Far tiles built at once (far_gate): far_drive while driving (the game needs its cores), every worker with
-        the 3D map open (the game paused) or while the loading boost is on (the player waits), and throttled to 1
-        during high-speed travel while terrain blocks or urgent road tiles are building."""
+        the 3D map open (the game paused) or while the loading boost is on (the player waits), throttled to 0 when
+        urgent bridge tiles are waiting ahead, and throttled to 1 whenever forward road corridor tiles are pending or
+        during high-speed travel while terrain/road work is active."""
         if any(getattr(c, "map_view", False) or getattr(c, "map_open", False) for c in self.connections):
             return self.far_max
+        bridge_wait, fwd_pending = self._forward_road_state()
+        if bridge_wait:
+            return 0
+        if fwd_pending:
+            return min(1, self.far_drive)
         if getattr(self, "speed", 0.0) > HIGH_SPEED_WARM_V and (
                 any(getattr(c, "terrain_wait", 0) > 0 for c in self.connections)
                 or self.hm_inflight
                 or (self.road_pool is not None and getattr(self.road_pool, "inflight", 0) > 0)):
             return min(1, self.far_drive)
         if getattr(self, "boost_on", False):
+            # Never burst far_pool to far_max while road_pool is still actively draining road tiles.
+            if self.road_pool is not None and getattr(self.road_pool, "inflight", 0) > 0:
+                return min(1, self.far_drive)
             return self.far_max
         return self.far_drive
 
@@ -11001,8 +11055,18 @@ class Connection:
         if self.s.mapdata is not None and aid == self.active and detail:
             if getattr(self.roads, "geo", False):
                 anchor = self.s.anchors.get(aid)
-                # (the tiles the mod's deck guard slows the car for, a bridge's not in yet: built first, deckguard.lua)
-                self.roads.deck_first = deckspansmod.wait_keys(msg.get("deckWait"))
+                # (the tiles the mod's deck guard slows the car for, plus upcoming bridges proactively found in
+                # 0..1200 m ahead from deckspans: built first, deckguard.lua)
+                deck_first = deckspansmod.wait_keys(msg.get("deckWait"))
+                if self.decks is not None and anchor is not None:
+                    deck_first |= self.decks.ahead_tile_keys(
+                        aid, anchor.frame, self.focus[0], self.focus[1], self.vel,
+                        corridor_m=deckspansmod.RADIUS_M, view=self.view_at,
+                    )
+                # Only keep tiles not yet sent+skinned in deck_first so far_limit doesn't stall on already-ready bridges.
+                sent_g = getattr(self.roads, "sent", ())
+                skins_g = getattr(self.roads, "skins", ())
+                self.roads.deck_first = {k for k in deck_first if k not in sent_g or k not in skins_g}
                 self.roads.on_pose(self, aid, *self.focus, asyncio.get_running_loop(), self.s.build_roads_geo,
                                    vel=self.vel, ground_busy=ground_wait, view=self.view_at,
                                    foci=self.foci, frame=anchor.frame if anchor is not None else None, tree=tree,

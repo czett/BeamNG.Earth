@@ -1169,7 +1169,7 @@ end
 -- (onUpdate: the server's messages a frame, up to a budget; on M: core.lua is at Lua's 200-locals limit)
 -- In the loading cover coverMs a frame (and coverDecode times net's decode share): every message at once there made
 -- single 230-470 ms frames of tile imports at loads and teleports (Windows, game perf report 2026-11-12, #5).
-M._netq = { q = {}, head = 1, rq = {}, rhead = 1, cost = {}, budgetMs = 4.0, busyMs = 12.0, busyN = 24, drainDiv = 16,
+M._netq = { q = {}, head = 1, rq = {}, rhead = 1, urq = {}, uhead = 1, cost = {}, budgetMs = 4.0, busyMs = 12.0, busyN = 24, drainDiv = 16,
   coverMs = 30.0, coverDecode = 4,
   qShare = 0.35,        -- share of the per-frame budget reserved for the general queue (veg_tile, navgraph, far buildings)
   -- navgraph: the AI graph is one message that must not wait behind a saturated tile queue
@@ -1230,7 +1230,8 @@ end
 function M.netCosts() return M._netq.cost end      -- {type = {n, ms, max}}: probes
 function M.netBacklog()
   local nq = M._netq
-  return (#nq.q - nq.head + 1) + (#nq.rq - nq.rhead + 1) + (net.decodeBacklog and net.decodeBacklog() or 0)
+  local uwait = nq.urq and (#nq.urq - (nq.uhead or 1) + 1) or 0
+  return (#nq.q - nq.head + 1) + (#nq.rq - nq.rhead + 1) + uwait + (net.decodeBacklog and net.decodeBacklog() or 0)
 end  -- (+ those not decoded yet)
 if net.setUrgent then
   local u = {}
@@ -3290,12 +3291,27 @@ local function onUpdate(dtReal, dtSim)
     local al = M._alloc
     if dD > 0 then al.cur.decode, al.cur.total = al.cur.decode + dD, al.cur.total + dD end
     al.kb = collectgarbage('count')        -- (the decode counted once: not again as the frame's growth)
+    local deckWaitSet = nil
+    local dw = st.deck and M._deckguard and M._deckguard.waitKeys and M._deckguard.waitKeys(st.deck) or nil
+    if dw then
+      deckWaitSet = {}
+      for i = 1, #dw do deckWaitSet[dw[i]] = true end
+    end
     for _, msg in ipairs(msgs) do
       if nq.urgent[msg.type] then handle(msg)
-      elseif nq.roadPrio and nq.roadPrio[msg.type] then nq.rq[#nq.rq + 1] = msg
+      elseif nq.roadPrio and nq.roadPrio[msg.type] then
+        if msg.type == 'navgraph' or (deckWaitSet and msg.key and deckWaitSet[msg.key]) then
+          nq.urq = nq.urq or {}
+          nq.urq[#nq.urq + 1] = msg
+        else
+          nq.rq[#nq.rq + 1] = msg
+        end
       else nq.q[#nq.q + 1] = msg end
     end
-    local waiting = (#nq.rq - nq.rhead + 1) + (#nq.q - nq.head + 1)
+    local uhead = nq.uhead or 1
+    local urq = nq.urq
+    local uwait = urq and (#urq - uhead + 1) or 0
+    local waiting = uwait + (#nq.rq - nq.rhead + 1) + (#nq.q - nq.head + 1)
     local budget = cover and nq.coverMs or ((waiting >= nq.busyN) and nq.busyMs or nq.budgetMs)
     -- (and at least 1/drainDiv of what waits: under a fixed budget a slower PC's backlog grew for the whole drive)
     local minN, done = math.ceil(waiting / nq.drainDiv), 0
@@ -3304,6 +3320,21 @@ local function onUpdate(dtReal, dtSim)
     -- nq.q, and a saturated road queue held them back for the whole drive; a share of the budget is theirs)
     local qWait = #nq.q - nq.head + 1
     local rqBudget = (qWait > 0 and nq.qShare) and budget * (1 - nq.qShare) or budget
+    -- Drain urgent bridge / navgraph messages first before peripheral road tiles.
+    if urq then
+      while uhead <= #urq do
+        local msg = urq[uhead]
+        uhead = uhead + 1
+        handle(msg)
+        done = done + 1
+        if done >= minN and hitchClock() - n0 >= rqBudget then break end
+      end
+      if uhead > #urq then
+        nq.urq, nq.uhead = {}, 1
+      else
+        nq.uhead = uhead
+      end
+    end
     while nq.rhead <= #nq.rq do
       local msg = nq.rq[nq.rhead]
       nq.rhead = nq.rhead + 1       -- (the slot kept, as nq.q's: holes make #nq.rq collapse and the tail was dropped)
