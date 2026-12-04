@@ -9,11 +9,13 @@ import unittest
 
 UI = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                   "mod", "beamng_earth", "ui")
-# engineLua("...") / engineLua(`...`) closed straight after the string: no callback
-CALL = re.compile(r'engineLua\(\s*(?P<q>["`])(?P<code>(?:\\.|(?!(?P=q)).)*)(?P=q)\s*\)', re.S)
+# engineLua("...") / engineLua('...') / engineLua(`...`) closed straight after the string: no callback
+CALL_NO_CB = re.compile(r'engineLua\(\s*(?P<q>["\'`])(?P<code>(?:\\.|(?!(?P=q)).)*)(?P=q)\s*\)', re.S)
+# engineLua("...", cb) / engineLua('...', cb) / engineLua(`...`, cb): with callback (expression)
+CALL_WITH_CB = re.compile(r'engineLua\(\s*(?P<q>["\'`])(?P<code>(?:\\.|(?!(?P=q)).)*)(?P=q)\s*,', re.S)
 
 
-def no_callback_calls():
+def _iter_calls(pattern):
     for root, _, files in os.walk(UI):
         for f in files:
             if not f.endswith((".vue", ".js")) or ".min." in f:
@@ -21,11 +23,19 @@ def no_callback_calls():
             p = os.path.join(root, f)
             with open(p, encoding="utf-8", errors="replace") as fh:
                 s = fh.read()
-            for m in CALL.finditer(s):
+            for m in pattern.finditer(s):
                 code = m.group("code")
                 if m.group("q") == "`":         # template literal: its ${...} parts stand in as a call (a value, or a field call)
                     code = re.sub(r"\$\{[^}]*\}", "x()", code)
                 yield os.path.relpath(p, UI), s[:m.start()].count("\n") + 1, code
+
+
+def no_callback_calls():
+    return _iter_calls(CALL_NO_CB)
+
+
+def with_callback_calls():
+    return _iter_calls(CALL_WITH_CB)
 
 
 @unittest.skipUnless(shutil.which("luajit"), "luajit not installed")
@@ -39,6 +49,17 @@ class NoCallbackCallsCompile(unittest.TestCase):
         out = subprocess.run(["luajit", "-"], input=script, capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(out.stdout.strip(), "", "engineLua calls without a callback that are not Lua statements:\n"
+                         + out.stdout)
+
+    def test_callback_expressions(self):
+        calls = list(with_callback_calls())
+        self.assertGreater(len(calls), 5)
+        script = "local bad = {}\n" + "".join(
+            f"if not loadstring('return (' .. {code!r} .. ')') then bad[#bad + 1] = {f'{f}:{n}'!r} end\n"
+            for f, n, code in calls) + "print(table.concat(bad, '\\n'))\n"
+        out = subprocess.run(["luajit", "-"], input=script, capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.strip(), "", "engineLua calls with a callback that are not Lua expressions:\n"
                          + out.stdout)
 
 

@@ -4016,13 +4016,15 @@ def far_tile(aid, lat, lon, tile, zoom, q, ref_zoom, with_sink, layout, tex):
 def _far_tile_key(lat, lon, tile, zoom, q, ref_zoom, with_sink, layout, tex):
     """far_tile's revisit key: what the tile and its texture are built from (farrestore's items are keyed on it)."""
     import revisit
+    import season as seasonmod
     import surface as surfacemod
     mask = tex.get("mask") if tex.get("mask") and tex["mask"][1] else None
     surf = ()           # (a near far tile has the roads painted into its photo: the photo's road surfaces in its key)
     if tile.size / max(int(tex["px"]), 1) <= surfacemod.PHOTO_ROADS_MAX_TEXEL:
         surf = _surf_tags(geodesy.EnuFrame(lat, lon), *tile.bbox)
     return revisit.key("far", *_far_key(lat, lon, tile, zoom, q, ref_zoom, with_sink, layout), tex["px"],
-                       mask[1] if mask else 0, tuple(tex["chain"]), tex["tone"], tex["leaf_on"], tex["season_mode"],
+                       mask[1] if mask else 0, tuple(tex["chain"]), tex["tone"], tex["leaf_on"],
+                       seasonmod.season_key(tex["season_mode"], lat),
                        bool(tex.get("online")), _s.widths is not None, _s.surface is not None,
                        *((tuple(sorted(tex["fin"].items())),) if tex.get("fin") else ()), *surf)
 

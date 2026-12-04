@@ -1909,7 +1909,15 @@ class Tracker:
         try:
             res = fut.result()
         except Exception as e:
-            log.debug("%s geotile %s: %s: %s", self.kind, key, type(e).__name__, e)
+            seen = getattr(self, "_fails_seen", None)
+            if seen is None:
+                seen = self._fails_seen = set()
+            kind = f"{type(e).__name__}: {e}"[:200]
+            if kind not in seen and not isinstance(e, (OSError, TimeoutError)):
+                seen.add(kind)
+                log.warning("%s geotile %s failed: %s", self.kind, key, kind, exc_info=e)
+            else:
+                log.debug("%s geotile %s: %s: %s", self.kind, key, type(e).__name__, e)
             return
         pre = res if isinstance(res, staging.Inlined) else None
         if pre is not None:

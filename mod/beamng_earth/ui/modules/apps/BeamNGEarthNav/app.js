@@ -537,7 +537,7 @@ angular.module('beamng.apps')
       }
 
       function fetchRoadsNow () {
-        bngApi.engineLua('if beamngEarth_turnByTurn and beamngEarth_turnByTurn.getRoads then return beamngEarth_turnByTurn.getRoads() end', function (res) {
+        bngApi.engineLua('beamngEarth_turnByTurn and beamngEarth_turnByTurn.getRoads and beamngEarth_turnByTurn.getRoads() or nil', function (res) {
           if (res && Array.isArray(res.roads)) {
             applyRoadSnapshot(res.seq, res.roads)
           }
@@ -836,7 +836,7 @@ angular.module('beamng.apps')
         } catch (e) {}
       }
       bngApi.engineLua('if beamngEarth_core then beamngEarth_core.hudApp("nav", true) end')
-      bngApi.engineLua('if beamngEarth_turnByTurn and beamngEarth_turnByTurn.uiState then return beamngEarth_turnByTurn.uiState() end', function (st) {
+      bngApi.engineLua('beamngEarth_turnByTurn and beamngEarth_turnByTurn.uiState and beamngEarth_turnByTurn.uiState() or nil', function (st) {
         if (st && typeof st === 'object') {
           scope.$evalAsync(function () { applyNav(st) })
         }

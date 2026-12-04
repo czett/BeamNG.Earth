@@ -1248,17 +1248,23 @@ class SlotPool:
 
     def _pick_local_job(self):
         """Under self._queue_cv: pick next runnable (tier, item) or compute wait timeout (None = wait indefinitely)."""
-        if self._queue[0]:
-            return 0, self._queue[0].popleft(), 0.0
         now = time.monotonic()
         if self._low_eligible(now):
             return 2, self._queue[1].popleft()[1:], 0.0
         if self._mid:
-            if self._mid_active == 0 or self._active_slots < self.workers:
-                return 1, self._mid.popleft()[1:], 0.0
-            if self._mid_active < self.workers and (now - self._mid[0][0]) >= self.MID_AGING_S:
+            aged = (now - self._mid[0][0]) >= self.MID_AGING_S
+            # On multi-worker pools, keep at least 1 slot for Tier 0 when roads are queued,
+            # while guaranteeing Tier 1 (_mid: trees, navgraph) 1 active slot + aging promotion.
+            mid_cap = max(1, self.workers - (1 if self._queue[0] and self.workers > 1 else 0))
+            if aged and self._mid_active < mid_cap:
                 self.mid_promotions += 1
                 return 1, self._mid.popleft()[1:], 0.0
+            if self._mid_active == 0 and (not self._queue[0] or self.workers > 1):
+                return 1, self._mid.popleft()[1:], 0.0
+        if self._queue[0]:
+            return 0, self._queue[0].popleft(), 0.0
+        if self._mid and self._active_slots < self.workers:
+            return 1, self._mid.popleft()[1:], 0.0
         if self._queue[1]:
             paused = bool(self._low_pauses) or now < self._low_resume_at
             if not paused:
@@ -1281,7 +1287,7 @@ class SlotPool:
                 timeout = min(timeout, max(0.02, self._low_resume_at - now))
             if not self._low_pauses and self.workers > 1 and (now - self._last_high_at) < self.LOW_COOLDOWN_S:
                 timeout = min(timeout, max(0.02, self.LOW_COOLDOWN_S - (now - self._last_high_at)))
-        elif self._mid and self._mid_active < self.workers:
+        if self._mid and self._mid_active < self.workers:
             rem = self.MID_AGING_S - (now - self._mid[0][0])
             if rem > 0.0:
                 timeout = min(timeout, max(0.02, rem))
