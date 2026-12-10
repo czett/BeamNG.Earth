@@ -176,6 +176,7 @@ mod bdtopo;
 mod nycmassing;
 mod rooftop;
 mod bldmesh;
+mod facade3d;
 mod specs;
 mod gsrows;
 mod places;
@@ -4032,30 +4033,30 @@ fn py_floordiv(x: f64, y: f64) -> f64 {
 #[pyfunction]
 #[pyo3(signature = (ring, z0, z_eave, wall, plain, band_k, bpt, good, floors, floor_h, shop, door_edge, door_pos,
                     roof_flat, seed, windows_false, front, lite, c, vary, win_cells, shop_edges=Vec::new(),
-                    shop_band=None))]
+                    shop_band=None, edge_classes=Vec::new()))]
 #[allow(clippy::too_many_arguments)]
 fn building_walls_np<'py>(py: Python<'py>, ring: PyReadonlyArray2<'py, f64>, z0: f64, z_eave: f64, wall: bool,
                           plain: bool, band_k: i64, bpt: i64, good: Vec<i64>, floors: i64, floor_h: f64, shop: bool,
                           door_edge: i64, door_pos: f64, roof_flat: bool, seed: f64, windows_false: bool, front: i64,
                           lite: bool, c: Vec<f64>, vary: Vec<(u8, i64, i64, i64)>, win_cells: Vec<(f64, f64)>,
-                          shop_edges: Vec<i64>, shop_band: Option<(f64, f64, f64)>)
+                          shop_edges: Vec<i64>, shop_band: Option<(f64, f64, f64)>, edge_classes: Vec<u8>)
                           -> PyResult<(Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<u8>>)> {
     let (p, uv, mid) = building_walls(py, ring, z0, z_eave, wall, plain, band_k, bpt, good, floors, floor_h, shop,
                                       door_edge, door_pos, roof_flat, seed, windows_false, front, lite, c, vary,
-                                      win_cells, shop_edges, shop_band)?;
+                                      win_cells, shop_edges, shop_band, edge_classes)?;
     Ok((p.into_pyarray(py), uv.into_pyarray(py), mid.into_pyarray(py)))
 }
 
 #[pyfunction]
 #[pyo3(signature = (ring, z0, z_eave, wall, plain, band_k, bpt, good, floors, floor_h, shop, door_edge, door_pos,
                     roof_flat, seed, windows_false, front, lite, c, vary, win_cells, shop_edges=Vec::new(),
-                    shop_band=None))]
+                    shop_band=None, edge_classes=Vec::new()))]
 #[allow(clippy::too_many_arguments)]
 fn building_walls(py: Python<'_>, ring: PyReadonlyArray2<'_, f64>, z0: f64, z_eave: f64, wall: bool, plain: bool,
                   band_k: i64, bpt: i64, good: Vec<i64>, floors: i64, floor_h: f64, shop: bool, door_edge: i64,
                   door_pos: f64, roof_flat: bool, seed: f64, windows_false: bool, front: i64, lite: bool, c: Vec<f64>,
                   vary: Vec<(u8, i64, i64, i64)>, win_cells: Vec<(f64, f64)>, shop_edges: Vec<i64>,
-                  shop_band: Option<(f64, f64, f64)>)
+                  shop_band: Option<(f64, f64, f64)>, edge_classes: Vec<u8>)
                   -> PyResult<(Vec<f64>, Vec<f64>, Vec<u8>)> {
     if c.len() != 18 {
         return Err(pyo3::exceptions::PyValueError::new_err("building_walls: 18 constants"));
@@ -4106,6 +4107,9 @@ fn building_walls(py: Python<'_>, ring: PyReadonlyArray2<'_, f64>, z0: f64, z_ea
         };
         let n = pts.len();
         for i in 0..n {
+            if edge_classes.get(i).copied() == Some(2) {
+                continue;
+            }
             let (a, b) = (pts[i], pts[(i + 1) % n]);
             let l = py_hypot(b.0 - a.0, b.1 - a.1);
             if l < 0.05 {
@@ -8055,6 +8059,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // (675 and 676 went to deckpieces and meshtrim on dev). snowpack::py::register is the one call at the 655 block above.
     // 681 (680 is claimed by radio-s13a-impl): snowpack.rs v1 replay bindings SnowShard.point / road_levels, the
     // saved-state caps and snowpack_sample(h0) for server/snowpack.py (W5 J5; the dev 679 binary lacks them).
+    facade3d::register(m)?;
     m.add("VERSION", 682)?;
     Ok(())
 }
