@@ -8075,6 +8075,6 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(roofs::skeleton_roof_v2, m)?)?;
     m.add_function(wrap_pyfunction!(roofs::add_roof_features, m)?)?;
     facade3d::register(m)?;
-    m.add("VERSION", 682)?;
+    m.add("VERSION", 683)?;
     Ok(())
 }

@@ -156,13 +156,13 @@ impl AoFactors {
 pub fn ao_ground(z: f64, z_ground: f64, is_shop: bool) -> f64 {
     let h = z - z_ground;
     if h <= 0.0 {
-        if is_shop { 0.80 } else { 0.54 }
+        if is_shop { 0.68 } else { 0.24 }
     } else if h <= SOCKEL_H_M {
         let t = h / SOCKEL_H_M;
-        if is_shop { 0.80 + 0.14 * t } else { 0.54 + 0.13 * t }
+        if is_shop { 0.68 + 0.18 * t } else { 0.24 + 0.14 * t }
     } else if h <= SOCKEL_H_M + 0.65 {
         let u = (h - SOCKEL_H_M) / 0.65;
-        if is_shop { 0.95 + 0.05 * u } else { 0.90 + 0.10 * u }
+        if is_shop { 0.90 + 0.10 * u } else { 0.82 + 0.18 * u }
     } else {
         1.0
     }
@@ -402,6 +402,22 @@ fn emit_beveled_plinth(
         lut,
         alpha,
         [ao_b, ao_b, ao_t, ao_t],
+    );
+
+    // Bottom cap for watertightness
+    emit_ao_quad(
+        mesh,
+        [
+            [pa[0], pa[1], z0],
+            [pb[0], pb[1], z0],
+            [pb_out[0], pb_out[1], z0],
+            [pa_out[0], pa_out[1], z0],
+        ],
+        UV_PLAIN,
+        mat,
+        lut,
+        alpha,
+        [ao_b, ao_b, ao_b, ao_b],
     );
 
     // Left and right end caps for watertightness
@@ -937,20 +953,26 @@ pub fn emit_building_walls_3d_rs(
 
             // Decide which floor & bay range gets a balcony (1-2 bays wide on floors 1..floors-1)
             let mut balcony_plan: Vec<(i64, i64, i64)> = Vec::new(); // (floor, bay_start, bay_end_excl)
-            if params.floors >= 2 && nb >= 2 && !params.shop {
-                for f in 1..params.floors {
-                    if py_hash01_fints(params.seed, &[edge_idx as i64, f, 99]) < 0.32 {
-                        let width_bays = if nb >= 3 && py_hash01_fints(params.seed, &[edge_idx as i64, f, 100]) < 0.45 {
-                            2
-                        } else {
-                            1
-                        };
-                        let max_start = nb - width_bays;
-                        let b0 = (py_hash01_fints(params.seed, &[edge_idx as i64, f, 101]) * (max_start + 1) as f64)
-                            .trunc() as i64;
-                        let b0 = b0.clamp(0, max_start);
-                        balcony_plan.push((f, b0, b0 + width_bays));
+            if params.floors >= 2 && nb >= 1 && !params.shop {
+                if nb >= 2 {
+                    for f in 1..params.floors {
+                        if py_hash01_fints(params.seed, &[edge_idx as i64, f, 99]) < 0.32 {
+                            let width_bays = if nb >= 3 && py_hash01_fints(params.seed, &[edge_idx as i64, f, 100]) < 0.45 {
+                                2
+                            } else {
+                                1
+                            };
+                            let max_start = nb - width_bays;
+                            let b0 = (py_hash01_fints(params.seed, &[edge_idx as i64, f, 101]) * (max_start + 1) as f64)
+                                .trunc() as i64;
+                            let b0 = b0.clamp(0, max_start);
+                            balcony_plan.push((f, b0, b0 + width_bays));
+                        }
                     }
+                }
+                if balcony_plan.is_empty() && params.door_edge >= 0 && edge_idx as i64 == params.door_edge {
+                    let b0 = ((params.door_pos / bay_w).trunc() as i64).clamp(0, nb - 1);
+                    balcony_plan.push((1, b0, b0 + 1));
                 }
             }
 

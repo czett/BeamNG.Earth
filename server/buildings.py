@@ -1934,7 +1934,18 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False, gmin=None
             mat_idx["bne_bld_fac_white"] if spec.wall else None]
     edge_classes = [int(c) for c in (getattr(spec, "edge_classes", None) or ())]
     edge_spans = list(getattr(spec, "edge_spans", None) or ())
-    if not hole and _USE_NATIVE_BLDMESH and isinstance(m, fast._ef.BldMesh) and hasattr(fast._ef, "emit_building_walls_3d"):
+    if (
+        not lite
+        and not hole
+        and not spec.wall
+        and not lobby
+        and spec.floors <= 6
+        and band != BAND_TALL
+        and (bool(spec.street) or bool(edge_spans) or bool(edge_classes) or getattr(spec, "de_in", False))
+        and _USE_NATIVE_BLDMESH
+        and isinstance(m, fast._ef.BldMesh)
+        and hasattr(fast._ef, "emit_building_walls_3d")
+    ):
         consts_3d = [
             float(SIDING_UV_M), float(TILE_PX_M), float(FOUNDATION_M), float(BANDS),
             float(BAND_SHOP[0]), float(BAND_SHOP[1]), float(DOOR_GAP_M), float(PLAIN_STRIP),
