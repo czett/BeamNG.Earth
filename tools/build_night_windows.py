@@ -15,21 +15,32 @@ less lit windows depending on how late it is, peaking at 5 am"): a later step's 
 (a window dark in the evening stays dark), at 3 am about a third of the evening's. (After S-moreo's PR #916: its levels
 and its curtain-wall rooms; one map per step instead of a material per variant.)
 
+Also writes one glass-pane opacity mask per window SHEET (lossless WebP under mod/texture_sources, encoded at
+install to BC4). Each material samples its own sheet, so the mask must be authored in that sheet's own UV layout:
+the plaster mask keeps the measured OPENINGS + SHOPFRONT panes; the metal (shop), metal_02 (office) and corporate
+(lobby) masks are derived from buildings.py's band / bay constants. Frames, mullions, spandrels and masonry stay 0.
+
 The windows are picked per sheet cell (buildings.py's bands and bays), so a cell lit is lit wherever it is used.
-Deterministic. Needs the game's trim textures (the game folder's content/assets/materials/trim.zip).
+Deterministic. Needs the game's trim textures (the game folder's content/assets/materials/trim.zip); only the masks
+can be made without them (glass_mask() is pure).
 
     python3 tools/build_night_windows.py [--game DIR]
 """
 import argparse
 import io
 import os
+import sys
 import zipfile
 
 import numpy as np
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "server"))
+import buildings as bld  # noqa: E402  the single source of truth for the window sheets' bands and bays
 OUT = os.path.join(HERE, "..", "mod", "beamng_earth", "levels", "beamng_earth", "art", "shapes", "beamngEarth")
+# The lossless mask source lives beside the other texture sources (never inside the shipped mod: no PNG/WebP there).
+SOURCES = os.path.join(HERE, "..", "mod", "texture_sources", "levels", "beamng_earth", "art", "shapes", "beamngEarth")
 PLASTER = "assets/materials/trim/plaster/t_highrise_plaster/t_highrise_plaster_b.color.dds"
 METAL_E = "assets/materials/trim/metal/t_highrise_metal/t_highrise_metal_e.color.dds"
 # the night's steps: a map's file name suffix (nightlights.lua M.MAPS); a window with out k (> 0) is dark from step k
@@ -50,6 +61,29 @@ OPENINGS = [
     [((46, 814, 154, 946), 0, 0), ((252, 814, 360, 946), 0.15, 1), ((458, 814, 566, 946), 0.05, 0),
      ((662, 814, 770, 946), 0, 0), ((866, 814, 974, 946), 1.0, 0)],
 ]
+# Commercial glazing for the facade opacity mask, in the same 1024 x 1024 sheet space as OPENINGS (image top first).
+# These are the panes themselves: the mullions between them and the spandrel bands above are left out, so they stay
+# opaque (0) in the mask. Two shopfront ribbons (the ground-floor and mezzanine bays); the upper residential bands'
+# glazing comes from OPENINGS. (The interior-atlas shader uses the mask to find where a room is seen through glass.)
+SHOPFRONT = [
+    (44, 818, 232, 944), (242, 818, 430, 944), (440, 818, 628, 944), (638, 818, 826, 944),
+    (836, 818, 982, 944),
+    (62, 576, 298, 708), (308, 576, 544, 708), (554, 576, 790, 708), (800, 576, 986, 708),
+]
+INSET = 2                       # px kept black round every pane: the frame / mullion stays opaque
+# Each material binds a different sheet, so each gets its own mask in that sheet's UV layout. The band tuples below
+# ARE buildings.py's constants (imported, not copied): (band index, bays per 1024 px, optional good bays). A None band
+# is not sampled by that material and must stay opaque. The lobby's continuous ribbon uses buildings.LOBBY_BAND instead.
+SHEET_BANDS = {
+    'bne_facade_glass_mask': (bld.BAND_TALL, bld.BAND_PANEL, bld.BAND_SASH, bld.BAND_BRICK),
+    'bne_shop_glass_mask': (None, None, bld.BAND_SHOP, None),       # mats[1] only ever samples band 2 (shop_k)
+    'bne_office_glass_mask': (bld.BAND_OFFICE, bld.BAND_OFFICE2, None, None),
+    'bne_lobby_glass_mask': None,                                   # LOBBY_BAND + LOBBY_BAYS
+}
+LOBBY_BAYS = 3                  # three bays per repeat of buildings.LOBBY_BAND (buildings.py:115)
+BAND_EPS = 1.5 / 1024           # the inset in v that buildings' band_v() puts round every band
+BAY_MULLION = 0.08              # share of a bay left dark each side (frame / mullion)
+BAND_SPANDREL = 0.08            # share of a band left dark top and bottom (spandrel)
 WARM = (1.0, 0.70, 0.38)       # incandescent / warm LED, ~2700 K
 WARMER = (1.0, 0.62, 0.30)
 COOL = (0.78, 0.86, 1.0)       # cool white, ~5000 K
@@ -175,6 +209,50 @@ def office(stock_e, rooms, step=0):
     return Image.fromarray(np.clip(out + 0.5, 0, 255).astype(np.uint8))
 
 
+def glass_mask(sheet='bne_facade_glass_mask', size=1024):
+    """A material's own glass mask (mode 'L'): 255 in a pane, 0 on frames, mullions, spandrels and masonry.
+    The plaster sheet keeps the measured OPENINGS and SHOPFRONT panes. The other three come from buildings.py's
+    geometry: a material samples whole bays of a band, so a pane is one bay inset by BAY_MULLION, the band's rows
+    from buildings' band_v() inset by BAND_SPANDREL (the lobby's rows from LOBBY_BAND). Pure (no trim.zip)."""
+    a = np.zeros((size, size), np.uint8)
+    if sheet == 'bne_facade_glass_mask':
+        panes = [cell[0] for band in OPENINGS for cell in band if cell is not None] + SHOPFRONT
+        scale = size / 1024.0
+        for x0, y0, x1, y1 in panes:
+            x0, y0, x1, y1 = [int(round(v * scale)) for v in (x0, y0, x1, y1)]
+            a[y0 + INSET:y1 - INSET, x0 + INSET:x1 - INSET] = 255
+        return Image.fromarray(a, "L")
+    bands = []
+    if sheet == 'bne_lobby_glass_mask':
+        sv0, sv1, _unit = bld.LOBBY_BAND
+        bands.append(((1 - sv1) * size, (1 - sv0) * size, LOBBY_BAYS, None))
+    else:
+        for k, spec in enumerate(SHEET_BANDS[sheet]):
+            if spec is None:
+                continue                        # that band is not sampled by this material: stay opaque
+            bays = spec[1]
+            good = spec[2] if len(spec) > 2 else None
+            bands.append(((k / bld.BANDS + BAND_EPS) * size,
+                          ((k + 1) / bld.BANDS - BAND_EPS) * size, bays, good))
+    for y0, y1, bays, good in bands:
+        sy = max(INSET, int(round(BAND_SPANDREL * (y1 - y0))))
+        sx = max(INSET, int(round(BAY_MULLION * size / bays)))
+        y0, y1 = int(round(y0)) + sy, int(round(y1)) - sy
+        for g in (good if good is not None else range(bays)):
+            x0 = int(round(g * size / bays)) + sx
+            x1 = int(round((g + 1) * size / bays)) - sx
+            a[y0:y1, x0:x1] = 255
+    return Image.fromarray(a, "L")
+
+
+def _write_source(img, name):
+    """Save a lossless WebP source into mod/texture_sources (install.py encodes it into the shipped DDS)."""
+    p = os.path.join(SOURCES, name)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    img.save(p, format="WEBP", lossless=True, method=6)
+    return p
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--game", default=os.path.expanduser("~/.local/share/Steam/steamapps/common/BeamNG.drive"))
@@ -188,6 +266,11 @@ def main():
             img.save(p, optimize=True)
             lit = (np.asarray(img).max(2) > 8).mean()
             print(p, img.size, os.path.getsize(p), "bytes,", f"{lit:.1%} of pixels lit")
+    for name in SHEET_BANDS:
+        mask = glass_mask(name)
+        p = _write_source(mask, name + ".data.webp")
+        glass = (np.asarray(mask) == 255).mean()
+        print(p, mask.size, os.path.getsize(p), "bytes,", f"{glass:.1%} of pixels glass")
 
 
 if __name__ == "__main__":
