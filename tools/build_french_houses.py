@@ -18,6 +18,16 @@ OUT = ROOT / "mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/fr_hou
 VFS = "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses"
 SIZE = 512
 SURFACES = ("stucco", "stone", "brick", "wood", "roller", "tile", "canal", "slate")
+ROUGH_RANGE = {
+    "brick": (0.75, 0.95),
+    "canal": (0.65, 0.90),
+    "roller": (0.55, 0.80),
+    "slate": (0.55, 0.82),
+    "stone": (0.75, 0.95),
+    "stucco": (0.78, 0.95),
+    "tile": (0.62, 0.88),
+    "wood": (0.65, 0.88),
+}
 # The lit glass's emissive map: a strip of cells, each lit window one (server/francehouse_mesh.py LIT_GLASS_CELLS, its
 # UVs all at the cell's centre), each cell's (level, the night's step it goes dark at: 0 lit all night) (the user,
 # 2026-11-08: "the brightness of windows should be randomized at night", "have less lit windows depending on how late it
@@ -96,22 +106,29 @@ def pixels(kind):
 
 
 def build(out=OUT):
+    import ingest_rail_textures as irt
+
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     materials = {}
     for kind in SURFACES:
         gray = pixels(kind)
-        save_png(Image.fromarray(np.repeat(gray[:, :, None], 3, axis=2)), out / (kind + ".color.png"))
+        rgb = np.repeat(gray[:, :, None], 3, axis=2)
+        save_png(Image.fromarray(rgb), out / (kind + ".color.png"))
         h = gray.astype(np.int16)
         strength = 1 if kind == "stucco" else 2
         nx = np.clip(128 + (np.roll(h, 1, 1) - np.roll(h, -1, 1)) * strength, 1, 254)
         ny = np.clip(128 - (np.roll(h, 1, 0) - np.roll(h, -1, 0)) * strength, 1, 254)
         normal = np.stack([nx, ny, np.full_like(nx, 255)], axis=2).astype(np.uint8)
         save_png(Image.fromarray(normal), out / (kind + ".normal.png"))
+        rough = irt.roughness_map(rgb.astype(np.float64), *ROUGH_RANGE[kind])
+        save_png(Image.fromarray(rough), out / (kind + ".rough.png"))
         name = "bne_fr_house_" + kind
         stage = {"baseColorMap": VFS + "/" + kind + ".color.png",
-                 "normalMap": VFS + "/" + kind + ".normal.png", "baseColorFactor": [1, 1, 1, 1],
-                 "metallicFactor": 0, "roughnessFactor": .88, "vertColor": True}
+                 "normalMap": VFS + "/" + kind + ".normal.png",
+                 "roughnessMap": VFS + "/" + kind + ".rough.png",
+                 "baseColorFactor": [1, 1, 1, 1],
+                 "metallicFactor": 0, "roughnessFactor": 1, "vertColor": True}
         materials[name] = material(name, stage)
     for kind in ("trim", "glass", "glass_lit", "metal"):
         name = "bne_fr_house_" + kind

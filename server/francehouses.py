@@ -178,7 +178,12 @@ def adapt(spec, attrs, lat, lon):
     roof_rgb = pick(((.75, .42, .28), (.64, .35, .25), (.69, .43, .30), (.54, .38, .30)), "roof")
     if roof_kind == "slate":
         roof_rgb = pick(((.27, .30, .32), (.32, .35, .37), (.25, .27, .29)), "slate")
-    roof_rgb = b.parse_color(attrs.get("roof_color")) or roof_rgb
+    rc = b.parse_color(attrs.get("roof_color"))
+    ph = attrs.get("_roof_photo")
+    if rc is not None:
+        roof_rgb = rc
+    elif ph is not None and roof != "flat" and rmat not in {"metal", "zinc", "steel", "copper", "glass", "concrete", "bitumen", "asphalt", "shingle", "shingles"}:
+        roof_rgb = b.photo_tint("bne_fr_house_" + roof_kind, ph) or tuple(float(c) for c in ph[:3])
     roof_look = b.custom_look("bne_fr_house_" + roof_kind, roof_rgb)
     if roof == "flat" or rmat in {"metal", "zinc", "steel", "copper", "glass", "concrete", "bitumen", "asphalt", "shingle", "shingles"}:
         roof_look = spec.roof_mat             # retain mapped specialist materials

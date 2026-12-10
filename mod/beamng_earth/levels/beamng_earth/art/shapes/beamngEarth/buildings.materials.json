@@ -107,6 +107,9 @@
     "Stages": [
       {
         "baseColorMap": "/assets/materials/tileable/roofing/asphalt_roof/t_asphalt_roof_b.color.png",
+        "normalMap": "/assets/materials/tileable/roofing/asphalt_roof/t_asphalt_roof_nm.normal.png",
+        "roughnessMap": "/assets/materials/tileable/roofing/asphalt_roof/t_asphalt_roof_r.data.png",
+        "ambientOcclusionMap": "/assets/materials/tileable/roofing/asphalt_roof/t_asphalt_roof_ao.data.png",
         "metallicFactor": 0,
         "baseColorFactor": [
           1,
@@ -115,7 +118,7 @@
           1
         ],
         "vertColor": true,
-        "roughnessFactor": 0.9
+        "roughnessFactor": 1
       },
       {},
       {},
@@ -290,7 +293,10 @@
     "Stages": [
       {
         "baseColorMap": "/assets/materials/tileable/concrete/concrete_precast1/t_concrete_precast1_b.color.png",
-        "roughnessFactor": 0.85,
+        "normalMap": "/assets/materials/tileable/concrete/concrete_precast1/t_concrete_precast1_nm.normal.png",
+        "roughnessMap": "/assets/materials/tileable/concrete/concrete_precast1/t_concrete_precast1_r.data.png",
+        "ambientOcclusionMap": "/assets/materials/tileable/concrete/concrete_precast1/t_concrete_precast1_ao.data.png",
+        "roughnessFactor": 0.9,
         "metallicFactor": 0,
         "baseColorFactor": [
           1,
@@ -315,8 +321,12 @@
     "Stages": [
       {
         "baseColorMap": "/assets/materials/tileable/metal/m_metal_wall_corrugate/t_metal_wall_corrugated_b.color.png",
-        "roughnessFactor": 0.85,
-        "metallicFactor": 0,
+        "normalMap": "/assets/materials/tileable/metal/m_metal_wall_corrugate/t_metal_wall_corrugated_nm.normal.png",
+        "roughnessMap": "/assets/materials/tileable/metal/m_metal_wall_corrugate/t_metal_wall_corrugated_r.data.png",
+        "ambientOcclusionMap": "/assets/materials/tileable/metal/m_metal_wall_corrugate/t_metal_wall_corrugated_ao.data.png",
+        "metallicMap": "/assets/materials/tileable/metal/m_metal_wall_corrugate/t_metal_wall_corrugated_m.data.png",
+        "roughnessFactor": 0.88,
+        "metallicFactor": 0.65,
         "baseColorFactor": [
           1,
           1,
@@ -501,6 +511,9 @@
     "persistentId": "768b8e23-153c-59b3-bd65-5eb1c8a83649",
     "Stages": [
       {
+        "normalMap": "/assets/materials/tileable/metal/metal_paint/metal_paint_nm.normal.dds",
+        "roughnessMap": "/assets/materials/trim/metal/t_highrise_metal/t_highrise_metal_r.data.png",
+        "ambientOcclusionMap": "/assets/materials/trim/metal/t_highrise_metal/t_highrise_metal_ao.data.png",
         "baseColorFactor": [
           1,
           1,
@@ -530,6 +543,9 @@
     "persistentId": "3a92f128-2354-5380-96d6-967a6a84cc09",
     "Stages": [
       {
+        "normalMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_nm.normal.png",
+        "roughnessMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_r.data.png",
+        "ambientOcclusionMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_ao.data.png",
         "baseColorFactor": [
           1,
           1,
@@ -589,6 +605,9 @@
     "persistentId": "ff1a0bba-4adb-525a-b371-6ceed6659dae",
     "Stages": [
       {
+        "normalMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_nm.normal.png",
+        "roughnessMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_r.data.png",
+        "ambientOcclusionMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_ao.data.png",
         "baseColorFactor": [
           1,
           1,
@@ -975,6 +994,116 @@
           0,
           0
         ]
+      },
+      {},
+      {},
+      {}
+    ],
+    "translucent": false
+  },
+  "bne_bld_concrete": {
+    "name": "bne_bld_concrete",
+    "mapTo": "bne_bld_concrete",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "4f8a1e20-61b8-5e1c-9d2a-8c3e7a4b5f01",
+    "Stages": [
+      {
+        "baseColorMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_b.color.png",
+        "normalMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_nm.normal.png",
+        "roughnessMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_r.data.png",
+        "ambientOcclusionMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_ao.data.png",
+        "metallicFactor": 0,
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "vertColor": true
+      },
+      {},
+      {},
+      {}
+    ],
+    "groundType": "CONCRETE",
+    "translucent": false
+  },
+  "bne_bld_solar": {
+    "name": "bne_bld_solar",
+    "mapTo": "bne_bld_solar",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "8b7d31e4-9a4e-5d73-a10f-4f9b2c1d6e02",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_solar_b.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_solar_nm.normal.dds",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_solar_r.data.dds",
+        "metallicMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_solar_m.data.dds",
+        "roughnessFactor": 1,
+        "metallicFactor": 1,
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "vertColor": true
+      },
+      {},
+      {},
+      {}
+    ],
+    "translucent": false
+  },
+  "bne_bld_timber": {
+    "name": "bne_bld_timber",
+    "mapTo": "bne_bld_timber",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "c52e90b8-3d12-58c9-b742-1a8f0c3e9d03",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_timber_b.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_timber_nm.normal.dds",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_timber_r.data.dds",
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "vertColor": true
+      },
+      {},
+      {},
+      {}
+    ],
+    "translucent": false
+  },
+  "bne_bld_brick_neutral": {
+    "name": "bne_bld_brick_neutral",
+    "mapTo": "bne_bld_brick_neutral",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "d71f42c9-5e23-5a8d-8e53-2b9a1d4f0e04",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_brick_neutral_b.color.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_brick_neutral_nm.normal.dds",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_bld_brick_neutral_r.data.dds",
+        "roughnessFactor": 1,
+        "metallicFactor": 0,
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "vertColor": true
       },
       {},
       {},

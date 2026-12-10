@@ -203,7 +203,7 @@ BASE_SCHEMA = """id VARCHAR, version INTEGER, subtype VARCHAR, class VARCHAR, na
     sources STRUCT(property VARCHAR, dataset VARCHAR, license VARCHAR, record_id VARCHAR)[], level INTEGER,
     source_tags MAP(VARCHAR, VARCHAR)"""
 PLACE_SCHEMA = """id VARCHAR, version INTEGER, names STRUCT("primary" VARCHAR), basic_category VARCHAR,
-    taxonomy STRUCT("primary" VARCHAR), brand STRUCT(wikidata VARCHAR, names STRUCT("primary" VARCHAR)),
+    taxonomy STRUCT("primary" VARCHAR, hierarchy VARCHAR[]), brand STRUCT(wikidata VARCHAR, names STRUCT("primary" VARCHAR)),
     sources STRUCT(property VARCHAR, dataset VARCHAR, license VARCHAR, record_id VARCHAR)[], operating_status VARCHAR,
     confidence DOUBLE"""
 # the divisions theme (placenames.py): names with their common (per language) names
@@ -318,7 +318,8 @@ def features():
                 height=20.0, wkt=_wkt_line([_cell_xy(0.0, 0.1), _cell_xy(1.0, 0.1)]))]
     # a Sheetz (a convenience store by its category, a fuel seller by its brand: the gas stations, 2026-10-23)
     pla = [dict(id="pla-sheetz", version=1, names={"primary": "Sheetz"}, basic_category="convenience_store",
-                taxonomy={"primary": "convenience_store"}, brand={"wikidata": "Q7492551", "names": {"primary": "Sheetz"}},
+                taxonomy={"primary": "convenience_store", "hierarchy": ["retail", "convenience_store"]},
+                brand={"wikidata": "Q7492551", "names": {"primary": "Sheetz"}},
                 sources=[dict(OSM, dataset="meta", record_id="m1")], operating_status="open", confidence=0.92,
                 wkt="POINT({!r} {!r})".format(*_cell_xy(0.6, 0.3)))]
     # the status bar's place names (placenames.py): the city, a neighbourhood (not a town: left out by the layer's

@@ -209,14 +209,14 @@ LAYERS = {
                       cols=f"subtype, class, {_NAME}, {_SRC}, height, min_height, num_floors, "
                            "num_floors_underground, min_floor, level, is_underground, has_parts, roof_shape, "
                            "roof_height, roof_direction, roof_orientation, roof_material, roof_color, "
-                           "facade_material, facade_color, "
+                           "facade_material, facade_color, roof_levels, roof_angle, "
                            "COALESCE(list_filter(sources, lambda s: s.property = '/properties/height')[1].dataset, "
                            "CASE WHEN height IS NOT NULL THEN sources[1].dataset END) AS height_src",
                       text=("subtype", "class", "name", "src_dataset", "src_record", "roof_shape",
                             "roof_orientation", "roof_material", "roof_color", "facade_material",
                             "facade_color", "height_src"),
                       float=("height", "min_height", "num_floors", "num_floors_underground", "min_floor",
-                             "level", "roof_height", "roof_direction"),
+                             "level", "roof_height", "roof_direction", "roof_levels", "roof_angle"),
                       bool=("is_underground", "has_parts")),
     # parts of buildings (towers on podiums, setbacks): each its own height range; buildings.py draws a
     # building's parts in place of its footprint (has_parts)
@@ -226,11 +226,11 @@ LAYERS = {
     "building_parts": dict(theme="buildings", type="building_part", clip=False,
                            cols=f"building_id, {_SRC}, height, min_height, num_floors, min_floor, roof_shape, "
                                 "roof_height, facade_color, roof_color, facade_material, roof_material, "
-                                "roof_direction, roof_orientation",
+                                "roof_direction, roof_orientation, roof_levels, roof_angle",
                            text=("building_id", "src_dataset", "src_record", "roof_shape", "facade_color",
                                  "roof_color", "facade_material", "roof_material", "roof_orientation"),
                            float=("height", "min_height", "num_floors", "min_floor", "roof_height",
-                                  "roof_direction")),
+                                  "roof_direction", "roof_levels", "roof_angle")),
     "water": dict(theme="base", type="water", clip=True,
                   cols=f"subtype, class, {_NAME}, {_SRC}, level, is_salt, is_intermittent, {_TAGS}",
                   text=("subtype", "class", "name", "src_dataset", "src_record", "tags"),
@@ -247,10 +247,12 @@ LAYERS = {
     # beam so I want to include it on this impressive map mod"). Schema of 2026-09-23.1: basic_category and
     # taxonomy.primary (the old categories column is gone), brand.wikidata / brand.names.primary
     "places": dict(theme="places", type="place", clip=False,
-                   cols=f"basic_category, taxonomy.\"primary\" AS taxonomy, brand.wikidata AS brand_wikidata, "
+                   cols=f"basic_category, taxonomy.\"primary\" AS taxonomy, "
+                        f"array_to_string(taxonomy.hierarchy, '|') AS taxonomy_hierarchy, "
+                        f"brand.wikidata AS brand_wikidata, "
                         f"brand.names.\"primary\" AS brand_name, {_NAME}, {_SRC}, operating_status, confidence",
-                   text=("basic_category", "taxonomy", "brand_wikidata", "brand_name", "name", "src_dataset",
-                         "src_record", "operating_status"),
+                   text=("basic_category", "taxonomy", "taxonomy_hierarchy", "brand_wikidata", "brand_name",
+                         "name", "src_dataset", "src_record", "operating_status"),
                    float=("confidence",)),
     # the status bar's town, state and country (placenames.py, GitHub #602: no outside geocoder): the towns'
     # points (no geometry read: the bbox centre is the point) with their names in DIVISION_LANGS (names.common:

@@ -224,6 +224,7 @@
         "roughnessMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_r.data.png",
         "ambientOcclusionMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_ao.data.png",
         "metallicFactor": 0,
+        "vertColor": true,
         "baseColorFactor": [
           0.82,
           0.8,

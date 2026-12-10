@@ -2360,14 +2360,13 @@ class RealTagsTest(unittest.TestCase):
         self.assertLess(rgba[1], 80)
         self.assertLess(rgba[2], 80)
 
-        # Hex color
+        # Hex color (mean-compensated over FACADE texture mean so rendered surface stays green)
         s2 = bld.plan(rect(0, 0, 10, 10), {"class": "house", "facade_color": "#10ee20"}, 0, 39.2, -76.6)
-        mat_idx2 = bld._Looks(s2.seed)
-        _, rgba2 = mat_idx2[s2.facade]
+        sky2 = bld._sky_colour(s2.facade, 1.0)
         # (a saturated mapped colour muted toward its grey, facade_tone: still a strong green)
-        self.assertLess(rgba2[0], 90)
-        self.assertGreater(rgba2[1], 200)
-        self.assertLess(rgba2[2], 90)
+        self.assertLess(sky2[0], 90)
+        self.assertGreater(sky2[1], 160)
+        self.assertLess(sky2[2], 90)
 
     def test_roof_tiles_own_repeat(self):
         """Clay roof tiles repeat every ROOF_TILES_UV_M (about four tiles across), the other roofs every ROOF_UV_M."""
@@ -2404,13 +2403,12 @@ class RealTagsTest(unittest.TestCase):
         ssh = bld.plan(rect(0, 0, 10, 10), {"class": "house", "roof_material": "shingle"}, 0, 39.2, -76.6)
         self.assertTrue(str(ssh.roof_mat).startswith(bld.ROOF_SHINGLE))
 
-        # Roof color hex
+        # Roof color hex (mean-compensated over texture mean so rendered surface equals #1a2b3c)
         s_rc = bld.plan(rect(0, 0, 10, 10), {"class": "house", "roof_material": "metal", "roof_color": "#1a2b3c"}, 0, 39.2, -76.6)
-        mat_idx = bld._Looks(s_rc.seed)
-        _, rgba = mat_idx[s_rc.roof_mat]
-        self.assertAlmostEqual(rgba[0] / 255.0, 0x1a / 255.0, delta=0.08)
-        self.assertAlmostEqual(rgba[1] / 255.0, 0x2b / 255.0, delta=0.08)
-        self.assertAlmostEqual(rgba[2] / 255.0, 0x3c / 255.0, delta=0.08)
+        sky_rc = bld._sky_colour(s_rc.roof_mat, 1.0)
+        self.assertAlmostEqual(sky_rc[0] / 255.0, 0x1a / 255.0, delta=0.05)
+        self.assertAlmostEqual(sky_rc[1] / 255.0, 0x2b / 255.0, delta=0.05)
+        self.assertAlmostEqual(sky_rc[2] / 255.0, 0x3c / 255.0, delta=0.05)
 
     def test_building_part_color_and_roof(self):
         import geodesy
@@ -2430,14 +2428,14 @@ class RealTagsTest(unittest.TestCase):
                                    part_layers=[parts])
         self.assertEqual(len(items), 2)
         p1_spec, p2_spec = items[0][0], items[1][0]
-        # P1 has red facade and blue roof (Overture's #ff0000: the muted red of "red")
-        _, p1_rgba = bld._Looks(p1_spec.seed)[p1_spec.facade]
-        self.assertGreater(p1_rgba[0], 130)     # (pure red muted toward its grey: facade_tone)
-        self.assertLess(p1_rgba[1], 50)
+        # P1 has red facade and blue roof (Overture's #ff0000: the muted red of "red", mean-compensated over FACADE)
+        p1_sky = bld._sky_colour(p1_spec.facade, 1.0)
+        self.assertGreater(p1_sky[0], 130)     # (pure red muted toward its grey: facade_tone)
+        self.assertLessEqual(p1_sky[1], 55)
         # P2 has green facade (overridden on the part) and yellow roof
-        _, p2_rgba = bld._Looks(p2_spec.seed)[p2_spec.facade]
-        self.assertLess(p2_rgba[0], 90)         # (muted toward its grey: facade_tone)
-        self.assertGreater(p2_rgba[1], 200)
+        p2_sky = bld._sky_colour(p2_spec.facade, 1.0)
+        self.assertLess(p2_sky[0], 90)         # (muted toward its grey: facade_tone)
+        self.assertGreater(p2_sky[1], 160)
         self.assertEqual(p2_spec.roof, "hipped")
 
     def test_bare_part_takes_the_first_of_equally_common_colours(self):

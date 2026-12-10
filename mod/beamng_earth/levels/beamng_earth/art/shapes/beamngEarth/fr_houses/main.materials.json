@@ -11,7 +11,8 @@
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/brick.color.dds",
         "metallicFactor": 0,
         "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/brick.normal.dds",
-        "roughnessFactor": 0.88,
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/brick.rough.dds",
+        "roughnessFactor": 1,
         "vertColor": true
       }
     ],
@@ -35,7 +36,8 @@
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/canal.color.dds",
         "metallicFactor": 0,
         "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/canal.normal.dds",
-        "roughnessFactor": 0.88,
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/canal.rough.dds",
+        "roughnessFactor": 1,
         "vertColor": true
       }
     ],
@@ -131,7 +133,8 @@
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/roller.color.dds",
         "metallicFactor": 0,
         "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/roller.normal.dds",
-        "roughnessFactor": 0.88,
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/roller.rough.dds",
+        "roughnessFactor": 1,
         "vertColor": true
       }
     ],
@@ -155,7 +158,8 @@
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/slate.color.dds",
         "metallicFactor": 0,
         "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/slate.normal.dds",
-        "roughnessFactor": 0.88,
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/slate.rough.dds",
+        "roughnessFactor": 1,
         "vertColor": true
       }
     ],
@@ -179,7 +183,8 @@
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.color.dds",
         "metallicFactor": 0,
         "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.normal.dds",
-        "roughnessFactor": 0.88,
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.rough.dds",
+        "roughnessFactor": 1,
         "vertColor": true
       }
     ],
@@ -203,7 +208,8 @@
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stucco.color.dds",
         "metallicFactor": 0,
         "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stucco.normal.dds",
-        "roughnessFactor": 0.88,
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stucco.rough.dds",
+        "roughnessFactor": 1,
         "vertColor": true
       }
     ],
@@ -227,7 +233,8 @@
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/tile.color.dds",
         "metallicFactor": 0,
         "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/tile.normal.dds",
-        "roughnessFactor": 0.88,
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/tile.rough.dds",
+        "roughnessFactor": 1,
         "vertColor": true
       }
     ],
@@ -273,7 +280,8 @@
         "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/wood.color.dds",
         "metallicFactor": 0,
         "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/wood.normal.dds",
-        "roughnessFactor": 0.88,
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/fr_houses/wood.rough.dds",
+        "roughnessFactor": 1,
         "vertColor": true
       }
     ],

@@ -25,7 +25,9 @@ The build is the building tiles' key (identity(): MapData.versions(buildings=Tru
 Data (c) OpenStreetMap contributors, ODbL 1.0.
 """
 import logging
+import math
 import os
+import struct
 import threading
 
 import numpy as np
@@ -42,6 +44,96 @@ MARGIN_M = 500.0                # m round a tile its colour tiles are asked for 
 
 _EMPTY = (np.zeros(0, np.uint64), np.zeros(0, np.int32), np.zeros(0, np.int32))
 COLOUR_KEYS = ("facade_color", "roof_color")
+OBC2_MAGIC = b"OBC2"
+OBC2_STR_COLS = (
+    ("building_material", "facade_material"),
+    ("roof_material", "roof_material"),
+    ("denomination", "denomination"),
+    ("historic", "historic"),
+    ("tower_type", "tower:type"),
+)
+OBC2_FLT_COLS = (
+    ("roof_levels", "roof_levels"),
+    ("roof_angle", "roof_angle"),
+    ("ridge_az", "ridge_az"),
+)
+
+
+def _uv(v, out):
+    while v >= 0x80:
+        out.append((v & 0x7F) | 0x80)
+        v >>= 7
+    out.append(v)
+
+
+def encode_obc2_section(rows):
+    """Encode trailing OBC2 bytes from [(key_int, tags_dict), ...] (for builders & tests)."""
+    items = sorted((int(k), t) for k, t in rows if t)
+    parsed = []
+    dict_list = []
+    dict_idx = {}
+    str_aliases = (
+        ("building:material", "building_material", "facade_material"),
+        ("roof:material", "roof_material"),
+        ("denomination",),
+        ("historic",),
+        ("tower:type", "tower_type"),
+    )
+    flt_aliases = (
+        ("roof:levels", "roof_levels"),
+        ("roof:angle", "roof_angle"),
+        ("ridge_az",),
+    )
+    for k, t in items:
+        mask = 0
+        s_vals = []
+        for bit, names in enumerate(str_aliases):
+            val = next((t.get(n) for n in names if t.get(n) not in (None, "")), None)
+            if val is not None:
+                s = str(val)
+                if s:
+                    mask |= 1 << bit
+                    idx = dict_idx.get(s)
+                    if idx is None:
+                        idx = len(dict_list)
+                        dict_idx[s] = idx
+                        dict_list.append(s)
+                    s_vals.append((bit, idx))
+        f_vals = []
+        for i, names in enumerate(flt_aliases):
+            bit = 5 + i
+            raw = next((t.get(n) for n in names if t.get(n) not in (None, "")), None)
+            if raw is not None:
+                fv = float(raw)
+                if math.isfinite(fv):
+                    mask |= 1 << bit
+                    f_vals.append((bit, fv))
+        if mask:
+            parsed.append((k, mask, dict(s_vals), dict(f_vals)))
+    if not parsed:
+        return b""
+    out = bytearray(OBC2_MAGIC)
+    _uv(len(parsed), out)
+    prev = 0
+    for k, _, _, _ in parsed:
+        _uv(k - prev, out)
+        prev = k
+    for _, mask, _, _ in parsed:
+        out.append(mask)
+    _uv(len(dict_list), out)
+    for s in dict_list:
+        sb = s.encode("utf-8")
+        _uv(len(sb), out)
+        out.extend(sb)
+    for bit in range(5):
+        for _, mask, s_vals, _ in parsed:
+            if mask & (1 << bit):
+                _uv(s_vals[bit], out)
+    for bit in range(5, 8):
+        for _, mask, _, f_vals in parsed:
+            if mask & (1 << bit):
+                out.extend(struct.pack("<f", f_vals[bit]))
+    return bytes(out)
 
 
 class ColourShards(osmyears.YearShards):
@@ -56,7 +148,11 @@ class ColourShards(osmyears.YearShards):
     def _decode(self, b, m):
         if len(b) > self.MAX_TILE_BYTES:
             raise ValueError(f"tile of {len(b)} bytes")
-        return fast._ef.obc_decode(b)
+        v2 = getattr(fast._ef, "obc_decode_v2", None)
+        if v2 is not None:
+            return v2(b)
+        k, f, r = fast._ef.obc_decode(b)
+        return (k, f, r, None)
 
 
 _SHARDS = {}
@@ -85,18 +181,125 @@ def identity(md):
 key_of = osmyears.key_of
 
 
+def _unpack_obc2(ext, out):
+    """Unpack an OBC2 raw dict into {key_int: {attrs_key: val}}, keeping first-seen per key."""
+    if not ext:
+        return
+    ks = ext["keys"].tolist()
+    if not ks:
+        return
+    d = ext["dict"]
+    s_cols = [(ak, ext[ek].tolist()) for ek, ak in OBC2_STR_COLS]
+    f_cols = [(ak, ext[ek].tolist()) for ek, ak in OBC2_FLT_COLS]
+    for i, k in enumerate(ks):
+        if k in out:
+            continue
+        row = {}
+        for ak, col in s_cols:
+            idx = col[i]
+            if idx >= 0:
+                row[ak] = d[idx]
+        for ak, col in f_cols:
+            v = col[i]
+            if math.isfinite(v):
+                row[ak] = float(v)
+        if row:
+            out[k] = row
+
+
+def tiles_all(sh, lat0, lon0, lat1, lon1):
+    """Fetch (colours_3tuple_or_None, obc2_by_key_or_None); returns (_EMPTY, None) if off, (None, None) on fault."""
+    import mapcells
+    got = sh.usable()
+    if not got:
+        return (_EMPTY, None) if got is False else (None, None)
+    z = got[1]["zoom"]
+    sh_ = max(0, osmyears.CELL_ZOOM - z)
+    tiles = sorted({(c.x >> sh_, c.y >> sh_)
+                    for c in mapcells.cells_for_bbox(lat0, lon0, lat1, lon1, z=osmyears.CELL_ZOOM)})
+    had = []
+    for x, y in tiles:
+        try:
+            t = sh.tile(mapcells.CellKey(z, x, y))
+        except osmyears.osmtagshards.NotInUse:
+            return (None, None)
+        except Exception as e:
+            log.debug("%s tile %d/%d/%d: %s: %s", sh.LABEL, z, x, y, type(e).__name__, e)
+            if not isinstance(e, osmyears.netfetch.Deferred):
+                sh.down(e)
+            return (None, None)
+        if t is not None:
+            had.append(t)
+    if not had:
+        return (_EMPTY, None)
+    cols = [np.concatenate([np.asarray(t[c], _EMPTY[c].dtype) for t in had]) for c in range(len(_EMPTY))]
+    k, first = np.unique(cols[0], return_index=True)
+    colours = (k,) + tuple(c[first] for c in cols[1:])
+    extras = {}
+    for t in had:
+        if len(t) > 3 and t[3] is not None:
+            _unpack_obc2(t[3], extras)
+    return colours, (extras or None)
+
+
 class Fetch(osmyears.Fetch):
-    """A tile's colour tiles asked for on a thread as the tile starts; colours() waits WAIT_S at most."""
+    """A tile's colour tiles asked for on a thread as the tile starts; colours()/extras() wait WAIT_S at most."""
     EMPTY, LABEL, MARGIN_M = _EMPTY, "osm colours", MARGIN_M
 
     @staticmethod
     def _shards(md):
         return shards(md)
 
+    def __init__(self, frame, x0, y0, x1, y1, md):
+        self.fut = None
+        self._resolved = None
+        try:
+            sh = self._shards(md)
+        except Exception as e:
+            log.warning("%s: %s: %s", self.LABEL, type(e).__name__, e)
+            return
+        if sh is None:
+            return
+        m = float(self.MARGIN_M)
+        la, lo, _ = frame.enu_to_geodetic(np.array([x0 - m, x1 + m, x0 - m, x1 + m], np.float64),
+                                          np.array([y0 - m, y0 - m, y1 + m, y1 + m], np.float64), 0.0)
+        box = (float(np.min(la)), float(np.min(lo)), float(np.max(la)), float(np.max(lo)))
+        with osmyears._LOCK:
+            pool = osmyears.Fetch._POOLS.get(self.LABEL)
+            if pool is None:
+                from concurrent.futures import ThreadPoolExecutor
+                pool = osmyears.Fetch._POOLS[self.LABEL] = ThreadPoolExecutor(
+                    max_workers=2, thread_name_prefix=self.LABEL.replace(" ", ""))
+        self.fut = pool.submit(tiles_all, sh, *box)
+
+    def _resolve(self):
+        if self._resolved is not None:
+            return self._resolved
+        if self.fut is None:
+            self._resolved = (None, None)
+            return self._resolved
+        try:
+            cols, ext = self.fut.result(timeout=self.WAIT_S)
+        except Exception as e:
+            log.debug("%s: %s: %s", self.LABEL, type(e).__name__, e)
+            cols, ext = None, None
+        if cols is None and ext is None:
+            import revisit
+            revisit.fault()
+            self._resolved = (None, None)
+            return self._resolved
+        c_out = cols if (cols is not None and len(cols[0])) else None
+        self._resolved = (c_out, ext or None)
+        return self._resolved
+
     def colours(self):
         """(keys, facade, roof: 0xRRGGBB, -1 none) of the tile's buildings and parts, or None (none in use; one not had
         faults the tile)."""
-        return self.get()
+        return self._resolve()[0]
+
+    def extras(self):
+        """OBC2 architectural tag dict `{key_int: {attr: val}}` or None."""
+        return self._resolve()[1]
 
 
 def hex_of(v):
@@ -104,20 +307,28 @@ def hex_of(v):
 
 
 class Index:
-    """The colours of a Fetch (colours()'s; None: none) by source record: {key: (facade, roof)} made at the first ask
-    (a tile's ~10k rows in Manhattan: a few ms; then a part's look-up is a dict's)."""
+    """The colours and OBC2 extras of a Fetch by source record: made at the first ask."""
 
-    def __init__(self, colours):
+    def __init__(self, colours, extras=None):
         self.c = colours
+        self.e = extras
         self._by = None
 
     def _of(self, record):
+        if self.c is None:
+            return (None, None)
         if self._by is None:
             k, f, r = (c.tolist() for c in self.c)
             self._by = {kk: (hex_of(ff) if ff >= 0 else None, hex_of(rr) if rr >= 0 else None)
                         for kk, ff, rr in zip(k, f, r)}
         key = key_of(str(record)) if record is not None else None
         return self._by.get(key, (None, None)) if key is not None else (None, None)
+
+    def _extra_of(self, record):
+        if not self.e or record is None:
+            return None
+        key = key_of(str(record))
+        return self.e.get(key) if key is not None else None
 
     def lookup(self, records):
         """[(facade, roof)] of src_record strings records: "#rrggbb" or None each."""
@@ -126,12 +337,22 @@ class Index:
         return [self._of(r) for r in records]
 
     def fill(self, attrs, record):
-        """attrs' facade_color / roof_color from the record's colours where attrs has none (Overture's empty): attrs
+        """attrs' facade_color / roof_color / OBC2 tags from the record where attrs has none: attrs
         itself, or a copy with them."""
-        if self.c is None or record is None:
+        if (self.c is None and not self.e) or record is None:
             return attrs
         got = self._of(record)
-        return attrs if got == (None, None) else fill_from(attrs, got)
+        ext = self._extra_of(record)
+        if got == (None, None) and not ext:
+            return attrs
+        out = fill_from(attrs, got) if got != (None, None) else attrs
+        if ext:
+            out = fill_extras_from(out, ext)
+        return out
+
+
+def _is_missing(val):
+    return val is None or val == "" or (isinstance(val, float) and math.isnan(val))
 
 
 def fill_from(attrs, got):
@@ -139,6 +360,17 @@ def fill_from(attrs, got):
     out = attrs
     for k, v in zip(COLOUR_KEYS, got):
         if v is not None and not out.get(k):
+            if out is attrs:
+                out = dict(attrs)
+            out[k] = v
+    return out
+
+
+def fill_extras_from(attrs, ext):
+    """attrs with OBC2 tags where missing (a copy only when at least one tag is filled)."""
+    out = attrs
+    for k, v in ext.items():
+        if v is not None and _is_missing(out.get(k)):
             if out is attrs:
                 out = dict(attrs)
             out[k] = v
