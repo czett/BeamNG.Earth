@@ -56,20 +56,21 @@ _NAME = "names.\"primary\" AS name"
 B_SPEC = dict(cols=f"subtype, class, {_NAME}, {_SRC}, height, min_height, num_floors, "
                    "num_floors_underground, min_floor, level, is_underground, has_parts, roof_shape, "
                    "roof_height, roof_direction, roof_orientation, roof_material, roof_color, "
-                   "facade_material, facade_color, "
+                   "facade_material, facade_color, roof_levels, roof_angle, "
                    "COALESCE(list_filter(sources, lambda s: s.property = '/properties/height')[1].dataset, "
                    "CASE WHEN height IS NOT NULL THEN sources[1].dataset END) AS height_src",
               text=("subtype", "class", "name", "src_dataset", "src_record", "roof_shape", "roof_orientation",
                     "roof_material", "roof_color", "facade_material", "facade_color", "height_src"),
               float=("height", "min_height", "num_floors", "num_floors_underground", "min_floor", "level",
-                     "roof_height", "roof_direction"),
+                     "roof_height", "roof_direction", "roof_levels", "roof_angle"),
               bool=("is_underground", "has_parts"))
 P_SPEC = dict(cols=f"building_id, {_SRC}, height, min_height, num_floors, min_floor, roof_shape, "
                    "roof_height, facade_color, roof_color, facade_material, roof_material, "
-                   "roof_direction, roof_orientation",
+                   "roof_direction, roof_orientation, roof_levels, roof_angle",
               text=("building_id", "src_dataset", "src_record", "roof_shape", "facade_color", "roof_color",
                     "facade_material", "roof_material", "roof_orientation"),
-              float=("height", "min_height", "num_floors", "min_floor", "roof_height", "roof_direction"))
+              float=("height", "min_height", "num_floors", "min_floor", "roof_height", "roof_direction",
+                     "roof_levels", "roof_angle"))
 
 
 def text_column(values):

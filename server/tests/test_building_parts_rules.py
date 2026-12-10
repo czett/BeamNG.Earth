@@ -130,8 +130,12 @@ class PartRulesTest(unittest.TestCase):
         parts = [(-20, -20, 40, 40, {"height": 20.0}), (-15, -15, 30, 30, {"height": 40.0, "min_height": 20.0}),
                  (-2, -2, 4, 4, {"height": 50.0, "min_height": 40.0, "facade_color": "#40484A"})]
         items = tile(*self._building(parts, height=50.0, cls="government"))
-        dyed = [s for s, _, _ in items if "0.251_0.282_0.290" in str(s.facade)]
+        dyed = [s for s, _, _ in items if "|c_" in str(s.facade)]
         self.assertEqual(len(dyed), 1, "the statue alone")
+        sky_c = bld._sky_colour(dyed[0].facade, 1.0)
+        self.assertLess(abs(sky_c[0] - 0x40), 4)
+        self.assertLess(abs(sky_c[1] - 0x48), 4)
+        self.assertLess(abs(sky_c[2] - 0x4A), 4)
 
     @city
     def test_a_small_part_is_no_shed_house_or_row(self):

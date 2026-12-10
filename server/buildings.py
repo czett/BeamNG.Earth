@@ -133,6 +133,9 @@ BARN_CLASSES = {"barn", "farm_auxiliary", "stable", "cowshed"}
 MARBLE = "bne_bld_marble"   # cut white marble (the stock m_marble_cut): Baltimore's row house steps
 BRICK_WALL = "bne_bld_brick"    # plain red brick (the stock brick_plain): a garage's skin
 CONCRETE = "bne_bridge_concrete"  # plain concrete (tunnel.materials.json): a precast garage's skin
+SOLAR = "bne_bld_solar"         # photovoltaic rooftop solar cells (buildings.materials.json)
+TIMBER = "bne_bld_timber"       # neutral timber cladding (buildings.materials.json)
+BRICK_NEUTRAL = "bne_bld_brick_neutral"  # neutral pale brick for colour tinting (buildings.materials.json)
 SKY_WALL = "bne_bld_sky"    # the skyline's walls: plain (vertex colours), their windows lit at night (_sky_mesh)
 SKY_WALL_DAY = "bne_bld_skywin"     # ... with windows by day too (the far packs' sky style, PACK_STYLE: bne_sky_day_b)
 LANDMARK_IRON = "bne_lm_iron"   # a landmark's painted iron (landmarks.py; vertex colours), lit at night (nightlights.lua)
@@ -144,7 +147,7 @@ MATERIALS = (FACADE, SHOP, OFFICE, ROOF_FLAT, ROOF_SLATE, ROOF_SHINGLE, SIDING, 
              STONE, MARBLE, BRICK_WALL, CONCRETE, SKY_WALL, LANDMARK_IRON, LANDMARK_STONE, LANDMARK_LAMP,
              LANDMARK_FLOODLIT, LANDMARK_DIAL) + francehouses.MATERIALS + (GLASSHOUSE, ROOF_TILES, LOBBY, ROOF_SLATE_ROUND,
                                                                   ROOF_SLATE_DARK, ROOF_WOOD, STONE_RUBBLE, CINDER,
-                                                                  SKY_WALL_DAY)
+                                                                  SKY_WALL_DAY, SOLAR, TIMBER, BRICK_NEUTRAL)
 LOOKS = {
     "bne_bridge_steel": (METALWALL, (0.50, 0.52, 0.54)),
     "bne_marble": (MARBLE, (1.0, 1.0, 1.0)),
@@ -360,11 +363,46 @@ ROOF_PHOTO_MIN_PX = 6
 ROOF_PHOTO_SHADOW = 3 * 40          # an 8-bit r + g + b under this is shadow
 ROOF_PHOTO_PX = 512                 # the tile's photo (0.6 m per pixel over a 256 m tile and its margin)
 ROOF_PHOTO_STEP = 0.02              # tints rounded to this (fewer distinct looks)
-ROOF_TEX_MEAN = {"bne_bld_roof_flat": (0.432, 0.431, 0.430), "bne_bld_roof_slate": (0.359, 0.361, 0.388),
-                 "bne_bld_roof_shingle": (0.585, 0.577, 0.571), "bne_bld_roof_metal": (0.64, 0.64, 0.64),
-                 "bne_bld_panel": (0.815, 0.815, 0.815), "bne_bld_roof_tiles": (0.625, 0.465, 0.361),
-                 "bne_bld_roof_slate_round": (0.473, 0.484, 0.522), "bne_bld_roof_slate_dark": (0.157, 0.155, 0.136),
-                 "bne_bld_roof_wood": (0.897, 0.889, 0.886)}
+MAT_TEX_MEAN = {
+    "bne_bld_facade": (0.679, 0.676, 0.683),
+    "bne_bld_shop": (0.669, 0.691, 0.699),
+    "bne_bld_office": (0.470, 0.493, 0.492),
+    "bne_bld_roof_flat": (0.432, 0.431, 0.430),
+    "bne_bld_roof_slate": (0.359, 0.360, 0.388),
+    "bne_bld_roof_shingle": (0.585, 0.577, 0.571),
+    "bne_bld_siding": (0.822, 0.822, 0.822),
+    "bne_bld_stucco": (0.795, 0.795, 0.795),
+    "bne_bld_roof_metal": (0.642, 0.642, 0.642),
+    "bne_bld_panel": (0.815, 0.815, 0.814),
+    "bne_bld_metalwall": (0.841, 0.841, 0.841),
+    "bne_bld_stone": (0.830, 0.818, 0.803),
+    "bne_bld_marble": (0.978, 0.978, 0.978),
+    "bne_bld_brick": (0.717, 0.569, 0.513),
+    "bne_bld_roof_tiles": (0.625, 0.465, 0.361),
+    "bne_bld_roof_slate_round": (0.473, 0.484, 0.522),
+    "bne_bld_roof_slate_dark": (0.157, 0.155, 0.136),
+    "bne_bld_roof_wood": (0.897, 0.889, 0.886),
+    "bne_bld_stone_rubble": (0.649, 0.608, 0.541),
+    "bne_bld_cinder": (0.630, 0.627, 0.621),
+    "bne_bridge_concrete": (0.650, 0.640, 0.620),
+    "bne_bld_concrete": (0.650, 0.640, 0.620),
+    "bne_bld_solar": (0.214, 0.259, 0.357),
+    "bne_bld_timber": (0.781, 0.750, 0.704),
+    "bne_bld_brick_neutral": (0.784, 0.780, 0.772),
+    "bne_fr_house_brick": (0.838, 0.838, 0.838),
+    "bne_fr_house_canal": (0.880, 0.880, 0.880),
+    "bne_fr_house_roller": (0.920, 0.920, 0.920),
+    "bne_fr_house_slate": (0.839, 0.839, 0.839),
+    "bne_fr_house_stone": (0.857, 0.857, 0.857),
+    "bne_fr_house_stucco": (0.951, 0.951, 0.951),
+    "bne_fr_house_tile": (0.870, 0.870, 0.870),
+    "bne_fr_house_wood": (0.892, 0.892, 0.892),
+}
+ROOF_TEX_MEAN = {k: MAT_TEX_MEAN[k] for k in (
+    "bne_bld_roof_flat", "bne_bld_roof_slate", "bne_bld_roof_shingle", "bne_bld_roof_metal",
+    "bne_bld_panel", "bne_bld_roof_tiles", "bne_bld_roof_slate_round", "bne_bld_roof_slate_dark",
+    "bne_bld_roof_wood", "bne_bld_solar", "bne_fr_house_canal", "bne_fr_house_tile", "bne_fr_house_slate",
+)}
 # a flat roof brighter in the photo than the asphalt roof's texture can show (a white membrane: 0.9 in the photo, the
 # asphalt texture's 0.43 at most) takes the precast concrete's plain light texture instead
 ROOF_BRIGHT_MAT = "bne_bld_panel"
@@ -549,13 +587,23 @@ def roof_photo_final(frame, x0, y0, x1, y1, cache_dir, online=False, px=None, ur
         return None, False, None
 
 
+def tex_tint(mat, rgb, step=None, floor=0.0):
+    """Vertex tint of material mat producing surface colour rgb (sRGB 0..1) over its texture mean."""
+    mean = MAT_TEX_MEAN.get(mat)
+    if mean is None:
+        t = [min(1.0, max(floor, float(c))) for c in rgb[:3]]
+    else:
+        t = [min(1.0, max(floor, float(c) / max(m, 1e-3))) for c, m in zip(rgb[:3], mean)]
+    if step:
+        t = [round(v / step) * step for v in t]
+    return tuple(t)
+
+
 def photo_tint(mat, rgb):
     """The vertex tint of roof material mat that shows the photo's colour rgb (sRGB 0..1) over its texture."""
-    mean = ROOF_TEX_MEAN.get(mat)
-    if mean is None:
+    if mat not in ROOF_TEX_MEAN:
         return None
-    t = [min(1.0, max(0.05, float(c) / max(m, 1e-3))) for c, m in zip(rgb, mean)]
-    return tuple(round(v / ROOF_PHOTO_STEP) * ROOF_PHOTO_STEP for v in t)
+    return tex_tint(mat, rgb, step=ROOF_PHOTO_STEP, floor=0.05)
 
 
 def circularity(ring):
@@ -1468,52 +1516,56 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
             fm = "glass"
     if fm in ("metal", "steel", "aluminium") and tall_ and not (barn or shed or industrial):
         fm = "glass"
-    if fm in STONE_FACADES and not (barn or shed):
+    if fm in STONE_FACADES:
         smat = stone_kind(style, seed) if fm in ("stone", "masonry", "tuff") else STONE
         wall = f"{smat}|{int(_hash01(seed, 'stc') * len(WALL_TINTS[smat]))}"
         facade, plain = wall, False
-    elif fm == "brick" and not (barn or shed):
+    elif fm == "brick":
         facade, band, plain, wall = BRICK_TINTS[int(seed * 7919) % len(BRICK_TINTS)], BAND_BRICK, False, None
     elif fm == "glass":
         facade = f"{OFFICE}|{int(_hash01(seed, 'glass tint') * len(WALL_TINTS[OFFICE]))}"
         band, plain, wall = BAND_OFFICE, False, None
-    elif fm in ("wood", "timber", "log", "wood_boards", "timber_framing") and not (barn or shed):
+    elif fm in ("wood", "timber", "log", "wood_boards", "timber_framing"):
         wall = f"{SIDING}|w{int(_hash01(seed, 'wc') * len(WOOD_TINTS))}"
         facade, plain = wall, False
-    elif fm in ("cement_block", "cinder_block", "concrete_block", "block") and not (barn or shed):
+    elif fm in ("cement_block", "cinder_block", "concrete_block", "block"):
         wall = f"{CINDER}|{int(_hash01(seed, 'wc') * len(WALL_TINTS[CINDER]))}"
         facade, plain = wall, False
-    elif fm in ("concrete", "cement", "precast") and not (barn or shed):
+    elif fm in ("concrete", "cement", "precast"):
         wall = f"{CONCRETE}|0"
         facade, plain = wall, False
-    elif fm in ("plaster", "stucco", "render", "clay") and not (barn or shed):
+    elif fm in ("plaster", "stucco", "render", "clay"):
         wall = f"{STUCCO}|{int(_hash01(seed, 'wc') * len(WALL_TINTS[STUCCO]))}"
         facade = wall
-    elif fm in ("metal", "steel", "corrugated_iron", "aluminium") and not (barn or shed):
+    elif fm in ("metal", "steel", "corrugated_iron", "aluminium"):
         wall = f"{METALWALL}|{int(_hash01(seed, 'wc') * len(WALL_TINTS[METALWALL]))}"
         facade, plain = wall, False
-    elif fm in ("plastic", "vinyl") and not (barn or shed):     # (vinyl siding, the US's most mapped "plastic")
+    elif fm in ("plastic", "vinyl"):     # (vinyl siding, the US's most mapped "plastic")
         facade, band, plain = SIDING, None, True
     fc = parse_color(attrs.get("facade_color"))
     if fc is not None and not attrs.get("bridge_part"):
         fc = facade_tone(fc)
         if wall is not None:
             base = wall.split("|")[0]
-            wall = custom_look(base, fc)
+            wall = custom_look(base, tex_tint(base, fc))
             facade = wall
         elif fm == "brick":
-            facade = custom_look(BRICK_WALL, fc)
+            facade = custom_look(BRICK_WALL, tex_tint(BRICK_WALL, fc))
             wall = facade
         elif fm == "glass":
-            facade = custom_look(OFFICE, fc)
+            facade = custom_look(OFFICE, tex_tint(OFFICE, fc))
+        elif barn or shed:
+            wall = custom_look(SIDING, tex_tint(SIDING, fc))
+            facade = wall
         else:
-            facade = custom_look(FACADE, fc)
+            facade = custom_look(FACADE, tex_tint(FACADE, fc))
     if terminal:
         facade, band, plain = OFFICE, BAND_OFFICE, False
-    elif garage:
+    elif garage and fc is None and not fm:
         facade, band, plain = FACADE_TINTS[3], BAND_PANEL, False
     windows = True
     if not (shed or barn or row or house or terminal or garage or church or is_school or is_sports_hall) and nf <= 2 and roof == "flat" \
+            and fc is None and not fm \
             and (area >= BIG_BOX_M2 or industrial) \
             and cls not in HOUSE_CLASSES and cls != "apartments":
         kind = METALWALL if industrial else PANEL
@@ -1564,7 +1616,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     elif rmat == "thatch":
         roof_mat = custom_look(ROOF_SHINGLE, (0.52, 0.43, 0.28))
     elif rmat in ("solar_panels", "solar"):
-        roof_mat = custom_look(ROOF_METAL, (0.10, 0.14, 0.28))
+        roof_mat = custom_look(SOLAR, (1.0, 1.0, 1.0))
     elif roof == "flat" or barn or shed:
         roof_mat = ROOF_FLAT if roof == "flat" else ROOF_METAL
         roof_mat = f"{roof_mat}|{int(_hash01(seed, 'roof') * len(ROOF_TINTS[roof_mat]))}"
@@ -1578,12 +1630,9 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     rc = parse_color(attrs.get("roof_color"))
     if rc is not None:
         base_rmat = roof_mat.split("|")[0]
-        if base_rmat == ROOF_TILES:         # (terracotta already: the mapped colour over the texture's mean)
-            roof_mat = custom_look(base_rmat, photo_tint(ROOF_TILES, rc))
-        else:
-            roof_mat = custom_look(base_rmat, rc)
-    elif attrs.get("_roof_photo") is not None and not rmat:
-        # (the roof's colour in the aerial photo, RoofPhoto: a mapped colour or material wins)
+        roof_mat = custom_look(base_rmat, tex_tint(base_rmat, rc))
+    elif attrs.get("_roof_photo") is not None and not dome_walls and rmat not in ("glass", "solar", "solar_panels", "copper", "grass", "green"):
+        # (the roof's colour in the aerial photo, RoofPhoto: a mapped colour wins; allow photo tint over mapped material)
         base_rmat = roof_mat.split("|")[0]
         if roof == "flat" and base_rmat == ROOF_FLAT and \
                 max(attrs["_roof_photo"]) > 0.95 * max(ROOF_TEX_MEAN[ROOF_FLAT]):
@@ -1591,7 +1640,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         tint = photo_tint(base_rmat, attrs["_roof_photo"])
         if tint is not None:
             roof_mat = custom_look(base_rmat, tint)
-    if (barn or shed) and not stone_hut:    # plain walls tinted: barns the region's barn red or wood, sheds the siding colours
+    if (barn or shed) and not stone_hut and fc is None and not fm:    # plain walls tinted: barns the region's barn red or wood, sheds the siding colours
         tints = WALL_TINTS[SIDING]
         if barn and _hash01(seed, "barn") < style.barn_red:
             facade = f"{SIDING}|{len(tints) - 1 - int(_hash01(seed, 'red') * 2)}"
@@ -2713,15 +2762,15 @@ def _parse_roof_angle(angle) -> float | None:
 
 def _roof_tag_values(attrs: dict, tags_dict: dict) -> tuple[object, object, float | None]:
     ori = attrs.get("roof_orientation")
-    if ori is None:
+    if not ori:
         ori = tags_dict.get("roof:orientation")
     d = attrs.get("roof_direction")
-    if d is None:
+    if not math.isfinite(_parse_roof_direction(d)):
         d = tags_dict.get("roof:direction")
-    ang = attrs.get("roof_angle")
+    ang = _parse_roof_angle(attrs.get("roof_angle"))
     if ang is None:
-        ang = tags_dict.get("roof:angle")
-    return ori, d, _parse_roof_angle(ang)
+        ang = _parse_roof_angle(tags_dict.get("roof:angle"))
+    return ori, d, ang
 
 
 def _slope_dir(roof, direction):
@@ -4978,7 +5027,8 @@ CENTRE_PREFILTER_M = 1.0       # m of slack for Features.outer_centres (cumulati
 
 
 PART_OWN = ("roof_shape", "facade_color", "roof_color", "roof_height", "facade_material", "roof_material",
-            "roof_direction", "roof_orientation")
+            "roof_direction", "roof_orientation", "roof_levels", "roof_angle",
+            "num_floors", "min_floor", "name", "ridge_az", "denomination", "historic", "tower:type")
 
 
 def _parts_index(f):
@@ -5424,9 +5474,9 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     years by way (a building's _year, its parts' too: era, tower_era). colours: osmcolours.Fetch, OSM's colours by way
     or relation, a building's or a part's facade_color / roof_color where Overture's is empty."""
     year_idx = years.years() if years is not None else None
-    col_idx = osmcolours.Index(colours.colours()) if colours is not None else None
+    col_idx = osmcolours.Index(colours.colours(), getattr(colours, "extras", lambda: None)()) if colours is not None else None
     # building id -> [(ring in the anchor frame, (own height, bottom), own attrs)]
-    parts_of = _PartsOf(frame, part_layers, col_idx if col_idx is not None and col_idx.c is not None else None)
+    parts_of = _PartsOf(frame, part_layers, col_idx if col_idx is not None and (col_idx.c is not None or col_idx.e) else None)
     nyc_idx = nyc.index() if nyc is not None else None
     seen = set()
     turbines = None                             # (turbine_points, looked up at the first building)
@@ -5462,9 +5512,6 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         # (OSM's construction years of the rows' ways: osmyears.py)
         row_years = dict(zip(rows, osmyears.lookup(year_idx, [a["src_record"][i] for i in rows]).tolist())) \
             if year_idx is not None and a.get("src_record") is not None else None
-        # (and OSM's colours where Overture dropped them: osmcolours.py)
-        row_cols = dict(zip(rows, col_idx.lookup([a["src_record"][i] for i in rows]))) \
-            if col_idx is not None and col_idx.c is not None and a.get("src_record") is not None else None
         for i in rows:
             if a.get("is_underground") is not None and bool(a["is_underground"][i]):
                 continue
@@ -5501,11 +5548,13 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             if turbines and turbine_base(e, n, turbines):
                 continue                # (a turbine's base: TURBINE_BASE_M2)
             at = {k: (a[k][i] if k in a else None) for k in
-                  ("class", "subtype", "height", "num_floors", "min_height", "roof_shape", "roof_height", "name",
-                   "facade_material", "facade_color", "roof_material", "roof_color", "roof_orientation",
-                   "roof_direction", "roof_angle", "height_src", "roof_rise", "addr:housenumber", "housenumber", "tags")}
-            if row_cols is not None and row_cols[i] != (None, None):
-                at = osmcolours.fill_from(at, row_cols[i])
+                  ("class", "subtype", "height", "num_floors", "min_floor", "min_height", "roof_shape",
+                   "roof_height", "roof_levels", "name", "facade_material", "facade_color", "roof_material",
+                   "roof_color", "roof_orientation", "roof_direction", "roof_angle", "ridge_az",
+                   "denomination", "historic", "tower:type", "height_src", "roof_rise",
+                   "addr:housenumber", "housenumber", "tags")}
+            if col_idx is not None and (col_idx.c is not None or col_idx.e) and a.get("src_record") is not None:
+                at = col_idx.fill(at, a["src_record"][i])
             if key is not None:         # (plan's random choices keyed on the feature, not where the anchor puts it)
                 at["seed_id"] = str(key)
             if row_years is not None and row_years.get(i):
@@ -5612,8 +5661,17 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     p_finh = not p_fcol and bool(sib["facade_color"])
                     p_fcol = p_fcol or sib["facade_color"]
                     p_rcol = pat.get("roof_color") or at.get("roof_color")
-                    attrs.append({"class": at["class"], "height": ph, "num_floors": None,
-                                  "roof_shape": p_rshape,
+                    p_nf, p_f0 = pat.get("num_floors"), pat.get("min_floor")
+                    if p_nf is not None and np.isfinite(p_nf) and float(p_nf) > 0:
+                        eff_nf = max(1, int(round(float(p_nf) - (float(p_f0) if (p_f0 is not None and np.isfinite(p_f0) and float(p_f0) > 0) else 0.0))))
+                    else:
+                        eff_nf = None
+                    p_rlev = pat.get("roof_levels")
+                    if p_rlev is None or (isinstance(p_rlev, float) and not np.isfinite(p_rlev)):
+                        p_rlev = at.get("roof_levels")
+                    attrs.append({"class": at["class"], "height": ph, "num_floors": eff_nf,
+                                  "min_floor": p_f0, "name": pat.get("name"),
+                                  "roof_shape": p_rshape, "roof_levels": p_rlev,
                                   "building_height": top, "_part_min": pmh, "_masonry_colour": masonry_c,
                                   "_facade_color_inherited": p_finh,
                                   "_steeple_part": (steeple_rise or True) if pk in steeple_k else False,
@@ -5626,6 +5684,10 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                                   "roof_direction": pat.get("roof_direction"),
                                   "roof_orientation": pat.get("roof_orientation"),
                                   "roof_angle": pat.get("roof_angle"),
+                                  "ridge_az": pat.get("ridge_az") if pat.get("ridge_az") is not None else at.get("ridge_az"),
+                                  "denomination": pat.get("denomination") or at.get("denomination"),
+                                  "historic": pat.get("historic") or at.get("historic"),
+                                  "tower:type": pat.get("tower:type") or at.get("tower:type"),
                                   "roof_color": p_rcol,
                                   "bridge_part": _on_support(r, supports) if str(at.get("facade_material") or "")
                                   .lower() in STEEL_MATERIALS else None,
@@ -7592,16 +7654,7 @@ SKY_MAX_CORNERS = 12        # a larger one with more corners: every k-th kept
 # The mean colour of each building material's base texture (tools: a 64 x 64 resize of each material's
 # baseColorMap from the game's content zips, 2026-10-27): a skyline building is drawn in its facade's and its roof's
 # mean colour times their tints (MARBLE, nearly white, sampled at one texel: the vertex colour is the colour)
-MAT_MEAN = {"bne_bld_facade": (0.679, 0.676, 0.683), "bne_bld_shop": (0.669, 0.691, 0.699),
-            "bne_bld_office": (0.47, 0.493, 0.492), "bne_bld_roof_flat": (0.432, 0.431, 0.43),
-            "bne_bld_roof_slate": (0.359, 0.36, 0.388), "bne_bld_roof_shingle": (0.585, 0.577, 0.571),
-            "bne_bld_siding": (0.822, 0.822, 0.822), "bne_bld_stucco": (0.795, 0.795, 0.795),
-            "bne_bld_roof_metal": (0.642, 0.642, 0.642), "bne_bld_panel": (0.815, 0.815, 0.814),
-            "bne_bld_metalwall": (0.841, 0.841, 0.841), "bne_bld_stone": (0.83, 0.818, 0.803),
-            "bne_bld_marble": (0.978, 0.978, 0.978), "bne_bld_brick": (0.717, 0.569, 0.513),
-            "bne_bld_roof_tiles": (0.625, 0.465, 0.361), "bne_bld_roof_slate_round": (0.473, 0.484, 0.522),
-            "bne_bld_roof_slate_dark": (0.157, 0.155, 0.136), "bne_bld_roof_wood": (0.897, 0.889, 0.886),
-            "bne_bld_stone_rubble": (0.649, 0.608, 0.541), "bne_bld_cinder": (0.63, 0.627, 0.621)}
+MAT_MEAN = MAT_TEX_MEAN
 SKY_UV = (0.5, 0.5)
 # the skyline walls' windows (tools/build_sky_windows.py: SKY_WIN_BAYS x SKY_WIN_FLOORS of them in its map), lit at
 # night (nightlights.lua; the user, 2026-10-27: "extend the street and window lights as far as the buildings render")

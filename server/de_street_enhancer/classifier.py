@@ -252,12 +252,14 @@ def _ray_hits_building(origin: np.ndarray, direction: np.ndarray, max_dist: floa
 
 
 def _extract_cell_pois(f) -> list[RetailCandidate]:
-    """Memoize recognized DE retail POIs on a `places` layer without altering `places_slim`."""
-    if f is None or not len(f):
+    """Memoize recognized DE retail POIs on a `places` or `places_slim` layer."""
+    if f is None:
         return []
     cached = f.__dict__.get("_de_retail_pois")
     if cached is not None:
-        return cached
+        return [r if isinstance(r, RetailCandidate) else RetailCandidate(*r) for r in cached]
+    if not len(f):
+        return []
     attrs = getattr(f, "attrs", {}) or {}
     if "name" not in attrs and "brand_name" not in attrs and "taxonomy" not in attrs:
         f.__dict__["_de_retail_pois"] = []
@@ -276,6 +278,7 @@ def _extract_cell_pois(f) -> list[RetailCandidate]:
     names = attrs.get("name")
     basic_cats = attrs.get("basic_category")
     taxonomies = attrs.get("taxonomy")
+    tax_hiers = attrs.get("taxonomy_hierarchy")
     confs = attrs.get("confidence")
 
     out: list[RetailCandidate] = []
@@ -292,18 +295,32 @@ def _extract_cell_pois(f) -> list[RetailCandidate]:
         if c0 >= int(coord_off[r0 + 1]):
             continue
         lon, lat = float(lonlat[c0, 0]), float(lonlat[c0, 1])
+        hier_raw = str(tax_hiers[i] or "") if tax_hiers is not None else ""
+        hier_tokens = [h.strip().lower() for h in hier_raw.split("|") if h.strip()]
         cat = str((taxonomies[i] if taxonomies is not None else None)
-                  or (basic_cats[i] if basic_cats is not None else None) or "").strip().lower()
+                  or (basic_cats[i] if basic_cats is not None else None)
+                  or (hier_tokens[-1] if hier_tokens else None) or "").strip().lower()
         qid = brand_qid[i] if brand_qid is not None else None
         bname = brand_names[i] if brand_names is not None else None
         pname = names[i] if names is not None else None
 
         brand_spec, label = brand_registry.match_poi(qid, bname, pname, cat, lat=lat)
+        if (brand_spec is None or not label) and hier_tokens:
+            for hcat in reversed(hier_tokens):
+                if hcat != cat:
+                    brand_spec, label = brand_registry.match_poi(qid, bname, pname, hcat, lat=lat)
+                    if brand_spec is not None and label:
+                        break
         if brand_spec is None or not label:
             continue
         if brand_spec.key == "local_shop" and cat and cat not in RETAIL_CATEGORIES:
-            # Skip non-retail POIs like benches/trees/peaks unless clearly shop-like.
-            if not any(tok in cat for tok in ("shop", "store", "market", "cafe", "bakery", "bank", "restaurant")):
+            # Skip non-retail POIs like benches/trees/peaks unless clearly shop-like or retail in hierarchy.
+            all_cats = [cat] + hier_tokens
+            if not any(
+                c in RETAIL_CATEGORIES
+                or any(tok in c for tok in ("shop", "store", "market", "cafe", "bakery", "bank", "restaurant"))
+                for c in all_cats
+            ):
                 continue
         conf = float(confs[i]) if (confs is not None and confs[i] is not None and np.isfinite(confs[i])) else 0.7
         pid = str(ids[i]) if ids is not None else f"poi_{i}"
@@ -324,13 +341,14 @@ def load_tile_pois(
     """Fetch and project DE retail POIs near the tile into tile-local ENU metres."""
     if md is None:
         return []
+    import mapdata
+
     out: list[tuple[RetailCandidate, np.ndarray]] = []
     seen_ids: set[str] = set()
     cands: list[RetailCandidate] = []
     for key in tile_cells:
         try:
-            cd = md.cell(key, layers=("places",), kind="demand")
-            layer = cd.layers.get("places")
+            layer = mapdata.places_of(md, key, kind="demand")
         except Exception:
             continue
         for poi in _extract_cell_pois(layer):

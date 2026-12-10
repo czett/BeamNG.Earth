@@ -258,6 +258,16 @@ def slim_places(f):
     out.__dict__["_fuel_candidates"] = [(int(pos[r[0]]),) + tuple(r[1:]) for r in fuel]
     out.__dict__["_ev_candidates"] = [(int(pos[r[0]]),) + tuple(r[1:]) for r in ev]
     out.__dict__["_development_pois"] = pos[np.asarray(pois, np.int64)]
+    lonlat = np.asarray(f.lonlat, np.float64)
+    if len(lonlat):
+        import germany
+        if germany.touches(lonlat[:, 0], lonlat[:, 1]):
+            from de_street_enhancer import classifier
+            cands = classifier._extract_cell_pois(f)
+            out.__dict__["_de_retail_pois"] = tuple(
+                (c.poi_id, float(c.lon), float(c.lat), c.brand_key, c.display_name, c.category, float(c.confidence))
+                for c in cands
+            )
     cid = f.__dict__.get("_bnge_cell")
     if cid is not None:     # (its own facts' key: the whole layer's findings are by its rows)
         out.__dict__["_bnge_cell"] = (cid[0], "places_slim", cid[2])
@@ -270,7 +280,9 @@ def _slim_nbytes(f):
     return int(sum(getattr(v, "nbytes", 0) for v in (f.ids, f.kind, f.lonlat, f.en, f.own, f.clipped,
                                                     f.__dict__.get("_development_pois")))
                + sum(getattr(v, "nbytes", 0) for v in f.attrs.values())       # (the whole layer when kept as it is)
-               + 200 * (len(f.__dict__.get("_fuel_candidates", ())) + len(f.__dict__.get("_ev_candidates", ())))) + 1024
+               + 200 * (len(f.__dict__.get("_fuel_candidates", ()))
+                        + len(f.__dict__.get("_ev_candidates", ()))
+                        + len(f.__dict__.get("_de_retail_pois", ())))) + 1024
 
 
 def places_of(md, key, kind="demand"):

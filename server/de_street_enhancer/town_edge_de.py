@@ -27,8 +27,10 @@ import numpy as np
 import dmath
 import germany
 import mapcells
+import mapdata
 import mapgeom
 
+from . import classifier
 from . import furniture_de
 from . import landscape_de
 
@@ -351,8 +353,9 @@ def _fetch_cells(md, frame, box: tuple[float, float, float, float], margin_m: fl
     except Exception:
         return []
     out = []
+    req_layers = ("land_use", "infrastructure") if hasattr(md, "places_slim") else ("land_use", "infrastructure", "places")
     for k in keys:
-        cd = landscape_de._fetch_cell(md, k, ("land_use", "infrastructure", "places"))
+        cd = landscape_de._fetch_cell(md, k, req_layers)
         if cd is not None:
             out.append((k, cd))
     return out
@@ -800,6 +803,31 @@ def plan_town_edge(
                             existing_locker_xy.append(pt)
                 elif is_supermarket:
                     supermarket_pts.append((fid, np.array([cx, cy], dtype=np.float64)))
+
+    if hasattr(md, "places_slim"):
+        for cell_key, _cd in _fetch_cells(md, frame, box):
+            try:
+                pl = mapdata.places_of(md, cell_key, kind="demand")
+            except Exception:
+                continue
+            for cand in classifier._extract_cell_pois(pl):
+                cat = (cand.category or "").lower()
+                if cat not in ("supermarket", "grocery", "discount_store") and cand.brand_key not in (
+                    "aldi", "lidl", "rewe", "edeka", "netto", "penny", "kaufland", "norma",
+                ):
+                    continue
+                fid = f"places_slim:{cand.poi_id}"
+                if fid in seen_fids:
+                    continue
+                seen_fids.add(fid)
+                try:
+                    pe, pn, _ = frame.geodetic_to_enu(cand.lat, cand.lon, 0.0)
+                    px, py = float(pe), float(pn)
+                except Exception:
+                    continue
+                if not (math.isfinite(px) and math.isfinite(py) and _in_box(px, py, box, margin=6.0) and _in_de_point(frame, px, py)):
+                    continue
+                supermarket_pts.append((fid, np.array([px, py], dtype=np.float64)))
 
     for _fid, spt in supermarket_pts:
         along, toward = _nearest_road_dir(spt, road_bands)

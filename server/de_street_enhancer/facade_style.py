@@ -201,20 +201,28 @@ def region_zone(lat: float | None, lon: float | None) -> str:
     return "central_east"
 
 
+def _soft_clamp_sat(s: float, max_sat: float, knee_ratio: float = 0.50) -> float:
+    """Soft pigment gamut compression above `knee = knee_ratio * max_sat` toward `max_sat`."""
+    if s <= 0.0 or max_sat <= 0.0:
+        return 0.0
+    knee = knee_ratio * max_sat
+    if s <= knee:
+        return s
+    span = max(1e-6, max_sat - knee)
+    return min(max_sat, knee + span * math.tanh((s - knee) / span))
+
+
 def grade_wall_rgb(rgb: tuple[float, float, float], is_brick: bool = False) -> tuple[float, float, float]:
-    """Clamp bright/pastel/oversaturated mapped wall colors into an authentic German mineral palette."""
+    """Soft-clamp bright/pastel/oversaturated mapped wall colors into an authentic German mineral palette."""
     r, g, b = (max(0.0, min(1.0, float(v))) for v in rgb[:3])
     h, s, v = colorsys.rgb_to_hsv(r, g, b)
-    # Cool hues (cyan/blue/green/purple: ~0.22..0.85) get stricter saturation cap so neon/baby pastels turn muted.
     cool = 0.22 <= h <= 0.88
-    max_sat = 0.40 if is_brick else (0.18 if cool else 0.32)
-    if s > max_sat:
-        # Soft compression above half-cap so slightly muted colors keep character while extremes tame down.
-        s = max_sat
+    max_sat = 0.42 if is_brick else (0.26 if cool else 0.36)
+    s = _soft_clamp_sat(s, max_sat, knee_ratio=0.50)
     if is_brick:
         v = max(0.32, min(0.76, v))
     else:
-        v = max(0.38, min(0.87, v))
+        v = max(0.38, min(0.84, v))
     rr, gg, bb = colorsys.hsv_to_rgb(h, s, v)
     # Subtle warm mineral bias on near-neutral whites so pure RGB whites read like lime/mineral plaster.
     if not is_brick and s < 0.06 and v > 0.78:
@@ -224,23 +232,23 @@ def grade_wall_rgb(rgb: tuple[float, float, float], is_brick: bool = False) -> t
 
 
 def grade_roof_rgb(rgb: tuple[float, float, float], base_mat: str) -> tuple[float, float, float]:
-    """Clamp oversaturated/neon mapped or aerial-sampled roof tints."""
+    """Soft-clamp oversaturated/neon mapped or aerial-sampled roof colors."""
     import buildings as bld
 
     r, g, b = (max(0.0, min(1.25, float(v))) for v in rgb[:3])
     h, s, v = colorsys.rgb_to_hsv(min(r, 1.0), min(g, 1.0), min(b, 1.0))
     if base_mat == bld.ROOF_TILES:
-        # Base texture is already warm terracotta; keep tints near neutral or dark engobe.
+        # Base texture is already warm terracotta; soft-clamp neon saturation while preserving tile tones.
         max_sat = 0.28
-        v = max(0.28, min(0.96, v))
+        v = max(0.28, min(0.68, v))
     elif base_mat in (bld.ROOF_SLATE_DARK, bld.ROOF_SLATE_ROUND):
-        max_sat = 0.14
-        v = max(0.24, min(1.0, v))
+        max_sat = 0.20
+        v = max(0.22, min(0.88, v))
     else:
         cool = 0.20 <= h <= 0.88
-        max_sat = 0.18 if cool else 0.42
+        max_sat = 0.24 if cool else 0.42
         v = max(0.22, min(0.72, v))
-    s = min(s, max_sat)
+    s = _soft_clamp_sat(s, max_sat, knee_ratio=0.50)
     rr, gg, bb = colorsys.hsv_to_rgb(h, s, v)
     return (round(rr, 4), round(gg, 4), round(bb, 4))
 
@@ -303,11 +311,12 @@ def adapt_building(spec, attrs: dict, lat: float | None, lon: float | None):
     has_fc = bool(fc_raw and bld.parse_color(fc_raw) is not None)
 
     if has_fc:
-        graded = grade_wall_rgb(cur_rgb, is_brick=(fm == "brick" or spec.band == bld.BAND_BRICK or cur_mat == bld.BRICK_WALL))
-        spec.facade = bld.custom_look(cur_mat, graded)
+        raw_fc = bld.facade_tone(bld.parse_color(fc_raw))
+        graded = grade_wall_rgb(raw_fc, is_brick=(fm == "brick" or spec.band == bld.BAND_BRICK or cur_mat == bld.BRICK_WALL))
+        spec.facade = bld.custom_look(cur_mat, bld.tex_tint(cur_mat, graded))
         if spec.wall is not None:
             spec.wall = spec.facade
-    elif cls in ("garage", "garages") and not getattr(spec, "deck", False):
+    elif cls in ("garage", "garages") and not fm and not getattr(spec, "deck", False):
         # Small residential garages: clean precast concrete / rendered plaster (never barn red).
         if _h01(seed, "de_gar_mat") < 0.55:
             rgb = _pick(((0.76, 0.76, 0.75), (0.68, 0.68, 0.67), (0.82, 0.81, 0.78)), seed, "de_gar_c")
@@ -318,7 +327,7 @@ def adapt_building(spec, attrs: dict, lat: float | None, lon: float | None):
         spec.wall = spec.facade
         spec.plain = True
         spec.windows = False
-    elif cls == "carport":
+    elif cls == "carport" and not fm:
         if _h01(seed, "de_cp_mat") < 0.50:
             spec.facade = bld.custom_look(bld.METALWALL, _pick(((0.46, 0.48, 0.51), (0.66, 0.68, 0.70)), seed, "de_cp_m"))
         else:
@@ -348,7 +357,7 @@ def adapt_building(spec, attrs: dict, lat: float | None, lon: float | None):
         else:
             spec.band = bld.BAND_SASH
             spec.facade = bld.custom_look(bld.FACADE, _pick(DE_FARM_PALETTE, seed, "de_farm_p"))
-    elif cls in bld.BARN_CLASSES or (cls in bld.SHED_CLASSES and area < 150.0):
+    elif (cls in bld.BARN_CLASSES or (cls in bld.SHED_CLASSES and area < 150.0)) and not fm:
         # Muted barns & sheds (avoid glaring primary colors)
         if cls in bld.BARN_CLASSES:
             rgb = _pick(((0.48, 0.32, 0.25), (0.44, 0.36, 0.28), (0.58, 0.54, 0.48)), seed, "de_barn")
@@ -357,9 +366,9 @@ def adapt_building(spec, attrs: dict, lat: float | None, lon: float | None):
         spec.facade = bld.custom_look(cur_mat if cur_mat in (bld.SIDING, bld.STONE, bld.METALWALL) else bld.SIDING, rgb)
     elif cur_mat == bld.OFFICE:
         spec.facade = bld.custom_look(bld.OFFICE, _pick(DE_OFFICE_GLASS_TINTS, seed, "de_office"))
-    elif cur_mat == bld.PANEL:
+    elif cur_mat == bld.PANEL and not fm:
         spec.facade = bld.custom_look(bld.PANEL, _pick(DE_INDUSTRIAL_PANEL_TINTS, seed, "de_panel"))
-    elif cur_mat == bld.METALWALL:
+    elif cur_mat == bld.METALWALL and (not fm or fm in ("metal", "steel", "corrugated_iron", "aluminium")):
         spec.facade = bld.custom_look(bld.METALWALL, _pick(DE_INDUSTRIAL_METAL_TINTS, seed, "de_metal"))
     elif fm in bld.STONE_FACADES or (cur_mat in (bld.STONE, bld.STONE_RUBBLE) and not (b_lat is not None and float(b_lat) < 47.8 and cls in (*bld.HOUSE_CLASSES, "yes", "", "residential"))):
         rgb = _pick(((0.80, 0.75, 0.66), (0.74, 0.71, 0.65), (0.70, 0.69, 0.67)), seed, "de_stone")
@@ -492,13 +501,23 @@ def adapt_building(spec, attrs: dict, lat: float | None, lon: float | None):
     rm_cur, rr_cur = bld.LOOKS.get(spec.roof_mat, (bld.ROOF_FLAT, (0.65, 0.65, 0.65)))
     has_rc = bool(rc_raw and bld.parse_color(rc_raw) is not None)
     if spec.roof == "flat":
-        if has_rc or attrs.get("_roof_photo") is not None:
-            spec.roof_mat = bld.custom_look(rm_cur, grade_roof_rgb(rr_cur, rm_cur))
+        if has_rc:
+            graded_r = grade_roof_rgb(bld.parse_color(rc_raw), rm_cur)
+            spec.roof_mat = bld.custom_look(rm_cur, bld.tex_tint(rm_cur, graded_r))
+        elif attrs.get("_roof_photo") is not None:
+            graded_r = grade_roof_rgb(attrs["_roof_photo"], rm_cur)
+            tint = bld.photo_tint(rm_cur, graded_r) or bld.tex_tint(rm_cur, graded_r)
+            spec.roof_mat = bld.custom_look(rm_cur, tint)
         elif rm_cur == bld.ROOF_FLAT and not rmat:
             spec.roof_mat = bld.custom_look(bld.ROOF_FLAT, _pick(DE_ROOF_FLAT_TINTS, seed, "de_rflat"))
     elif spec.roof not in bld.DOME_ROOFS:
-        if has_rc or attrs.get("_roof_photo") is not None:
-            spec.roof_mat = bld.custom_look(rm_cur, grade_roof_rgb(rr_cur, rm_cur))
+        if has_rc:
+            graded_r = grade_roof_rgb(bld.parse_color(rc_raw), rm_cur)
+            spec.roof_mat = bld.custom_look(rm_cur, bld.tex_tint(rm_cur, graded_r))
+        elif attrs.get("_roof_photo") is not None:
+            graded_r = grade_roof_rgb(attrs["_roof_photo"], rm_cur)
+            tint = bld.photo_tint(rm_cur, graded_r) or bld.tex_tint(rm_cur, graded_r)
+            spec.roof_mat = bld.custom_look(rm_cur, tint)
         elif not rmat and cls not in bld.BARN_CLASSES and cls not in bld.SHED_CLASSES:
             tile_share = 0.78 if zone == "south" else (0.58 if zone == "north_nw" else 0.68)
             if _h01(seed, "de_rtile") < tile_share:

@@ -436,7 +436,7 @@ class ContentGuard(unittest.TestCase):
     block path) must bump that archive's bnwt.CONTENT (the old archives are then not read) or show that the output is
     unchanged; then the fingerprint here is updated."""
     FINGERPRINT = {("base", 1): "925b2e6e87dc4a6c", ("transportation", 1): "98802c4b9213d440",
-                   ("buildings", 1): "0c37ee4249d499ca", ("places", 1): "af34ebc49196615b"}
+                   ("buildings", 2): "6c061e7019c3408a", ("places", 2): "b669e2228bd75884"}
 
     @staticmethod
     def fingerprint(name):

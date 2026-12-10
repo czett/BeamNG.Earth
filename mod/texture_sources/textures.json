@@ -21,10 +21,66 @@
    "format": "BC5",
    "role": "normal"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_brick_neutral_b.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_brick_neutral_b.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_brick_neutral_nm.normal.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_brick_neutral_b.color.webp",
+   "format": "BC5",
+   "role": "normal",
+   "derive": "normal_fft:2.0"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_brick_neutral_r.data.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_brick_neutral_b.color.webp",
+   "format": "BC4",
+   "role": "data",
+   "derive": "rough_fft:0.75:0.95"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_glasshouse_r.data.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_glasshouse_r.data.webp",
    "format": "BC4",
    "role": "data"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_solar_b.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_solar_b.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_solar_m.data.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_solar_m.data.webp",
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_solar_nm.normal.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_solar_b.color.webp",
+   "format": "BC5",
+   "role": "normal",
+   "derive": "normal_fft:1.2"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_solar_r.data.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_solar_b.color.webp",
+   "format": "BC4",
+   "role": "data",
+   "derive": "rough_fft:0.12:0.42"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_timber_b.color.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_timber_b.color.webp",
+   "format": "BC7_SRGB",
+   "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_timber_nm.normal.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_timber_b.color.webp",
+   "format": "BC5",
+   "role": "normal",
+   "derive": "normal_fft:1.4"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_timber_r.data.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_bld_timber_b.color.webp",
+   "format": "BC4",
+   "role": "data",
+   "derive": "rough_fft:0.65:0.88"
   },
   "levels/beamng_earth/art/shapes/beamngEarth/bne_canopy_steel_b.color.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_canopy_steel_b.color.webp",
@@ -653,6 +709,54 @@
    "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/wood.normal.webp",
    "format": "BC5",
    "role": "normal"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/brick.rough.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/brick.color.webp",
+   "format": "BC4",
+   "role": "data",
+   "derive": "rough_fft:0.75:0.95"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/canal.rough.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/canal.color.webp",
+   "format": "BC4",
+   "role": "data",
+   "derive": "rough_fft:0.65:0.90"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/roller.rough.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/roller.color.webp",
+   "format": "BC4",
+   "role": "data",
+   "derive": "rough_fft:0.55:0.80"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/slate.rough.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/slate.color.webp",
+   "format": "BC4",
+   "role": "data",
+   "derive": "rough_fft:0.55:0.82"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.rough.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stone.color.webp",
+   "format": "BC4",
+   "role": "data",
+   "derive": "rough_fft:0.75:0.95"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stucco.rough.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/stucco.color.webp",
+   "format": "BC4",
+   "role": "data",
+   "derive": "rough_fft:0.78:0.95"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/tile.rough.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/tile.color.webp",
+   "format": "BC4",
+   "role": "data",
+   "derive": "rough_fft:0.62:0.88"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/wood.rough.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_houses/wood.color.webp",
+   "format": "BC4",
+   "role": "data",
+   "derive": "rough_fft:0.65:0.88"
   },
   "levels/beamng_earth/art/shapes/beamngEarth/fr_radars/sr3a_512.color.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/fr_radars/sr3a_512.color.webp",
