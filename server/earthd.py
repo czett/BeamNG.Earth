@@ -1320,6 +1320,7 @@ class Server:
         self.vfs_dir = f"/temp/beamngEarth/{self.sid}"
         self.prewarm_vfs = None             # the materials' prewarm shape (prewarm.py), written at the first hello
         self.matslots = matslotsmod.MatSlots(self.sid[-4:], held=self.slot_held)    # pooled names and shape files
+        self.de_matslots = matslotsmod.DeMatSlots(self.sid[-4:], held=self.de_slot_held)
         self.reslot_serial = itertools.count(1)
         self.slot_serial = itertools.count(1)      # far_tile slotSerial (matslots.py)
         self.base_px = BASE_PX              # detail mode: the ground photo's size (px), the mod's graphics.photoPx
@@ -1992,6 +1993,7 @@ class Server:
             log.info("stream lease %s: its game gone %.0f s: released (%d slots, %d anchors, %d sessions)",
                      lease.token[:8], now - lease.detached_at, len(lease.slots), len(lease.anchors), len(lease.sessions))
             self.slots_let_go(set(lease.slots))
+            self.de_slots_let_go(set(getattr(lease, "de_slots", ())))
             for sid in lease.sessions - others:
                 if sid in self.orphans:
                     self.orphans[sid] = now
@@ -7455,6 +7457,14 @@ class Server:
         return self.stream_leases.held(n) or any(n in c.slot_holds for c in tuple(self.connections)
                                                  if getattr(c, "lease", None) is None)
 
+    def de_slot_held(self, n):
+        """Does some connected or leased game still hold pooled DE material slot n?"""
+        for lease in tuple(self.stream_leases.entries.values()):
+            if n in (getattr(lease, "de_slots", None) or ()):
+                return True
+        return any(n in (getattr(c, "de_slot_holds", None) or ()) for c in tuple(self.connections)
+                   if getattr(c, "lease", None) is None)
+
     def attach_stream(self, conn, msg):
         """Reconcile a game's complete resource snapshot before sending it new pooled files."""
         resumable = msg.get("streamLease") == 1
@@ -7462,10 +7472,13 @@ class Server:
         if not isinstance(token, str):
             token = None
         same_session = msg.get("slotSession") == self.sid
+        de_slots = None
         try:
             if resumable and token in self.stream_leases.entries and not same_session:
                 raise ValueError("resuming a stream requires its complete slot snapshot")
             slots = streamleases.snapshot(msg.get("slotsHeld"), self.matslots.made) if same_session else None
+            if same_session and msg.get("deSlotsHeld") is not None:
+                de_slots = streamleases.snapshot(msg.get("deSlotsHeld"), self.de_matslots.high)
             held = msg.get("held", []) if same_session else []
             if held == {}:
                 held = []
@@ -7476,11 +7489,21 @@ class Server:
             # (lenient: a bad snapshot starts a fresh lease rather than failing the hello; the old lease, if any,
             # stays detached and expires: expire_leases)
             log.warning("client %s: stream snapshot not resumed (%s): a new lease", getattr(conn, "peer", None), e)
-            token, slots, anchors = None, None, set()
+            token, slots, de_slots, anchors = None, None, None, set()
         lease, released, previous = self.stream_leases.attach(conn, token, slots, anchors, resumable)
         if previous is not None:
             previous.abort_stream("replaced by this game's reconnect")
         self.slots_let_go(released)
+        if de_slots is not None:
+            old_de = getattr(lease, "de_slots", None) or {}
+            released_de = set(old_de) - set(de_slots)
+            lease.de_slots = de_slots
+        else:
+            if getattr(lease, "de_slots", None) is None:
+                lease.de_slots = {}
+            released_de = set()
+        conn.de_slot_holds = lease.de_slots
+        self.de_slots_let_go(released_de)
         return lease.token
 
     def slots_let_go(self, slots):
@@ -7488,6 +7511,12 @@ class Server:
         for n in slots:
             if not self.slot_held(n):
                 self.matslots.unheld(n)
+
+    def de_slots_let_go(self, slots):
+        """Event loop: release DE material slots once no game holds them."""
+        for n in slots:
+            if not self.de_slot_held(n):
+                self.de_matslots.unheld(n)
 
     def held_anchors(self):
         """Previous anchors whose tile objects some mod still has (pose.held): their files stay."""
@@ -7604,6 +7633,93 @@ class Server:
             self.matslots.release(owner)        # no tile owns it: free again once the mod lets go
             out[what] = [f"{self.vfs_dir}/{slot}", serial]
         return out
+
+    def pool_de_tile(self, conn, payload, files=None):
+        """Event loop: map DE atlas materials in `deFaces` to pooled `bne_de_slot_<sess>_<NNN>` slots and
+        restamp `destreets.cdae`/`deshops.cdae` via `matslots.restamp()`."""
+        lease = getattr(conn, "lease", None)
+        if getattr(conn, "closing", False) or (lease is not None and lease.connection is not conn):
+            return
+        data = payload.get("data")
+        if data is None and isinstance(payload.get("path"), str):
+            p = os.path.join(self.out_dir, os.path.basename(payload["path"]))
+            if os.path.exists(p):
+                try:
+                    with open(p, encoding="utf-8") as fh:
+                        loaded = json.loads(fh.read())
+                    if isinstance(loaded, dict) and loaded.get("deFaces"):
+                        data = loaded
+                except Exception:
+                    data = None
+        if not isinstance(data, dict):
+            return
+        de_faces = data.get("deFaces")
+        if not isinstance(de_faces, dict) or not de_faces:
+            return
+        de_holds = getattr(conn, "de_slot_holds", None)
+        if de_holds is None:
+            de_holds = conn.de_slot_holds = {}
+        mat_map = {}
+        new_faces = {}
+        for old_mat, fdef in de_faces.items():
+            if not isinstance(fdef, dict):
+                new_faces[old_mat] = fdef
+                continue
+            new_mat = self.de_matslots.take(old_mat)
+            if new_mat is None:
+                new_faces[old_mat] = dict(fdef)
+                continue
+            mat_map[old_mat] = new_mat
+            slot_num = matslotsmod.DeMatSlots.number(new_mat)
+            serial = next(self.slot_serial)
+            de_holds[slot_num] = serial
+            nf = dict(fdef)
+            nf["slot"] = slot_num
+            nf["slotSerial"] = serial
+            new_faces[new_mat] = nf
+        if not mat_map:
+            return
+        out_data = dict(data)
+        out_data["deFaces"] = new_faces
+        payload["data"] = out_data
+        slots = payload.get("slots") or {}
+        for what in ("destreets", "deshops"):
+            src_name = files.get(what) if isinstance(files, dict) else None
+            if not src_name and isinstance(data.get(what), dict) and isinstance(data[what].get("shape"), str):
+                src_name = os.path.basename(data[what]["shape"])
+            if not src_name:
+                continue
+            src = os.path.join(self.out_dir, src_name)
+            if not os.path.exists(src):
+                continue
+            try:
+                with open(src, "rb") as fh:
+                    raw = fh.read()
+                packed = cdae.is_packed(raw)
+                if packed:
+                    raw = cdae.plain(raw)
+                changed = False
+                for old_mat, new_mat in mat_map.items():
+                    if old_mat != new_mat and old_mat.encode() in raw:
+                        raw = matslotsmod.restamp(raw, old_mat, new_mat)
+                        changed = True
+                if not changed:
+                    continue
+                if packed:
+                    raw = cdae.pack(raw)
+                if what in slots and isinstance(slots[what], (list, tuple)) and slots[what]:
+                    dst = os.path.join(self.out_dir, os.path.basename(slots[what][0]))
+                else:
+                    rname = f"{what}_de_{next(self.reslot_serial)}.cdae"
+                    dst = os.path.join(self.out_dir, rname)
+                    if isinstance(data.get(what), dict):
+                        out_data[what] = dict(data[what], shape=f"{self.vfs_dir}/{rname}")
+                tmp = staging.tmp_for(dst)
+                with open(tmp, "wb") as fh:
+                    fh.write(raw)
+                staging.replace(tmp, dst)
+            except (OSError, ValueError) as e:
+                log.warning("DE shape %s restamp failed (%s)", src_name, e)
 
     def reslot(self, ck, info):
         """Event loop: a cached tile whose material name went to another tile meanwhile (reclaim_names) is
@@ -8092,6 +8208,7 @@ class Connection:
         self.retired = {}               # (anchorId, key) -> monotonic time it left shown / sent
         self.held = set()               # pose.held: previous anchors whose tile objects the mod still has
         self.slot_holds = {}            # pooled slot -> serial of its latest far_tile the mod has not reported gone
+        self.de_slot_holds = {}         # pooled DE material slot -> serial of its latest send
         # a teleport's anchor is being built (prepare_anchor > TELEPORT_PAUSE_M away): no new work for the old place
         # (its far tiles, road / tree / building tiles, prefetch) until it commits or fails (2026-10-16: the anchor's
         # first block waited 30 s for the CPU after a level load, 3.6 s alone)
@@ -9409,7 +9526,11 @@ class Connection:
                 resume_low(("hw", id(self)))
             if not self.s.stream_leases.detach(self):
                 self.s.slots_let_go(list(self.slot_holds))
+                self.s.de_slots_let_go(list(self.de_slot_holds))
+            elif getattr(self, "lease", None) is not None and self.lease.token not in self.s.stream_leases.entries:
+                self.s.de_slots_let_go(list(self.de_slot_holds))
             self.slot_holds = {}
+            self.de_slot_holds = {}
             for tr in (self.roads, self.signs, self.veg, self.bldfar, self.bldsky, self.brfar, getattr(self, "bldpack", None),
                        getattr(self, "bldhz", None), getattr(self, "turbines", None), self.nav,
                        self.distant_traffic, self.distant_traffic_far):
@@ -10846,6 +10967,30 @@ class Connection:
                 let_go.append(int(n))
         self.s.slots_let_go(let_go)
 
+    def de_slots_gone(self, gone):
+        """pose.deSlotsGone [[slot, serial], ...]: pooled DE material slots no longer held by this game."""
+        lease = getattr(self, "lease", None)
+        if lease is not None and lease.connection is not self:
+            return
+        if isinstance(gone, dict):
+            gone = list(gone.values())
+        if not isinstance(gone, list):
+            return
+        de_holds = getattr(self, "de_slot_holds", None)
+        if not de_holds:
+            return
+        let_go = []
+        for g in gone:
+            if isinstance(g, dict):
+                g = [g.get("1"), g.get("2")]
+            if not isinstance(g, (list, tuple)) or len(g) != 2:
+                continue
+            n, serial = g
+            if streamleases.integer(n) and streamleases.integer(serial) and de_holds.get(int(n)) == serial:
+                del de_holds[int(n)]
+                let_go.append(int(n))
+        self.s.de_slots_let_go(let_go)
+
     def far_first_pending(self):
         """Is the far field of the place teleported to last (or the session's first) still to be done, for at most
         FAR_FIRST_HOLD_S? (Not after a rebase: the geotiles are kept across anchors, and a driving far field is
@@ -10864,6 +11009,7 @@ class Connection:
 
     def on_pose(self, msg):
         self.slots_gone(msg.get("slotsGone"))
+        self.de_slots_gone(msg.get("deSlotsGone"))
         held = msg.get("held")
         if isinstance(held, dict):      # an empty Lua table may encode as {}
             held = list(held.values())

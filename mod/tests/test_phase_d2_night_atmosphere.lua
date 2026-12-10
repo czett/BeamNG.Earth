@@ -203,7 +203,10 @@ trees.clear()
 -- ============================================================================
 FS = {
   fileExists = function(_, p)
-    return p == '/temp/de_sh_edeka_rewe.dds' or p == '/temp/de_fp_aral_shell.dds'
+    return p == '/temp/de_sh_edeka_rewe.dds'
+      or p == '/temp/de_sh_edeka_rewe_e.dds'
+      or p == '/temp/de_fp_aral_shell.dds'
+      or p == '/temp/de_fp_aral_shell_e.dds'
   end,
 }
 
@@ -213,8 +216,8 @@ local mCanopy = makeMat('m_gasstation_tyrannos', {})
 
 settings.set('expDeStreetImmersion', true)
 deEnhancer.retain('0:50_0', {
-  bne_de_sh_edeka_rewe = { texture = '/temp/de_sh_edeka_rewe.dds', emissive = true, nits = 35, glowColor = '1 0.94 0.84' },
-  bne_de_fp_aral_shell = { texture = '/temp/de_fp_aral_shell.dds', emissive = true, nits = 48, glowColor = '1 0.94 0.84' },
+  bne_de_sh_edeka_rewe = { texture = '/temp/de_sh_edeka_rewe.dds', emissive = true, emissiveMap = '/temp/de_sh_edeka_rewe_e.dds', nits = 35, glowColor = '1 0.94 0.84' },
+  bne_de_fp_aral_shell = { texture = '/temp/de_fp_aral_shell.dds', emissive = true, emissiveMap = '/temp/de_fp_aral_shell_e.dds', nits = 48, glowColor = '1 0.94 0.84' },
 })
 local mBrand = scenetree.findObject('bne_de_sh_edeka_rewe')
 local mPylon = scenetree.findObject('bne_de_fp_aral_shell')
@@ -231,19 +234,17 @@ T.check(mBrand:getField('emissiveFactor', 0) == '0 0 0' and mBrand:getField('emi
   'brand lightbox (EDEKA/REWE) off by day (no bloom glare)')
 T.check(mPylon:getField('emissiveFactor', 0) == '0 0 0' and mPylon:getField('emissiveIntensityNits', 0) == '-1',
   'fuel pylon (Aral/Shell) off by day')
-T.check(mCanopy:getField('emissiveFactor', 0) == '0 0 0' and mCanopy:getField('emissiveIntensityNits', 0) == '-1',
-  'gas station canopy off by day')
+T.check(mCanopy:getField('emissiveFactor', 0) == nil and mCanopy:getField('emissiveIntensityNits', 0) == nil,
+  'gas station canopy stays untouched (no unmasked glow)')
 T.check(mFacade:getField('emissiveFactor', 0) == '0 0 0' and mFacade:getField('emissiveIntensityNits', 0) == '-1',
   'residential windows off by day')
 
 -- 3c. Dusk (0 deg): partial modulated intensity
 deEnhancer.syncNightGlow(0.0, false)
 local brandDuskNits = tonumber(mBrand:getField('emissiveIntensityNits', 0))
-local canopyDuskNits = tonumber(mCanopy:getField('emissiveIntensityNits', 0))
 local resDuskNits = tonumber(mFacade:getField('emissiveIntensityNits', 0))
 T.check(brandDuskNits and brandDuskNits > 0 and brandDuskNits < 35, 'brand lightbox modulated at dusk: ' .. tostring(brandDuskNits))
-T.check(canopyDuskNits and canopyDuskNits > 0 and canopyDuskNits < deEnhancer.NIGHT_CANOPY_NITS,
-  'gas canopy modulated at dusk: ' .. tostring(canopyDuskNits))
+T.check(mCanopy:getField('emissiveIntensityNits', 0) == nil, 'gas canopy does not get unmasked glow at dusk')
 T.check(resDuskNits and resDuskNits > 0 and resDuskNits < deEnhancer.NIGHT_RES_WIN_NITS,
   'residential windows modulated at dusk: ' .. tostring(resDuskNits))
 
@@ -251,7 +252,7 @@ T.check(resDuskNits and resDuskNits > 0 and resDuskNits < deEnhancer.NIGHT_RES_W
 deEnhancer.syncNightGlow(-15.0, true)
 T.check(tonumber(mBrand:getField('emissiveIntensityNits', 0)) == 35, 'brand lightbox at full night = 35 nits')
 T.check(tonumber(mPylon:getField('emissiveIntensityNits', 0)) == 48, 'fuel pylon at full night = 48 nits')
-T.check(tonumber(mCanopy:getField('emissiveIntensityNits', 0)) == deEnhancer.NIGHT_CANOPY_NITS, 'gas canopy at full night calibrated')
+T.check(mCanopy:getField('emissiveIntensityNits', 0) == nil, 'gas canopy stays free of unmasked glow at full night')
 T.check(tonumber(mFacade:getField('emissiveIntensityNits', 0)) == deEnhancer.NIGHT_RES_WIN_NITS,
   'residential windows at full night calibrated warm glow')
 T.check(mFacade:getField('emissiveFactor', 0) == deEnhancer.DUSK_GLOW_COLOR, 'residential windows use warm interior glow color')

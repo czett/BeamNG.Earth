@@ -76,7 +76,10 @@ class PoolTest(unittest.TestCase):
 
 class Conn:
     def __init__(self):
-        self.slot_holds, self.sent, self.desired, self.inflight, self.active = {}, {}, {}, {}, 1
+        self.slot_holds, self.de_slot_holds, self.sent, self.desired, self.inflight, self.active = {}, {}, {}, {}, {}, 1
+
+    def abort_stream(self, reason):
+        pass
 
 
 class ServerTest(unittest.TestCase):
@@ -255,6 +258,141 @@ class PackedReslotTest(unittest.TestCase):
         self.assertTrue(cdae.is_packed(again))
         self.assertIn(new.encode(), cdae.plain(again))
         self.assertNotIn(old.encode(), cdae.plain(again))
+
+
+class DeMatSlotsTest(unittest.TestCase):
+    def test_de_pool_partitions_and_fixed_length_placeholder_match(self):
+        from de_street_enhancer import texture_atlas
+        from PIL import Image
+        self.assertEqual(matslots.DE_MAX_SLOTS, 168)
+        self.assertEqual(matslots.DE_CAPS, {"st": 48, "sh": 48, "hn": 48, "fp": 24})
+        with tempfile.TemporaryDirectory() as tmp:
+            for prefix in ("st", "sh", "hn", "fp"):
+                mat, _, _, _, _ = texture_atlas.pack_atlas(
+                    [(f"{prefix}|item", prefix)],
+                    lambda _p: Image.new("RGB", (texture_atlas.SLOT_W, texture_atlas.SLOT_H), (20, 40, 80)),
+                    tmp,
+                    "/temp/s1",
+                    prefix,
+                )
+                self.assertEqual(len(mat), 20, prefix)
+
+        held = set()
+        pool = matslots.DeMatSlots("ab12", held=lambda n: n in held)
+        st_names = [pool.take(f"bne_de_st_{i:010x}") for i in range(48)]
+        sh_names = [pool.take(f"bne_de_sh_{i:010x}") for i in range(48)]
+        hn_names = [pool.take(f"bne_de_hn_{i:010x}") for i in range(48)]
+        fp_names = [pool.take(f"bne_de_fp_{i:010x}") for i in range(24)]
+        self.assertEqual(len(set(st_names + sh_names + hn_names + fp_names)), 168)
+        self.assertTrue(all(len(n) == 20 and n.startswith("bne_de_slot_ab12_") for n in st_names + sh_names + hn_names + fp_names))
+        self.assertEqual(pool.stats()["made"], 168)
+
+        # While all 24 fp slots are held by a client, a 25th fp material cannot overwrite any held slot.
+        for n in fp_names:
+            held.add(pool.number(n))
+        self.assertIsNone(pool.take("bne_de_fp_ffffffffaa"))
+
+        # Once slot 144 (oldest fp slot) is reported gone, LRU reclaims and reuses it without exceeding 168.
+        oldest_fp = pool.number(fp_names[0])
+        held.discard(oldest_fp)
+        reused = pool.take("bne_de_fp_ffffffffaa")
+        self.assertEqual(reused, fp_names[0])
+        self.assertEqual(pool.stats()["made"], 168)
+
+    def test_pool_de_tile_restamps_packed_cdae_and_holds_until_de_slots_gone(self):
+        import numpy as np
+        import cdae
+        with tempfile.TemporaryDirectory() as tmp:
+            s = earthd.Server(tmp, tmp)
+            try:
+                c = Conn()
+                c.s = s
+                c.de_slot_holds = {}
+                s.connections.add(c)
+
+                st_placeholder = "bne_de_st_0123456789"
+                fp_placeholder = "bne_de_fp_abcdef0123"
+                P = np.array([[0, 0, 0], [5, 0, 0], [0, 5, 1]], float)
+                T = np.array([[0, 1, 2]])
+                raw_cdae = cdae.encode(
+                    P, np.vstack([T, T]), uvs=np.zeros((3, 2)),
+                    material=[st_placeholder, fp_placeholder],
+                    tri_materials=np.array([0, 1]),
+                )
+                src_name = "rg_g17_0_0_destreets.cdae"
+                src_path = os.path.join(s.out_dir, src_name)
+                with open(src_path, "wb") as fh:
+                    fh.write(raw_cdae)
+
+                files = {"destreets": src_name}
+                slots = s.pool_shapes(c, files)
+                msg = {
+                    "type": "roads_tile",
+                    "anchorId": 1,
+                    "key": "g17_0_0",
+                    "path": f"{s.vfs_dir}/rg_g17_0_0.json",
+                    "n": 0,
+                    "slots": slots,
+                    "data": {
+                        "v": 1,
+                        "destreets": {"shape": f"{s.vfs_dir}/{src_name}", "pos": [0.0, 0.0, 0.0]},
+                        "deFaces": {
+                            st_placeholder: {"texture": f"{s.vfs_dir}/de_st_0123456789.dds", "emissive": False},
+                            fp_placeholder: {"texture": f"{s.vfs_dir}/de_fp_abcdef0123.dds", "emissive": True, "nits": 48},
+                        },
+                    },
+                }
+                s.pool_de_tile(c, msg, files)
+
+                de_faces = msg["data"]["deFaces"]
+                self.assertNotIn(st_placeholder, de_faces)
+                self.assertNotIn(fp_placeholder, de_faces)
+                pooled_names = sorted(de_faces.keys())
+                self.assertEqual(len(pooled_names), 2)
+                self.assertTrue(all(n.startswith(f"bne_de_slot_{s.sid[-4:]}_") for n in pooled_names))
+
+                # Pooled slot shape file decodes with the restamped material names, while cached source keeps placeholders.
+                slot_file = os.path.join(s.out_dir, os.path.basename(msg["slots"]["destreets"][0]))
+                with open(slot_file, "rb") as fh:
+                    decoded_slot = cdae.decode(fh.read())
+                decoded_mats = [m["name"] for m in decoded_slot["materials"]]
+                for pn in pooled_names:
+                    self.assertIn(pn, decoded_mats)
+                with open(src_path, "rb") as fh:
+                    decoded_src = cdae.decode(fh.read())
+                src_mats = [m["name"] for m in decoded_src["materials"]]
+                self.assertIn(st_placeholder, src_mats)
+                self.assertIn(fp_placeholder, src_mats)
+
+                # Slots remain held across reconnect snapshot and until de_slots_gone reports matching serials.
+                st_slot = de_faces[[n for n in pooled_names if matslots.DeMatSlots.number(n) < 48][0]]
+                fp_slot = de_faces[[n for n in pooled_names if matslots.DeMatSlots.number(n) >= 144][0]]
+                self.assertTrue(s.de_slot_held(st_slot["slot"]))
+                self.assertTrue(s.de_slot_held(fp_slot["slot"]))
+
+                # Stale serial does not release slot
+                earthd.Connection.de_slots_gone(c, [[st_slot["slot"], st_slot["slotSerial"] - 1]])
+                self.assertTrue(s.de_slot_held(st_slot["slot"]))
+
+                # Matching serial releases slot
+                earthd.Connection.de_slots_gone(c, [[st_slot["slot"], st_slot["slotSerial"]]])
+                self.assertFalse(s.de_slot_held(st_slot["slot"]))
+                self.assertTrue(s.de_slot_held(fp_slot["slot"]))
+
+                # Reconnect snapshot excludes fp_slot -> released cleanly
+                c2 = Conn()
+                c2.s = s
+                c2.slot_holds = {}
+                c2.de_slot_holds = {}
+                s.connections.add(c2)
+                token = s.attach_stream(c, {"streamLease": 1, "slotSession": s.sid, "slotsHeld": [], "deSlotsHeld": [[fp_slot["slot"], fp_slot["slotSerial"]]]})
+                self.assertTrue(s.de_slot_held(fp_slot["slot"]))
+                s.attach_stream(c2, {"streamLease": 1, "leaseId": token, "leaseSession": s.sid, "slotSession": s.sid, "slotsHeld": [], "deSlotsHeld": []})
+                self.assertFalse(s.de_slot_held(fp_slot["slot"]))
+            finally:
+                s.tile_pool.shutdown(wait=True)
+                s.hm_pool.shutdown(wait=True)
+
 
 if __name__ == "__main__":
     unittest.main()

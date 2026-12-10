@@ -1,5 +1,5 @@
 -- Germany (DE) street-level immersion enhancer runtime materials & lifecycle.
--- Manages ref-counted dynamic Materials for per-tile street sign atlases and
+-- Manages pooled & ref-counted dynamic Materials for per-tile street sign atlases and
 -- emissive shopfront fascia atlases, integrating day/night switching via nightlights.lua.
 
 local M = {}
@@ -19,7 +19,7 @@ M.DUSK_PYLON_NITS = 34
 M.DUSK_CANOPY_NITS = 26
 M.NIGHT_CANOPY_NITS = 32
 M.DUSK_WIN_NITS = 14
-M.NIGHT_RES_WIN_NITS = 16
+M.NIGHT_RES_WIN_NITS = 20
 M.DUSK_SUN_ELEV_DEG = 6.0
 M.NIGHT_FULL_ELEV_DEG = -6.0
 M.RESIDENTIAL_LIT_SHARE = 0.38
@@ -30,10 +30,10 @@ M.CANOPY_MATERIALS = {
 }
 local DUSK_SHOP_NITS_STR = tostring(M.DUSK_SHOP_NITS)
 local DUSK_PYLON_NITS_STR = tostring(M.DUSK_PYLON_NITS)
-local DUSK_CANOPY_NITS_STR = tostring(M.DUSK_CANOPY_NITS)
 local DUSK_WIN_NITS_STR = tostring(M.DUSK_WIN_NITS)
 M.CHECK_S = 1.0
 M.FRAME_BUDGET_MS = 1.5
+M.SLOT_BUDGET_MS = 1.0
 
 local function makeFrameTimer()
   local hpt = rawget(_G, 'HighPerfTimer') or rawget(_G, 'hptimer')
@@ -60,12 +60,14 @@ M.CULL_DIST = {
   high = { deshops = 120, destreets = 185, hedge = 180, curb_drains = 200 },
 }
 
-local mats = {}          -- matName -> { refs, texture, emissive, glowColor, nits }
+local mats = {}          -- matName -> { refs, texture, emissive, emissiveMap, glowColor, nits, slot, slotSerial, session, pooled, fallback, def }
 local byTile = {}        -- tileKey -> { matName, ... }
 local pendingDel = {}    -- matName -> true
 local pendingMake = {}   -- ordered array of { name, def }
 local pendingMakeSet = {} -- matName -> entry in pendingMake
+local createdMats = {}   -- matName -> true for every live Material created/adopted in scenetree
 local savedBldPbr = {}   -- matName -> { field -> origVal_or_false }
+local pbrApplied = {}    -- matName -> true once checked/applied in current pbr cycle
 local savedDuskShop = nil
 local savedDuskMats = {} -- matName -> { emissiveFactor, emissiveIntensityNits }
 local duskMatState = {}  -- matName -> true when dusk emissive applied
@@ -74,6 +76,8 @@ local lastDuskCheck = -1e9
 local settingsMod = nil
 local nightlightsMod = nil
 local sweepBuf = {}
+local session = nil
+local deSlotsGone = {}   -- { slotNum, serial, session } waiting for pose.deSlotsGone
 M.count = 0
 M.pbrActive = false
 
@@ -84,17 +88,17 @@ M.BLD_PBR = {
     normalMapStrength = '1.15',
   },
   bne_bld_shop = {
-    metallicFactor = '0.75',
+    metallicFactor = '0.0',
     roughnessFactor = '1',
     dynamicCubemap = 'true',
-    clearCoatFactor = '0.45',
+    clearCoatFactor = '0.75',
     clearCoatRoughnessFactor = '0.08',
   },
   bne_bld_office = {
-    metallicFactor = '0.75',
+    metallicFactor = '0.0',
     roughnessFactor = '1',
     dynamicCubemap = 'true',
-    clearCoatFactor = '0.45',
+    clearCoatFactor = '0.75',
     clearCoatRoughnessFactor = '0.08',
   },
   bne_bld_roof_flat = {
@@ -118,16 +122,28 @@ M.BLD_PBR = {
     metallicFactor = '0.65',
   },
   bne_bld_lobby = {
-    metallicFactor = '0.65',
+    metallicFactor = '0.0',
     roughnessFactor = '1',
     dynamicCubemap = 'true',
-    clearCoatFactor = '0.45',
+    clearCoatFactor = '0.75',
     clearCoatRoughnessFactor = '0.08',
   },
 }
 
+local BLD_PBR_KEYS = {}
+for k in pairs(M.BLD_PBR) do BLD_PBR_KEYS[#BLD_PBR_KEYS + 1] = k end
+table.sort(BLD_PBR_KEYS)
+
 local function hasFile(path)
-  return type(path) == 'string' and FS ~= nil and FS:fileExists(path)
+  return type(path) == 'string' and path ~= '' and FS ~= nil and FS:fileExists(path)
+end
+
+function M.isPooled(name)
+  return type(name) == 'string' and name:find('^bne_de_slot_') ~= nil
+end
+
+function M.setSession(s)
+  session = s
 end
 
 function M.isEnabled()
@@ -225,39 +241,70 @@ function M.isDusk(isNight)
   return (t >= 0.21 and t <= 0.28) or (t >= 0.72 and t <= 0.79)
 end
 
-local function applyBldPbr()
-  if M.pbrActive then return end
-  if not scenetree or type(scenetree.findObject) ~= 'function' then return end
-  for matName, fields in pairs(M.BLD_PBR) do
-    local m = scenetree.findObject(matName)
-    if m then
-      local orig = savedBldPbr[matName]
-      if not orig then
-        orig = {}
-        savedBldPbr[matName] = orig
-        for k in pairs(fields) do
-          local v = m:getField(k, 0)
-          orig[k] = (v ~= nil and v ~= '') and v or false
-        end
-      end
-      for k, v in pairs(fields) do
-        m:setField(k, 0, v)
-      end
-      pcall(m.flush, m)
-      pcall(m.reload, m)
-    end
-  end
-  M.pbrActive = true
+local function hasActiveTiles()
+  return next(byTile) ~= nil
 end
 
-local function restoreBldPbr()
-  if not M.pbrActive and next(savedBldPbr) == nil then return end
+local function applyBldPbr(elapsed, budgetMs)
+  if M.pbrActive then return end
+  if not scenetree or type(scenetree.findObject) ~= 'function' then return end
+  local timer = elapsed or makeFrameTimer()
+  local budget = budgetMs or M.SLOT_BUDGET_MS
+  local done = 0
+  local allDone = true
+  for _, matName in ipairs(BLD_PBR_KEYS) do
+    if not pbrApplied[matName] then
+      if done > 0 and timer() >= budget then
+        allDone = false
+        break
+      end
+      local fields = M.BLD_PBR[matName]
+      local m = scenetree.findObject(matName)
+      if m then
+        local orig = savedBldPbr[matName]
+        if not orig then
+          orig = {}
+          savedBldPbr[matName] = orig
+          for k in pairs(fields) do
+            local v = m:getField(k, 0)
+            orig[k] = (v ~= nil and v ~= '') and v or false
+          end
+        end
+        for k, v in pairs(fields) do
+          m:setField(k, 0, v)
+        end
+        pcall(m.flush, m)
+        pcall(m.reload, m)
+        done = done + 1
+      end
+      pbrApplied[matName] = true
+      if timer() >= budget then
+        for _, rem in ipairs(BLD_PBR_KEYS) do
+          if not pbrApplied[rem] then allDone = false; break end
+        end
+        if not allDone then break end
+      end
+    end
+  end
+  if allDone then
+    M.pbrActive = true
+  end
+end
+
+local function restoreBldPbr(elapsed, budgetMs)
+  if not M.pbrActive and next(savedBldPbr) == nil and next(pbrApplied) == nil then return end
+  pbrApplied = {}
   if not scenetree or type(scenetree.findObject) ~= 'function' then
     savedBldPbr = {}
     M.pbrActive = false
     return
   end
+  local timer = elapsed or makeFrameTimer()
+  local budget = budgetMs or M.SLOT_BUDGET_MS
+  local done = 0
+  local toClear = {}
   for matName, orig in pairs(savedBldPbr) do
+    if done > 0 and timer() >= budget then break end
     local m = scenetree.findObject(matName)
     if m then
       for k, v in pairs(orig) do
@@ -265,10 +312,24 @@ local function restoreBldPbr()
       end
       pcall(m.flush, m)
       pcall(m.reload, m)
+      done = done + 1
     end
+    toClear[#toClear + 1] = matName
+    if timer() >= budget then break end
   end
-  savedBldPbr = {}
-  M.pbrActive = false
+  for _, matName in ipairs(toClear) do
+    savedBldPbr[matName] = nil
+  end
+  if next(savedBldPbr) == nil then
+    M.pbrActive = false
+  end
+end
+
+local function hasPbrPending()
+  if M.isEnabled() and hasActiveTiles() then
+    return not M.pbrActive
+  end
+  return M.pbrActive or next(savedBldPbr) ~= nil
 end
 
 local function saveAndSetMatGlow(matName, color, nitsStr)
@@ -334,7 +395,7 @@ function M.syncDuskGlow(isNight, force, budgetMs)
   if not force and (now - lastDuskCheck) < M.CHECK_S then return duskActive end
   lastDuskCheck = now
 
-  local active = M.isEnabled() and next(byTile) ~= nil and not isNight and M.isDusk(isNight)
+  local active = M.isEnabled() and hasActiveTiles() and not isNight and M.isDusk(isNight)
   if not active then
     restoreDuskGlow(isNight)
     return false
@@ -359,19 +420,16 @@ function M.syncDuskGlow(isNight, force, budgetMs)
       pcall(mShop.reload, mShop)
     end
     saveAndSetMatGlow('bne_bld_facade', M.DUSK_GLOW_COLOR, DUSK_WIN_NITS_STR)
-    for _, cname in ipairs(M.CANOPY_MATERIALS) do
-      saveAndSetMatGlow(cname, M.DUSK_GLOW_COLOR, DUSK_CANOPY_NITS_STR)
-    end
   end
 
   local updated = 0
   for name, entry in pairs(mats) do
-    if entry.emissive and not duskMatState[name] then
+    if entry.refs > 0 and entry.emissive and entry.hasEmissiveMap and not duskMatState[name] then
       if updated > 0 and elapsed() >= budget then break end
       local m = scenetree.findObject(name)
       if m then
         local nitsStr = name:sub(1, 10) == 'bne_de_fp_' and DUSK_PYLON_NITS_STR
-          or (name:sub(1, 10) == 'bne_de_fc_' and DUSK_CANOPY_NITS_STR or DUSK_SHOP_NITS_STR)
+          or (tonumber(entry.nits) and tonumber(entry.nits) >= 40 and DUSK_PYLON_NITS_STR or DUSK_SHOP_NITS_STR)
         m:setField('emissiveFactor', 0, M.DUSK_GLOW_COLOR)
         m:setField('emissiveIntensityNits', 0, nitsStr)
         pcall(m.flush, m)
@@ -390,7 +448,7 @@ end
 function M.syncNightGlow(sunElevDeg, isNight, budgetMs)
   if not scenetree or type(scenetree.findObject) ~= 'function' then return 0 end
   local scale = M.emissiveScale(sunElevDeg, isNight)
-  local active = M.isEnabled() and next(byTile) ~= nil and scale > 0
+  local active = M.isEnabled() and hasActiveTiles() and scale > 0
   local updated = 0
   local elapsed = makeFrameTimer()
   local budget = budgetMs or M.FRAME_BUDGET_MS
@@ -409,15 +467,11 @@ function M.syncNightGlow(sunElevDeg, isNight, budgetMs)
     updated = updated + 1
   end
   for name, entry in pairs(mats) do
-    if entry.emissive then
+    if entry.refs > 0 and entry.emissive and entry.hasEmissiveMap then
       if updated > 0 and elapsed() >= budget then break end
       setScaled(name, entry.glowColor or M.DEFAULT_GLOW_COLOR, entry.nits or M.DEFAULT_GLOW_NITS)
       if elapsed() >= budget then break end
     end
-  end
-  for _, cname in ipairs(M.CANOPY_MATERIALS) do
-    if updated > 0 and elapsed() >= budget then break end
-    setScaled(cname, M.DEFAULT_GLOW_COLOR, M.NIGHT_CANOPY_NITS)
   end
   if updated == 0 or elapsed() < budget then
     setScaled('bne_bld_facade', M.DUSK_GLOW_COLOR, M.NIGHT_RES_WIN_NITS)
@@ -425,13 +479,13 @@ function M.syncNightGlow(sunElevDeg, isNight, budgetMs)
   return updated
 end
 
-function M.syncBuildingMaterials()
-  if M.isEnabled() and next(byTile) ~= nil then
-    applyBldPbr()
+function M.syncBuildingMaterials(elapsed, budgetMs)
+  if M.isEnabled() and hasActiveTiles() then
+    applyBldPbr(elapsed, budgetMs or M.SLOT_BUDGET_MS)
   else
     restoreDuskGlow(false)
-    if M.pbrActive or next(savedBldPbr) ~= nil then
-      restoreBldPbr()
+    if M.pbrActive or next(savedBldPbr) ~= nil or next(pbrApplied) ~= nil then
+      restoreBldPbr(elapsed, budgetMs or M.SLOT_BUDGET_MS)
     end
   end
 end
@@ -458,26 +512,47 @@ local function makeMaterial(name, def)
   if not exists then
     log('W', 'beamngEarth', 'deEnhancer texture missing: ' .. tostring(tex))
   end
+  local emap = type(def) == 'table' and type(def.emissiveMap) == 'string' and def.emissiveMap ~= '' and def.emissiveMap or nil
+  local hasEmap = exists and type(def) == 'table' and def.emissive == true and hasFile(emap)
+  local entry = mats[name]
+  if entry then
+    entry.fallback = not exists
+    entry.hasEmissiveMap = hasEmap
+  end
+  duskMatState[name] = nil
+
   local m = scenetree.findObject(name)
   if m then
+    m:setField('mapTo', 0, name)
     m:setField('version', 0, '1.5')
     for _, f in ipairs(M.FIELDS) do m:setField(f[1], 0, f[2]) end
     if exists then
+      m:setField('diffuseColor', 0, '1 1 1 1')
       m:setField('baseColorMap', 0, tex)
       m:setField('colorMap', 0, tex)
-      if def.emissive == true then
-        m:setField('emissiveMap', 0, tex)
-        m:setField('emissiveFactor', 0, '0 0 0')
-        m:setField('emissiveIntensityNits', 0, '-1')
+      if hasEmap then
+        m:setField('emissiveMap', 0, emap)
       else
         m:setField('emissiveMap', 0, '')
-        m:setField('emissiveFactor', 0, '0 0 0')
-        m:setField('emissiveIntensityNits', 0, '-1')
       end
-      pcall(m.flush, m)
-      pcall(m.reload, m)
+      m:setField('emissiveFactor', 0, '0 0 0')
+      m:setField('emissiveIntensityNits', 0, '-1')
+    else
+      m:setField('baseColorMap', 0, '')
+      m:setField('colorMap', 0, '')
+      m:setField('emissiveMap', 0, '')
+      m:setField('emissiveFactor', 0, '0 0 0')
+      m:setField('emissiveIntensityNits', 0, '-1')
+      m:setField('baseColorFactor', 0, M.FALLBACK_COLOR)
+      m:setField('diffuseColor', 0, M.FALLBACK_COLOR)
     end
-    syncNightlights(name, def, exists)
+    pcall(m.flush, m)
+    pcall(m.reload, m)
+    if not createdMats[name] then
+      createdMats[name] = true
+      M.count = M.count + 1
+    end
+    syncNightlights(name, def, hasEmap)
     return
   end
 
@@ -488,21 +563,24 @@ local function makeMaterial(name, def)
   if exists then
     m:setField('baseColorMap', 0, tex)
     m:setField('colorMap', 0, tex)
-    if def.emissive == true then
-      m:setField('emissiveMap', 0, tex)
-      m:setField('emissiveFactor', 0, '0 0 0')
-      m:setField('emissiveIntensityNits', 0, '-1')
+    if hasEmap then
+      m:setField('emissiveMap', 0, emap)
     end
+    m:setField('emissiveFactor', 0, '0 0 0')
+    m:setField('emissiveIntensityNits', 0, '-1')
   else
     m:setField('baseColorFactor', 0, M.FALLBACK_COLOR)
     m:setField('diffuseColor', 0, M.FALLBACK_COLOR)
+    m:setField('emissiveFactor', 0, '0 0 0')
+    m:setField('emissiveIntensityNits', 0, '-1')
   end
   m.canSave = false
   m:registerObject(name)
   pcall(m.flush, m)
   pcall(m.reload, m)
+  createdMats[name] = true
   M.count = M.count + 1
-  syncNightlights(name, def, exists)
+  syncNightlights(name, def, hasEmap)
 end
 
 local function enqueueMake(name, def)
@@ -516,17 +594,32 @@ local function enqueueMake(name, def)
   pendingMakeSet[name] = item
 end
 
-local function drainMakeQueue(elapsed, budgetMs)
+local function queueBudget(defaultMs)
+  for _, item in ipairs(pendingMake) do
+    if M.isPooled(item.name) then return M.SLOT_BUDGET_MS end
+  end
+  return defaultMs or M.FRAME_BUDGET_MS
+end
+
+local function drainMakeQueue(elapsed, budgetMs, gov)
   if #pendingMake == 0 then return 0 end
-  local budget = budgetMs or M.FRAME_BUDGET_MS
+  local budget = budgetMs or queueBudget(M.FRAME_BUDGET_MS)
   local made = 0
   while #pendingMake > 0 do
     if made > 0 and elapsed() >= budget then break end
-    local item = table.remove(pendingMake, 1)
-    pendingMakeSet[item.name] = nil
+    local item = pendingMake[1]
     local entry = mats[item.name]
-    if entry and entry.refs > 0 then
+    if not entry or entry.refs <= 0 then
+      table.remove(pendingMake, 1)
+      pendingMakeSet[item.name] = nil
+    else
+      local unitKind = (scenetree and type(scenetree.findObject) == 'function' and scenetree.findObject(item.name)) and 'retex' or 'material'
+      if gov and gov.try and not gov:try(unitKind) then break end
+      table.remove(pendingMake, 1)
+      pendingMakeSet[item.name] = nil
+      local t0 = elapsed()
       makeMaterial(item.name, item.def)
+      if gov and gov.charge then gov:charge(unitKind, math.max(0, elapsed() - t0)) end
       made = made + 1
       if elapsed() >= budget then break end
     end
@@ -534,49 +627,120 @@ local function drainMakeQueue(elapsed, budgetMs)
   return made
 end
 
--- Retain materials referenced by tileKey's deFaces table ({ matName -> { texture, emissive, nits, glowColor } }).
--- Returns count of newly registered or updated materials processed within this frame's budget.
-function M.retain(tileKey, deFaces, budgetMs)
-  if type(tileKey) ~= 'string' then return 0 end
-  if byTile[tileKey] then M.release(tileKey) end
-  if type(deFaces) ~= 'table' then return 0 end
+local function defsDiffer(entry, def)
+  local emap = type(def.emissiveMap) == 'string' and def.emissiveMap ~= '' and def.emissiveMap or nil
+  local em = def.emissive == true
+  local gc = def.glowColor or M.DEFAULT_GLOW_COLOR
+  local nits = tonumber(def.nits) or M.DEFAULT_GLOW_NITS
+  if entry.texture ~= def.texture or entry.emissive ~= em or entry.emissiveMap ~= emap
+      or entry.glowColor ~= gc or entry.nits ~= nits then
+    return true
+  end
+  if entry.fallback and hasFile(def.texture) then return true end
+  if entry.pooled and scenetree and type(scenetree.findObject) == 'function' and not scenetree.findObject(entry.name or '') then
+    return true
+  end
+  return false
+end
 
-  local list = {}
+local function assignEntryDef(entry, def)
+  local emap = type(def.emissiveMap) == 'string' and def.emissiveMap ~= '' and def.emissiveMap or nil
+  entry.texture = def.texture
+  entry.emissive = def.emissive == true
+  entry.emissiveMap = emap
+  entry.glowColor = def.glowColor or M.DEFAULT_GLOW_COLOR
+  entry.nits = tonumber(def.nits) or M.DEFAULT_GLOW_NITS
+  entry.def = def
+  if tonumber(def.slot) then entry.slot = tonumber(def.slot) end
+  if tonumber(def.slotSerial) then entry.slotSerial = tonumber(def.slotSerial) end
+  if session ~= nil then entry.session = session end
+end
+
+local function tileHasMat(list, name)
+  if not list then return false end
+  for _, n in ipairs(list) do
+    if n == name then return true end
+  end
+  return false
+end
+
+-- Retain materials referenced by tileKey's deFaces table ({ matName -> { texture, emissive, emissiveMap, nits, glowColor, slot, slotSerial } }).
+-- When merge == true (additive roads_scenery), existing materials retained on tileKey stay intact without premature release().
+-- Returns count of newly registered or updated materials processed within this frame's budget.
+function M.retain(tileKey, deFaces, budgetOrOpts, merge)
+  if type(tileKey) ~= 'string' then return 0 end
+  local budgetMs, isMerge
+  if type(budgetOrOpts) == 'table' then
+    budgetMs = budgetOrOpts.budgetMs
+    isMerge = budgetOrOpts.merge == true
+  else
+    budgetMs = budgetOrOpts
+    isMerge = merge == true
+  end
+
+  local prevList = byTile[tileKey]
+  if not isMerge and prevList then
+    M.release(tileKey, true)
+    prevList = nil
+  end
+  if type(deFaces) ~= 'table' then
+    M.syncBuildingMaterials()
+    return 0
+  end
+
+  local list = prevList or {}
+  local hasPooled = false
   for name, def in pairs(deFaces) do
     if type(name) == 'string' and type(def) == 'table' and type(def.texture) == 'string' then
-      list[#list + 1] = name
+      local pooled = M.isPooled(name)
+      if pooled then hasPooled = true end
       pendingDel[name] = nil
+      local alreadyOnTile = isMerge and tileHasMat(list, name)
+      if not alreadyOnTile then
+        list[#list + 1] = name
+      end
       local entry = mats[name]
       if not entry then
-        mats[name] = {
+        entry = {
+          name = name,
           refs = 1,
-          texture = def.texture,
-          emissive = def.emissive == true,
-          glowColor = def.glowColor or M.DEFAULT_GLOW_COLOR,
-          nits = tonumber(def.nits) or M.DEFAULT_GLOW_NITS,
+          pooled = pooled,
+          fallback = false,
+          hasEmissiveMap = false,
         }
+        assignEntryDef(entry, def)
+        mats[name] = entry
         enqueueMake(name, def)
       else
-        entry.refs = entry.refs + 1
-        if entry.texture ~= def.texture or entry.emissive ~= (def.emissive == true) then
-          entry.texture = def.texture
-          entry.emissive = def.emissive == true
-          entry.glowColor = def.glowColor or M.DEFAULT_GLOW_COLOR
-          entry.nits = tonumber(def.nits) or M.DEFAULT_GLOW_NITS
+        local wasIdle = (entry.refs <= 0)
+        if not alreadyOnTile then
+          entry.refs = entry.refs + 1
+        end
+        if defsDiffer(entry, def) or (wasIdle and entry.pooled and (not scenetree or not scenetree.findObject or not scenetree.findObject(name))) then
+          assignEntryDef(entry, def)
           enqueueMake(name, def)
+        else
+          if tonumber(def.slot) then entry.slot = tonumber(def.slot) end
+          if tonumber(def.slotSerial) then entry.slotSerial = tonumber(def.slotSerial) end
+          if session ~= nil then entry.session = session end
+          if wasIdle then
+            duskMatState[name] = nil
+            syncNightlights(name, def, entry.hasEmissiveMap == true)
+          end
         end
       end
     end
   end
   if #list > 0 then byTile[tileKey] = list end
   local elapsed = makeFrameTimer()
-  local changed = drainMakeQueue(elapsed, budgetMs or M.FRAME_BUDGET_MS)
-  M.syncBuildingMaterials()
+  local effectiveBudget = budgetMs or (hasPooled and M.SLOT_BUDGET_MS or M.FRAME_BUDGET_MS)
+  local changed = drainMakeQueue(elapsed, effectiveBudget)
+  M.syncBuildingMaterials(elapsed, M.SLOT_BUDGET_MS)
   return changed
 end
 
 -- Decrement material refcounts when a tile is dropped. Materials with 0 refs wait for sweep() after TSStatic deletion.
-function M.release(tileKey)
+function M.release(tileKey, skipSync)
   local list = byTile[tileKey]
   if not list then return 0 end
   byTile[tileKey] = nil
@@ -587,17 +751,69 @@ function M.release(tileKey)
       entry.refs = entry.refs - 1
       if entry.refs <= 0 then
         entry.refs = 0
+        duskMatState[name] = nil
         pendingDel[name] = true
         queued = queued + 1
       end
     end
   end
-  M.syncBuildingMaterials()
+  if not skipSync then
+    M.syncBuildingMaterials(nil, M.SLOT_BUDGET_MS)
+  end
   return queued
 end
 
--- Delete materials whose tiles & TSStatic objects are gone, within this frame's budget, and drain queued makes.
-function M.sweep(budgetMs, elapsed)
+-- Check whether all materials for tileKey exist and are ready for TSStatic spawn.
+function M.isReady(tileKey)
+  local list = byTile[tileKey]
+  if not list then return true end
+  for _, name in ipairs(list) do
+    if pendingMakeSet[name] then return false end
+    local entry = mats[name]
+    if entry and entry.refs > 0 and scenetree and type(scenetree.findObject) == 'function' and not scenetree.findObject(name) then
+      return false
+    end
+  end
+  return true
+end
+
+-- Immediately realize any queued materials for tileKey right before destreets/deshops TSStatic creation.
+function M.ensureReady(tileKey, gov)
+  local list = byTile[tileKey]
+  if not list then return 0 end
+  local realized = 0
+  local timer = gov and gov.charge and makeFrameTimer() or nil
+  for _, name in ipairs(list) do
+    local entry = mats[name]
+    if entry and entry.refs > 0 then
+      local queued = pendingMakeSet[name]
+      if queued then
+        pendingMakeSet[name] = nil
+        for i = 1, #pendingMake do
+          if pendingMake[i] == queued then
+            table.remove(pendingMake, i)
+            break
+          end
+        end
+        local unitKind = (scenetree and type(scenetree.findObject) == 'function' and scenetree.findObject(name)) and 'retex' or 'material'
+        local t0 = timer and timer() or 0
+        makeMaterial(name, queued.def)
+        if gov and gov.charge then gov:charge(unitKind, math.max(0, timer() - t0)) end
+        realized = realized + 1
+      elseif scenetree and type(scenetree.findObject) == 'function' and not scenetree.findObject(name) and entry.def then
+        local t0 = timer and timer() or 0
+        makeMaterial(name, entry.def)
+        if gov and gov.charge then gov:charge('material', math.max(0, timer() - t0)) end
+        realized = realized + 1
+      end
+    end
+  end
+  return realized
+end
+
+-- Release or delete materials whose tiles & TSStatic objects are gone, within this frame's budget, and drain queued makes.
+-- Pooled bne_de_slot_* materials are recycled (never deleted) and reported via deSlotsGone.
+function M.sweep(budgetMs, elapsed, gov)
   local timer = elapsed or makeFrameTimer()
   local budget = budgetMs or M.FRAME_BUDGET_MS
   local deleted = 0
@@ -611,53 +827,121 @@ function M.sweep(budgetMs, elapsed)
     for i = 1, n do
       if deleted > 0 and timer() >= budget then break end
       local name = sweepBuf[i]
-      pendingDel[name] = nil
       local entry = mats[name]
-      if entry and entry.refs <= 0 then
-        mats[name] = nil
+      if not entry or entry.refs > 0 then
+        pendingDel[name] = nil
+      elseif entry.pooled then
+        pendingDel[name] = nil
         syncNightlights(name, nil, false)
-        local m = scenetree.findObject(name)
+        duskMatState[name] = nil
+        local m = scenetree and type(scenetree.findObject) == 'function' and scenetree.findObject(name) or nil
+        if m then
+          m:setField('emissiveFactor', 0, '0 0 0')
+          m:setField('emissiveIntensityNits', 0, '-1')
+        end
+        if entry.slot and entry.slotSerial then
+          deSlotsGone[#deSlotsGone + 1] = { entry.slot, entry.slotSerial, entry.session }
+          entry.slotSerial = nil
+        end
+        deleted = deleted + 1
+        if timer() >= budget then break end
+      else
+        if gov and gov.try and not gov:try('matDelete') then break end
+        pendingDel[name] = nil
+        syncNightlights(name, nil, false)
+        duskMatState[name] = nil
+        mats[name] = nil
+        local t0 = timer()
+        local m = scenetree and type(scenetree.findObject) == 'function' and scenetree.findObject(name) or nil
         if m then m:delete() end
-        M.count = math.max(0, M.count - 1)
+        if createdMats[name] then
+          createdMats[name] = nil
+          M.count = math.max(0, M.count - 1)
+        end
+        if gov and gov.charge then gov:charge('matDelete', math.max(0, timer() - t0)) end
         deleted = deleted + 1
         if timer() >= budget then break end
       end
     end
   end
   if #pendingMake > 0 and (deleted == 0 or timer() < budget) then
-    drainMakeQueue(timer, budget)
+    drainMakeQueue(timer, budgetMs or queueBudget(M.FRAME_BUDGET_MS), gov)
   end
   return deleted
 end
 
--- Process queued material activations and deletions within the per-frame HighPerfTimer budget.
-function M.step(budgetMs)
+-- Process queued material activations, releases, and PBR updates within the per-frame budget / governor.
+function M.step(govOrBudget)
+  local gov = type(govOrBudget) == 'table' and govOrBudget or nil
+  local budgetMs = type(govOrBudget) == 'number' and govOrBudget or nil
   local timer = makeFrameTimer()
-  local budget = budgetMs or M.FRAME_BUDGET_MS
-  local made = drainMakeQueue(timer, budget)
+  local budget = budgetMs or queueBudget(M.FRAME_BUDGET_MS)
+  local made = drainMakeQueue(timer, budget, gov)
   if next(pendingDel) ~= nil and (made == 0 or timer() < budget) then
-    M.sweep(budget, timer)
+    M.sweep(budgetMs or M.FRAME_BUDGET_MS, timer, gov)
+  end
+  if hasPbrPending() and (made == 0 or timer() < (budgetMs or M.SLOT_BUDGET_MS)) then
+    M.syncBuildingMaterials(timer, budgetMs or M.SLOT_BUDGET_MS)
   end
   return made
+end
+
+function M.takeSlotsGone(sess)
+  if #deSlotsGone == 0 then return {} end
+  local out = {}
+  for _, g in ipairs(deSlotsGone) do
+    if g[3] ~= nil and g[3] == sess then
+      out[#out + 1] = { g[1], g[2] }
+    end
+  end
+  deSlotsGone = {}
+  return out
+end
+
+function M.slotsHeld(sess)
+  local out = {}
+  for _, entry in pairs(mats) do
+    if entry.pooled and entry.slot and entry.slotSerial and entry.session == sess then
+      out[#out + 1] = { entry.slot, entry.slotSerial }
+    end
+  end
+  return out
+end
+
+function M.eachTexture(fn)
+  if type(fn) ~= 'function' then return end
+  for _, entry in pairs(mats) do
+    if entry.refs > 0 or not entry.pooled then
+      if entry.texture then fn(entry.texture) end
+      if entry.emissiveMap then fn(entry.emissiveMap) end
+    end
+  end
 end
 
 -- Clear all tracked runtime materials (level unload / extension reset).
 function M.clearAll()
   restoreDuskGlow(false)
-  for name in pairs(mats) do
+  for name, entry in pairs(mats) do
     syncNightlights(name, nil, false)
-    local m = scenetree.findObject(name)
+    if entry.pooled and entry.slot and entry.slotSerial then
+      deSlotsGone[#deSlotsGone + 1] = { entry.slot, entry.slotSerial, entry.session }
+      entry.slotSerial = nil
+    end
+    local m = scenetree and type(scenetree.findObject) == 'function' and scenetree.findObject(name) or nil
     if m then m:delete() end
   end
-  mats, byTile, pendingDel, pendingMake, pendingMakeSet, M.count = {}, {}, {}, {}, {}, 0
+  mats, byTile, pendingDel, pendingMake, pendingMakeSet, createdMats, M.count = {}, {}, {}, {}, {}, {}, 0
   lastDuskCheck = -1e9
-  restoreBldPbr()
+  restoreBldPbr(nil, math.huge)
 end
 
 function M.status()
-  local active = 0
-  for _ in pairs(mats) do active = active + 1 end
-  return { count = M.count, active = active, queued = #pendingMake, pbrActive = M.pbrActive, duskActive = duskActive }
+  local active, pooled = 0, 0
+  for _, entry in pairs(mats) do
+    if entry.refs > 0 then active = active + 1 end
+    if entry.pooled then pooled = pooled + 1 end
+  end
+  return { count = M.count, active = active, pooled = pooled, queued = #pendingMake, pbrActive = M.pbrActive, duskActive = duskActive }
 end
 
 return M

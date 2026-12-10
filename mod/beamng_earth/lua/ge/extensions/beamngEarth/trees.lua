@@ -1864,16 +1864,17 @@ end
 -- Spatial-hash eviction/reactivation for micro-prop-only tiles beyond MAX_MICRO_PROP_M (420 m).
 -- Evicted tiles are removed from tileList immediately so leaving a town drops all micro-prop
 -- per-frame iteration overhead while retaining tile data in the spatial hash if the player returns.
-local function evictAndActivateMicroGrid(px, py, vx, vy, elapsed, budgetMs)
-  if not px or not py then return 0, 0 end
+local function evictAndActivateMicroGrid(px, py, vx, vy, elapsed, budgetMs, itemBudget)
+  if not px or not py then return 0, 0, itemBudget end
   local maxR = M.MAX_MICRO_PROP_M
   local evicted, activated = 0, 0
+  local remBudget = itemBudget or (elapsed and (M.PER_FRAME * M.EVERY_N) or math.huge)
   -- 1) Evict any active microOnly tile that moved beyond MAX_MICRO_PROP_M
   for key, _ in pairs(microTileSet) do
     if not evictedMicroTiles[key] then
-      if evicted > 0 and elapsed and budgetMs and elapsed() > budgetMs then
+      if (evicted > 0 or remBudget <= 0) and elapsed and budgetMs and elapsed() > budgetMs then
         dirty = true
-        return evicted, activated
+        return evicted, activated, remBudget
       end
       local t = tiles[key]
       if t and not t.drop then
@@ -1882,16 +1883,31 @@ local function evictAndActivateMicroGrid(px, py, vx, vy, elapsed, budgetMs)
         if d > maxR then
           local f = t.forestId and scenetree.findObjectById(t.forestId)
           local fd = f and f:getData()
+          local left = false
           for i, it in pairs(t.made) do
-            if fd then removeItem(fd, it, t.madeShape[i]) end
-            t.made[i], t.solid[i], t.madeShape[i] = nil, nil, nil
-            liveItems = liveItems - 1
+            if remBudget <= 0 or (elapsed and budgetMs and elapsed() > budgetMs) then
+              dirty = true
+              return evicted, activated, remBudget
+            end
+            local sh = t.madeShape[i]
+            if not sh or allow(sh) then
+              if fd then removeItem(fd, it, sh) end
+              t.made[i], t.solid[i], t.madeShape[i] = nil, nil, nil
+              liveItems = liveItems - 1
+              remBudget = remBudget - 1
+            else
+              left = true
+            end
           end
-          releaseForest(t)
-          t.shown, t.band, t.near, t.pending, t.scan = 0, nil, nil, true, nil
-          evictedMicroTiles[key] = true
-          removeFromActiveLists(key)
-          evicted = evicted + 1
+          if not left then
+            releaseForest(t)
+            t.shown, t.band, t.near, t.pending, t.scan = 0, nil, nil, true, nil
+            evictedMicroTiles[key] = true
+            removeFromActiveLists(key)
+            evicted = evicted + 1
+          else
+            dirty = true
+          end
         end
       end
     end
@@ -1933,13 +1949,14 @@ local function evictAndActivateMicroGrid(px, py, vx, vy, elapsed, budgetMs)
     end
     return false
   end
-  if scanAround(px, py) then return evicted, activated end
+  if scanAround(px, py) then return evicted, activated, remBudget end
   if vx and vy then scanAround(vx, vy) end
-  return evicted, activated
+  return evicted, activated, remBudget
 end
 
-function M.evictMicroProps(px, py, vx, vy)
-  return evictAndActivateMicroGrid(px, py, vx, vy)
+function M.evictMicroProps(px, py, vx, vy, elapsed, budgetMs, itemBudget)
+  local ev, act = evictAndActivateMicroGrid(px, py, vx, vy, elapsed, budgetMs, itemBudget)
+  return ev, act
 end
 
 function M.activeTileCount() return #tileList end
@@ -2001,7 +2018,11 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
   if not barrierOnly then
     releaseGhosts(anchorId, player)
     if player and next(microTileSet) ~= nil then
-      evictAndActivateMicroGrid(player.x, player.y, view and view.x, view and view.y, elapsed, math.min(limit, M.MICRO_ACTIVATE_BUDGET_MS))
+      local _, _, remBudget = evictAndActivateMicroGrid(
+        player.x, player.y, view and view.x, view and view.y,
+        elapsed, math.min(limit, M.MICRO_ACTIVATE_BUDGET_MS), budget
+      )
+      if remBudget then budget = remBudget end
     end
   end
   bandCapsUpdate()

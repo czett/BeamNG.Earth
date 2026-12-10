@@ -12707,11 +12707,16 @@ class Tracker:
         data = staging.inline_from(pre, out_dir, path)
         if data is not None:                # (the game need not open the file: staging.inline_json)
             m["data"] = data
-        pool = getattr(getattr(conn, "s", None), "pool_shapes", None)
+        s = getattr(conn, "s", None)
+        pool = getattr(s, "pool_shapes", None)
+        files = shape_files(aid, *key) if (pool is not None or getattr(s, "pool_de_tile", None) is not None) else None
         if pool is not None:                # its meshes at pooled shape paths (matslots.py)
-            slots = pool(conn, shape_files(aid, *key))
+            slots = pool(conn, files)
             if slots:
                 m["slots"] = slots
+        pool_de = getattr(s, "pool_de_tile", None)
+        if pool_de is not None:
+            pool_de(conn, m, files)
         conn.send(m)
 
 
@@ -13440,13 +13445,18 @@ class GeoTracker:
                 m["data"] = data
             if ex:
                 m["exact"] = dict(ex)
-            if pool is not None:
+            de_files = None
+            if pool is not None or getattr(s, "pool_de_tile", None) is not None:
                 names = blockworker.geo_names(gkey)
-                files = {w: n_ for w, n_ in names.items() if w not in ("json", "inputs") and w not in ex}
-                files.update({f"x:{w}": os.path.basename(p) for w, p in ex.items()})
-                slots = pool(conn, files)
+                de_files = {w: n_ for w, n_ in names.items() if w not in ("json", "inputs") and w not in ex}
+                de_files.update({f"x:{w}": os.path.basename(p) for w, p in ex.items()})
+            if pool is not None:
+                slots = pool(conn, de_files)
                 if slots:
                     m["slots"] = slots
+            pool_de = getattr(s, "pool_de_tile", None)
+            if pool_de is not None:
+                pool_de(conn, m, de_files)
             if self.swap is not None and not held_content:
                 self.swap_acquired[key] = (conn, aid)
             if held_content:

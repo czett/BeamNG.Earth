@@ -96,6 +96,7 @@ MOD_TO_SERVER = {
               "waterguard": F(int, OPT),  # required for world generation when the server enables water
               # a reconnect: the pooled far-tile slots [[slot, serial], ...] the mod's objects hold for that session
               "slotSession": F(str, OPT), "slotsHeld": F((list, dict), OPT),
+              "deSlotsHeld": F((list, dict), OPT),
               "streamLease": F(int, OPT), "leaseId": F(str, OPT), "leaseSession": F(str, OPT),
               "held": F((list, dict), OPT),
               # the mod reads a vegetation tile as one flat array (veg_tile's data: {groups, stride, flat}; trees.lua)
@@ -144,6 +145,7 @@ MOD_TO_SERVER = {
              "sessions": F((list, dict), OPT),
              # pooled far-tile slots whose far_tile's object is gone: [[slot, serial], ...] (matslots.py)
              "slotsGone": F((list, dict), OPT),
+             "deSlotsGone": F((list, dict), OPT),
              # other vehicles' collision foci [{x, y, r, trees}] (collisionfoci.lua; earthd parse_foci)
              "foci": F((list, dict), OPT),
              # the edge guard holds the car for its ground (earthd Connection.hold_boost: every core meanwhile)

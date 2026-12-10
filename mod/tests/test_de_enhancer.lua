@@ -20,6 +20,8 @@ nightlights.reset()
 local existing = {
   ['/temp/beamngEarth/s1/de_st_aaa111.dds'] = true,
   ['/temp/beamngEarth/s1/de_sh_bbb222.dds'] = true,
+  ['/temp/beamngEarth/s1/de_sh_bbb222_e.dds'] = true,
+  ['/temp/beamngEarth/s1/de_fp_ccc333_e.dds'] = true,
   ['/temp/beamngEarth/s2/de_sh_bbb222.dds'] = true,
 }
 FS = {
@@ -33,7 +35,13 @@ T.check(deEnhancer.status().count == 0, 'zero materials created')
 -- 2. Register street (non-emissive) + shop (emissive) materials for tile 1
 local defs1 = {
   bne_de_st_aaa111 = { texture = '/temp/beamngEarth/s1/de_st_aaa111.dds', emissive = false },
-  bne_de_sh_bbb222 = { texture = '/temp/beamngEarth/s1/de_sh_bbb222.dds', emissive = true, nits = 35, glowColor = '1 0.94 0.84' },
+  bne_de_sh_bbb222 = {
+    texture = '/temp/beamngEarth/s1/de_sh_bbb222.dds',
+    emissive = true,
+    emissiveMap = '/temp/beamngEarth/s1/de_sh_bbb222_e.dds',
+    nits = 35,
+    glowColor = '1 0.94 0.84',
+  },
 }
 T.check(deEnhancer.retain('0:0_0', defs1) == 2, 'retained 2 new materials')
 T.check(deEnhancer.status().count == 2, 'deEnhancer tracks 2 materials')
@@ -42,7 +50,7 @@ local mSt = scenetree.findObject('bne_de_st_aaa111')
 local mSh = scenetree.findObject('bne_de_sh_bbb222')
 T.check(mSt ~= nil and mSt.fields.colorMap == '/temp/beamngEarth/s1/de_st_aaa111.dds', 'street material has colorMap')
 T.check(mSt.fields.emissiveMap == nil, 'street sign has no emissiveMap')
-T.check(mSh ~= nil and mSh.fields.emissiveMap == '/temp/beamngEarth/s1/de_sh_bbb222.dds', 'shop fascia has emissiveMap')
+T.check(mSh ~= nil and mSh.fields.emissiveMap == '/temp/beamngEarth/s1/de_sh_bbb222_e.dds', 'shop fascia has emissiveMap')
 T.check(nightlights.DYNAMIC.bne_de_sh_bbb222 ~= nil, 'shop fascia registered in nightlights.DYNAMIC')
 
 -- 3. Night vs day lighting switch via nightlights.update()
@@ -126,9 +134,9 @@ T.check(mFacade:getField('dynamicCubemap', 0) == nil, 'bne_bld_facade no longer 
 T.check(mFacade:getField('clearCoatFactor', 0) == nil, 'bne_bld_facade no longer sets clearCoatFactor')
 T.check(mFacade:getField('normalMapStrength', 0) == '1.15', 'bne_bld_facade gets normalMapStrength=1.15')
 T.check(mFacade:getField('roughnessFactor', 0) == '0.92', 'bne_bld_facade gets roughnessFactor=0.92')
-T.check(mShop:getField('metallicFactor', 0) == '0.75', 'bne_bld_shop gets metallicFactor=0.75')
+T.check(mShop:getField('metallicFactor', 0) == '0.0', 'bne_bld_shop gets metallicFactor=0.0')
 T.check(mShop:getField('dynamicCubemap', 0) == 'true', 'bne_bld_shop gets dynamicCubemap=true')
-T.check(mShop:getField('clearCoatFactor', 0) == '0.45', 'bne_bld_shop gets clearCoatFactor=0.45')
+T.check(mShop:getField('clearCoatFactor', 0) == '0.75', 'bne_bld_shop gets clearCoatFactor=0.75')
 T.check(mMetal:getField('roughnessFactor', 0) == '0.88', 'bne_bld_metalwall gets roughnessFactor=0.88')
 T.check(mMetal:getField('metallicFactor', 0) == '0.65', 'bne_bld_metalwall gets metallicFactor=0.65')
 
@@ -199,7 +207,13 @@ do
   T.check(deEnhancer.isDusk(false) == true, 'isDusk is true at tod.time=0.24 when enabled')
   deEnhancer.retain('0:30_0', {
     bne_de_sh_bbb222 = defs1.bne_de_sh_bbb222,
-    bne_de_fp_ccc333 = { texture = '/temp/beamngEarth/s1/de_st_aaa111.dds', emissive = true, nits = 48, glowColor = '1 0.88 0.66' },
+    bne_de_fp_ccc333 = {
+      texture = '/temp/beamngEarth/s1/de_st_aaa111.dds',
+      emissive = true,
+      emissiveMap = '/temp/beamngEarth/s1/de_fp_ccc333_e.dds',
+      nits = 48,
+      glowColor = '1 0.88 0.66',
+    },
   })
   clock = clock + 2.0
   T.check(deEnhancer.syncDuskGlow(false) == true and deEnhancer.status().duskActive == true, 'syncDuskGlow activates at dusk')
