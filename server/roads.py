@@ -13739,13 +13739,19 @@ def tunnel_light_descriptors(chunks, spacing_m=18.0, min_len_m=35.0, height_offs
     return out
 
 
+def roof_atlas_file(aid, tx, ty):
+    """Canonical DDS filename for a tile's Phase 2C roof orthophoto atlas."""
+    return f"de_rf_{aid}_{tx}_{ty}.dds"
+
+
 def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None, deck_mesh=None, bld=None,
                props=None, wires=None, park=None, tunnel_mesh=None, fuel=None,
                rail_mesh=None, garage_sound=(), wells=(), guardrail_rows=None, custom_entries=None, decals=True,
                bld_none=False, barrier_mesh=None, barrier_chunks=(), turbines=(), signs=None, towns=None,
                walk_ground=None, speed_traps=(), bus_col=None,
                de_streets=None, de_shops=None, de_faces=None, de_speed_cameras=(), de_roadworks=(),
-               de_churches=(), de_tunnel_lights=(), de_bridges=(), b3dmr_mat_rev=None, forest_props=None):
+               de_churches=(), de_tunnel_lights=(), de_bridges=(), b3dmr_mat_rev=None, forest_props=None,
+               roof_faces=None):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -13927,6 +13933,8 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
         data["deshops"] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
     if de_faces:
         data["deFaces"] = de_faces
+    if roof_faces:
+        data["roofFaces"] = roof_faces
 
     tmp = staging.tmp_for(path)
     with open(tmp, "w") as f:

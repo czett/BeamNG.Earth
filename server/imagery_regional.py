@@ -132,3 +132,28 @@ REGIONAL = {
                 "GEO_Imagery_Data_Service_2018to2022/ImageServer/exportImage?" + ARCGIS_EXPORT,
                 "Ontario GEO imagery (Open Government Licence - Ontario)", (41.7, -95.2, 56.9, -74.3), "export", False),
 }
+
+# Regional sources supporting z19 (~0.19 m/px) roof orthophoto fetches:
+# DOP20 WMS services use roof_export=2 (one 1024x1024 request per z17 parent),
+# and high-res XYZ caches can serve up to z19 directly (with automatic z17 fallback).
+ROOF_DOP20_SOURCES = frozenset({
+    "de_bayern", "de_nrw", "de_bw", "de_nds", "de_berlin", "de_hessen",
+})
+
+ROOF_XYZ_Z19_SOURCES = frozenset({
+    "swiss", "france", "netherlands", "luxembourg", "czechia", "estonia",
+    "ct2023", "ma2025", "indiana", "ohio", "ncarolina", "penn", "virginia",
+    "newjersey", "delaware", "vermont", "au_nsw", "au_tas",
+})
+
+
+def roof_max_zoom(name: str) -> int:
+    """Maximum zoom for high-res roof orthophotos (19 for DOP20 WMS and z19 XYZ caches, else 0)."""
+    if name in ROOF_DOP20_SOURCES or name in ROOF_XYZ_Z19_SOURCES:
+        return 19
+    return 0
+
+
+def roof_export(name: str) -> int:
+    """Export parent zoom offset for roof orthophotos (2 per z17 parent for DOP20 WMS, else 0)."""
+    return 2 if name in ROOF_DOP20_SOURCES else 0

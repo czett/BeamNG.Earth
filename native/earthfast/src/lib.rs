@@ -52,6 +52,7 @@ mod osmjoin;
 mod lanesjoin;
 mod domes;
 mod roofphoto;
+mod roofatlas;
 mod gravity;
 mod polyproject;
 mod lanesections;
@@ -8015,6 +8016,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     snowobs::py::register(m)?;
     snowfield::py::register(m)?;
     snowpack::py::register(m)?;
+    roofatlas::register(m)?;
     // 656 (642 at first; 643-655 taken): snow.rs road water: the film a drained pavement keeps (texture 0.5 mm +
     // Gallaway's rain film), the sun's evaporation at the Penman radiation share, the air's by the vapour deficit,
     // black ice from a 0.05 mm film (grip pass 2)

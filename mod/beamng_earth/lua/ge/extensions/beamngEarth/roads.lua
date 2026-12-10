@@ -25,6 +25,7 @@ local speedtraps = require('beamngEarth/speedtraps')
 
 local M = {}
 M._deEnh = require('beamngEarth/deEnhancer')
+M._roofMat = require('beamngEarth/roofmat')
 M._speedCameras = require('beamngEarth/speedCameras')
 
 -- Strict two-tier visibility & spatial-hash eviction (Phase C3):
@@ -674,12 +675,19 @@ local function slotOf(path) return tonumber(type(path) == 'string' and path:matc
 function M.setSession(s)
   session = s
   if M._deEnh and M._deEnh.setSession then M._deEnh.setSession(s) end
+  if M._roofMat and M._roofMat.setSession then M._roofMat.setSession(s) end
 end
 function M.session() return session end
 function M.deSlotsHeld(sess) return M._deEnh and M._deEnh.slotsHeld and M._deEnh.slotsHeld(sess) or {} end
 function M.takeDeSlotsGone(sess)
   if not (M._deEnh and M._deEnh.takeSlotsGone) then return nil end
   local g = M._deEnh.takeSlotsGone(sess)
+  return (g and #g > 0) and g or nil
+end
+function M.roofSlotsHeld(sess) return M._roofMat and M._roofMat.slotsHeld and M._roofMat.slotsHeld(sess) or {} end
+function M.takeRoofSlotsGone(sess)
+  if not (M._roofMat and M._roofMat.takeSlotsGone) then return nil end
+  local g = M._roofMat.takeSlotsGone(sess)
   return (g and #g > 0) and g or nil
 end
 
@@ -855,6 +863,7 @@ local function dropTile(key)
     deTileDropped[key] = nil
     M._deEnh.release(key)
   end
+  if M._roofMat then M._roofMat.release(key) end
   -- and its meshes not made yet (from KyzoFox's 1.5.4, PR #64): a tile sent again under the same key left its old
   -- walkQ / held / createQ entries, which were then made for the new tile from pooled shape paths that had just been
   -- reported gone and refilled with another tile's shape: that tile's buildings drawn here at its ground height (houses
@@ -1824,6 +1833,9 @@ function M.onGeoTile(msg, currentAnchor, a)
       deTileDropped[key] = nil
       M._deEnh.retain(key, data.deFaces, nil, true)
     end
+    if type(data.roofFaces) == 'table' and M._roofMat then
+      M._roofMat.retain(key, data.roofFaces, nil, true)
+    end
     geoRows(key, old, data, false, true)
     queueGeoParts(key, old, added)
     if M.onKeepupTile then M.onKeepupTile(old, false) end
@@ -1871,6 +1883,9 @@ function M.onGeoTile(msg, currentAnchor, a)
   if type(data.deFaces) == 'table' then
     deTileDropped[key] = nil
     M._deEnh.retain(key, data.deFaces)
+  end
+  if type(data.roofFaces) == 'table' and M._roofMat then
+    M._roofMat.retain(key, data.roofFaces)
   end
   geoRows(key, t, data)
   queueGeoParts(key, t)
@@ -2427,6 +2442,9 @@ function M.onTile(msg, currentAnchor, a)
   if type(data.deFaces) == 'table' then
     deTileDropped[key] = nil
     M._deEnh.retain(key, data.deFaces)
+  end
+  if type(data.roofFaces) == 'table' and M._roofMat then
+    M._roofMat.retain(key, data.roofFaces)
   end
   for _, what in ipairs({ 'signs', 'wire', 'destreets', 'deshops' }) do
     if type(data[what]) == 'table' and data[what].shape and type(data[what].pos) == 'table' then
@@ -3442,11 +3460,14 @@ local function processWalkEntry(q, gov, lane)
       collide = (q.what == 'bldcol' or q.what == 'walkcol' or q.what == 'railcol' or q.what == 'buscol') and 'Collision Mesh' or not isRoad
     end
     local deEnh = M._deEnh
+    local isBld = not q.b3dmr and q.what:match('^bld[234]?$') ~= nil
+    if isBld and M._roofMat and M._roofMat.ensureReady then
+      M._roofMat.ensureReady(q.key, gov)
+    end
     if (q.what == 'destreets' or q.what == 'deshops') and deEnh.ensureReady then
       deEnh.ensureReady(q.key, gov)
     end
     local noShadow = not q.b3dmr and deEnh.NO_SHADOW_WHATS and deEnh.NO_SHADOW_WHATS[q.what] == true
-    local isBld = not q.b3dmr and q.what:match('^bld[234]?$') ~= nil
     local ok, id = pcall(createWalk, walk, staged and 'None' or collide, noShadow, isBld)
     if ok then
       slotMade(id, walk.shape, (q.what == 'deck' or q.what == 'tunnel') and t.waterguard or nil)
@@ -3760,6 +3781,7 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
     sinceChange = stopwatch.new()
   end
   M._deEnh.step(gov)
+  if M._roofMat then M._roofMat.step(gov) end
   while #createQ > 0 and gov:try('roadChunk') do
     local q = table.remove(createQ, 1)
     local t = tiles[q.key]
@@ -4516,6 +4538,7 @@ function M.clear()
   deleteQ = {}
   deObjTile, deTileLive, deTileDropped = {}, {}, {}
   M._deEnh.clearAll()
+  if M._roofMat then M._roofMat.clearAll() end
   walkQ, parked = {}, {}
   microGrid, tileMicroCells, activeMicroTiles, evictedMicroTiles, bridgeDescriptors = {}, {}, {}, {}, {}
   if collisionDirty then be:reloadCollision(); M.collisionRebuilt() end
@@ -4547,6 +4570,7 @@ function M.reset()
   M._speedCameras.clear()
   deObjTile, deTileLive, deTileDropped = {}, {}, {}
   M._deEnh.clearAll()
+  if M._roofMat then M._roofMat.clearAll() end
   far, farQ, farSeen = {}, {}, {}
   held, parked, newColliders, swapQuiet = {}, {}, {}, nil     -- (walkQ entries of objects gone with the level)
   collisionDirty, deletesDirty, dirtyAt, extBoxes, farDeletes = false, false, {}, {}, {}
@@ -4825,6 +4849,7 @@ function M.heldSessions()
     for _, p in pairs(f.parts or {}) do if type(p) == 'table' then add(p.shape) end end
   end
   if M._deEnh and M._deEnh.eachTexture then M._deEnh.eachTexture(add) end
+  if M._roofMat and M._roofMat.eachTexture then M._roofMat.eachTexture(add) end
   local out = {}
   for f in pairs(set) do out[#out + 1] = f end
   table.sort(out)
