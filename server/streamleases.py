@@ -26,6 +26,7 @@ class Lease:
     resumable: bool
     token: str = field(default_factory=lambda: secrets.token_hex(16))
     slots: dict = field(default_factory=dict)
+    de_slots: dict = field(default_factory=dict)
     anchors: set = field(default_factory=set)
     sessions: set = field(default_factory=set)
     terrain_pinned: bool = False   # a disconnected game may still be drawing or awaiting this revision

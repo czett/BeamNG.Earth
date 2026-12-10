@@ -20,8 +20,10 @@ S.calls = {}
 FS = {
   fileExists = function(_, p)
     return p == '/temp/beamngEarth/s1/de_sh_edeka1.dds'
+      or p == '/temp/beamngEarth/s1/de_sh_edeka1_e.dds'
       or p == '/temp/beamngEarth/s1/de_hn_nums1.dds'
       or p == '/temp/beamngEarth/s1/de_fp_aral1.dds'
+      or p == '/temp/beamngEarth/s1/de_fp_aral1_e.dds'
   end,
 }
 
@@ -29,6 +31,7 @@ local defs = {
   bne_de_sh_edeka1 = {
     texture = '/temp/beamngEarth/s1/de_sh_edeka1.dds',
     emissive = true,
+    emissiveMap = '/temp/beamngEarth/s1/de_sh_edeka1_e.dds',
     nits = 35,
     glowColor = '1 0.94 0.84',
   },
@@ -39,6 +42,7 @@ local defs = {
   bne_de_fp_aral1 = {
     texture = '/temp/beamngEarth/s1/de_fp_aral1.dds',
     emissive = true,
+    emissiveMap = '/temp/beamngEarth/s1/de_fp_aral1_e.dds',
     nits = 48,
     glowColor = '1 0.88 0.66',
   },
@@ -56,7 +60,7 @@ T.check(mSh:getField('baseColorMap', 0) == '/temp/beamngEarth/s1/de_sh_edeka1.dd
 T.check(mSh:getField('baseColorFactor', 0) == '1 1 1 1', 'shop material sets baseColorFactor')
 T.check(mSh:getField('metallicFactor', 0) == '0', 'shop material sets metallicFactor=0')
 T.check(mSh:getField('roughnessFactor', 0) == '0.6', 'shop material sets roughnessFactor=0.6')
-T.check(mSh:getField('emissiveMap', 0) == '/temp/beamngEarth/s1/de_sh_edeka1.dds', 'shop material sets emissiveMap')
+T.check(mSh:getField('emissiveMap', 0) == '/temp/beamngEarth/s1/de_sh_edeka1_e.dds', 'shop material sets emissiveMap')
 T.check(mSh:getField('emissiveFactor', 0) == '0 0 0', 'shop emissiveFactor off (0 0 0) on creation')
 T.check(mSh:getField('emissiveIntensityNits', 0) == '-1', 'shop emissiveIntensityNits=-1 by day')
 
@@ -67,7 +71,7 @@ T.check(mHn:getField('emissiveMap', 0) == nil, 'house number material has no emi
 
 local mFp = scenetree.findObject('bne_de_fp_aral1')
 T.check(mFp ~= nil and mFp:getField('version', 0) == '1.5', 'fuel pylon material uses PBR 1.5')
-T.check(mFp:getField('emissiveMap', 0) == '/temp/beamngEarth/s1/de_fp_aral1.dds', 'fuel pylon sets emissiveMap')
+T.check(mFp:getField('emissiveMap', 0) == '/temp/beamngEarth/s1/de_fp_aral1_e.dds', 'fuel pylon sets emissiveMap')
 
 -- Day vs night switching via nightlights.update()
 T.check(nightlights.DYNAMIC.bne_de_sh_edeka1 ~= nil, 'shop registered in nightlights.DYNAMIC')

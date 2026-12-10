@@ -1256,7 +1256,7 @@ local function onMessage(msg)
     -- sessions: the session folders our far tiles still use (a restarted server keeps them)
     -- slotsHeld: the pooled shape slots our objects hold, if the server is the one that sent them (a reconnect)
     local leaseSession, leaseId = net.lease()
-    local snapshotSession = leaseSession or farfield.session()
+    local snapshotSession = leaseSession or farfield.session() or roads.session()
     local held = {}
     if snapshotSession then
       held = farfield.slotsHeld(snapshotSession)
@@ -1271,7 +1271,9 @@ local function onMessage(msg)
     release = M.releaseVersion(),
       waterguard = sea.GUARD_VERSION,
       streamLease = 1, leaseSession = leaseSession, leaseId = leaseId,
-      sessions = roads.allHeldSessions(), slotSession = snapshotSession, slotsHeld = held, held = anchors, vegFlat = true,
+      sessions = roads.allHeldSessions(), slotSession = snapshotSession, slotsHeld = held,
+      deSlotsHeld = snapshotSession and roads.deSlotsHeld(snapshotSession) or nil,
+      held = anchors, vegFlat = true,
       geoTiles = M._mod('geotile').Z,
       -- (geotiles: vegetation in the global tiles' frames: trees.lua)
       roadGeo = roads.ROAD_GEO,        -- (road tiles as geotiles too: roads.lua)
@@ -2188,6 +2190,7 @@ local function updateWorld(dt)
       held = (farfield.session() == st.sessionId) and farfield.heldAnchors() or {},
       sessions = roads.allHeldSessions(),
       slotsGone = slotsGoneNow(), -- pooled shape slots let go (server/matslots.py)
+      deSlotsGone = roads.takeDeSlotsGone(st.sessionId), -- pooled DE material slots let go
       foci = poseFoci(),          -- other vehicles' collision islands (collisionfoci.lua; earthd parse_foci)
       -- the edge guard holds the car for its ground: the server takes every core meanwhile (earthd hold_boost)
       -- (and while the deck guard holds the car, or has it at rest, before a bridge whose road tile is late: that tile

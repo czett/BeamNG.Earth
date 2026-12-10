@@ -675,7 +675,7 @@ def pack_atlas(
     cols = atlas_w // SLOT_W
 
     digest_input = f"v1|{prefix}|{atlas_w}x{atlas_h}|" + "|".join(k for k, _ in unique)
-    h = hashlib.blake2b(digest_input.encode("utf-8"), digest_size=6).hexdigest()
+    h = hashlib.blake2b(digest_input.encode("utf-8"), digest_size=5).hexdigest()
     mat_name = f"bne_de_{prefix}_{h}"
     filename = f"de_{prefix}_{h}.dds"
 

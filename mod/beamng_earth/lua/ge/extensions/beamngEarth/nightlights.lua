@@ -29,7 +29,7 @@ end
 -- the materials and their night glow (emissive factor, nits: West Coast USA's highrise windows glow at 200)
 M.MATERIALS = {
   bne_fr_house_glass_lit = { '1 0.82 0.60', 60 },
-  bne_bld_facade = { '1 1 1', 200 },
+  bne_bld_facade = { '1 1 1', 20 },
   -- (offices: 150 nits drew Manhattan's curtain-wall towers as white lanterns, TGForever Discord 2026-10-28)
   bne_bld_office = { '0.95 0.97 1', 70 },
   -- (shopfronts: their whole band lights up; at 320 nits, then 90, a grey-white strip along every street)
@@ -216,18 +216,20 @@ end
 local function apply(night, step, scale, elapsed, budgetMs)
   local timer = elapsed or makeFrameTimer()
   local budget = budgetMs or M.FRAME_BUDGET_MS
-  local effScale = night and (scale or 1.0) or 0.0
+  local effScale = scale
+  if effScale == nil then effScale = night and 1.0 or 0.0 end
+  local lit = effScale > 0
   local updated = 0
   local hitBudget = false
-  local function updateMat(name, glow, useScale)
+  local function updateMat(name, glow)
     if hitBudget then return end
     local nits = glow[2]
-    if night and useScale and effScale > 0 and effScale < 1 then
+    if lit and effScale < 1 then
       nits = math.max(1, math.floor(nits * effScale + 0.5))
     end
-    local want = night and (glow[1] .. '|' .. nits) or 'off'
+    local want = lit and (glow[1] .. '|' .. nits) or 'off'
     local maps = M.MAPS[name]
-    local map = night and maps and maps[step] or nil
+    local map = lit and maps and maps[step or 1] or nil
     if map == (shownMap[name] or (maps and maps[1])) then map = nil end
     if shown[name] ~= want or map then
       if updated > 0 and timer() >= budget then
@@ -238,8 +240,8 @@ local function apply(night, step, scale, elapsed, budgetMs)
       if m then
         local ok = pcall(function()
           if map then m:setField('emissiveMap', 0, map) end
-          m:setField('emissiveFactor', 0, night and glow[1] or '0 0 0')
-          m:setField('emissiveIntensityNits', 0, tostring(night and nits or -1))
+          m:setField('emissiveFactor', 0, lit and glow[1] or '0 0 0')
+          m:setField('emissiveIntensityNits', 0, tostring(lit and nits or -1))
           m:flush()
           m:reload()
         end)
@@ -254,20 +256,13 @@ local function apply(night, step, scale, elapsed, budgetMs)
       end
     end
   end
-  if deEnhMod == nil then
-    local okd, deEnh = pcall(require, 'beamngEarth/deEnhancer')
-    deEnhMod = (okd and type(deEnh) == 'table') and deEnh or false
-  end
-  if deEnhMod and type(deEnhMod.syncDuskGlow) == 'function' then
-    deEnhMod.syncDuskGlow(night, nil, budget)
-  end
   for name, glow in pairs(M.MATERIALS) do
     if hitBudget then break end
-    updateMat(name, glow, false)
+    updateMat(name, glow)
   end
   for name, glow in pairs(M.DYNAMIC) do
     if hitBudget then break end
-    updateMat(name, glow, true)
+    updateMat(name, glow)
   end
   if hitBudget then
     applyPending = true

@@ -39,7 +39,11 @@ local microGrid = {}          -- cellKey -> { [tileKey] = true }
 local tileMicroCells = {}     -- tileKey -> { cellKey, ... }
 local activeMicroTiles = {}   -- tileKey -> true (only tiles within MAX_MICRO_PROP_M)
 local evictedMicroTiles = {}  -- tileKey -> true (evicted from per-frame iteration)
+local deObjTile = {}          -- object id -> tileKey for destreets/deshops TSStatics
+local deTileLive = {}         -- tileKey -> count of live destreets/deshops TSStatics
+local deTileDropped = {}      -- tileKey -> true when DE materials should release on last delete
 local bridgeDescriptors = {}  -- tileKey -> data.deBridges (railings/abutments/piers/portals)
+local slotDrop
 
 function M.getBridgeDescriptors(key)
   return bridgeDescriptors[key]
@@ -365,24 +369,71 @@ function M.evictMicroTiles(px, py)
   -- 1) Evict active micro-tiles beyond MAX_MICRO_PROP_M + halfTile
   local MICRO_PROP_WHATS = { 'destreets', 'deshops', 'curb_drains' }
 
-local function updateMicroVisibility(t, d2, halfTile, deEnh, forceHide)
-  for _, w in ipairs(MICRO_PROP_WHATS) do
-    local id = t[w]
-    if id then
-      local hide = forceHide
-      if not hide then
-        local lim = math.min(deEnh.cullDistance(w) or 160, M.MAX_MICRO_PROP_M) + halfTile
-        hide = d2 > lim * lim
-      end
-      local hk = '_' .. w .. 'Hidden'
-      if t[hk] ~= hide then
-        local o = scenetree.findObjectById(id)
-        if o then o:setHidden(hide) end
-        t[hk] = hide
+  local function updateMicroVisibility(t, d2, halfTile, deEnh, forceHide)
+    for _, w in ipairs(MICRO_PROP_WHATS) do
+      local id = t[w]
+      if id then
+        local hide = forceHide
+        if not hide then
+          local lim = math.min(deEnh.cullDistance(w) or 160, M.MAX_MICRO_PROP_M) + halfTile
+          hide = d2 > lim * lim
+        end
+        local hk = '_' .. w .. 'Hidden'
+        if t[hk] ~= hide then
+          local o = scenetree.findObjectById(id)
+          if o then o:setHidden(hide) end
+          t[hk] = hide
+        end
       end
     end
   end
-end
+
+  local function releaseMicroTile(key, t)
+    local pooledGone = false
+    local function dropMicroQueue(list)
+      local keep = {}
+      for _, q in ipairs(list) do
+        if not (q.key == key and (q.what == 'destreets' or q.what == 'deshops')) then
+          keep[#keep + 1] = q
+        end
+      end
+      return keep
+    end
+    walkQ = dropMicroQueue(walkQ)
+    parked = dropMicroQueue(parked)
+    for _, w in ipairs({ 'destreets', 'deshops' }) do
+      if t[w] then
+        deleteQ[#deleteQ + 1] = t[w]
+        t[w] = nil
+        t['_' .. w .. 'Hidden'] = nil
+      end
+      if t.slots and t.slots[w] then
+        slotDrop(t.slots[w])
+        t.slots[w] = nil
+        pooledGone = true
+      end
+      if t.parts and t.parts[w] and M.pooledShape and M.pooledShape(t.parts[w].shape) then
+        pooledGone = true
+      end
+    end
+    if t.data and type(t.data.deFaces) == 'table' and M._deEnh.isPooled then
+      for matName in pairs(t.data.deFaces) do
+        if M._deEnh.isPooled(matName) then
+          pooledGone = true
+          break
+        end
+      end
+    end
+    if (deTileLive[key] or 0) > 0 then
+      deTileDropped[key] = true
+    else
+      deTileDropped[key] = nil
+      M._deEnh.release(key)
+    end
+    t.microEvicted = true
+    if pooledGone then t.microPooledGone = true end
+  end
+
   local toEvict = nil
   for key in pairs(activeMicroTiles) do
     local t = tiles[key]
@@ -394,6 +445,7 @@ end
       local d2 = dx * dx + dy * dy
       if d2 > maxR2 then
         updateMicroVisibility(t, d2, halfTile, deEnh, true)
+        releaseMicroTile(key, t)
         toEvict = toEvict or {}
         toEvict[#toEvict + 1] = key
       elseif deOn then
@@ -429,6 +481,22 @@ end
                   evictedMicroTiles[key] = nil
                   activeMicroTiles[key] = true
                   activated = activated + 1
+                  if t.microEvicted and not t.microPooledGone and type(t.data) == 'table' then
+                    if type(t.data.deFaces) == 'table' then
+                      M._deEnh.retain(key, t.data.deFaces)
+                    end
+                    for _, w in ipairs({ 'destreets', 'deshops' }) do
+                      local part = (t.parts and t.parts[w]) or t.data[w]
+                      if type(part) == 'table' and part.shape and type(part.pos) == 'table' then
+                        if t.geo then
+                          walkQ[#walkQ + 1] = { key = key, what = w, tile = t, geo = true, renderOnly = true }
+                        else
+                          walkQ[#walkQ + 1] = { key = key, walk = part, what = w, tile = t, renderOnly = true }
+                        end
+                      end
+                    end
+                  end
+                  t.microEvicted = nil
                   if deOn then
                     updateMicroVisibility(t, d2, halfTile, deEnh, false)
                   end
@@ -603,7 +671,17 @@ local slotDropped = {}     -- slot number -> { serial, session } of a dropped ti
 local slotsGone = {}       -- { n, serial, session } to report
 local function slotOf(path) return tonumber(type(path) == 'string' and path:match('/slot_(%d+)%.cdae$') or nil) end
 
-function M.setSession(s) session = s end
+function M.setSession(s)
+  session = s
+  if M._deEnh and M._deEnh.setSession then M._deEnh.setSession(s) end
+end
+function M.session() return session end
+function M.deSlotsHeld(sess) return M._deEnh and M._deEnh.slotsHeld and M._deEnh.slotsHeld(sess) or {} end
+function M.takeDeSlotsGone(sess)
+  if not (M._deEnh and M._deEnh.takeSlotsGone) then return nil end
+  local g = M._deEnh.takeSlotsGone(sess)
+  return (g and #g > 0) and g or nil
+end
 
 -- An object with a pooled shape was made / is deleted.
 local function slotMade(id, path, water)
@@ -630,7 +708,7 @@ local function slotObjGone(id)
   end
 end
 -- A tile's slot { n, serial, session } is let go: at once if no object has it, else at its last delete.
-local function slotDrop(sl)
+slotDrop = function(sl)
   if not sl then return end
   if (slotLive[sl[1]] or 0) > 0 then slotDropped[sl[1]] = { sl[2], sl[3] }
   else slotsGone[#slotsGone + 1] = { sl[1], sl[2], sl[3] } end
@@ -771,7 +849,12 @@ local function dropTile(key)
   if t.signs then deleteQ[#deleteQ + 1] = t.signs end
   if t.destreets then deleteQ[#deleteQ + 1] = t.destreets end
   if t.deshops then deleteQ[#deleteQ + 1] = t.deshops end
-  M._deEnh.release(key)
+  if (deTileLive[key] or 0) > 0 then
+    deTileDropped[key] = true
+  else
+    deTileDropped[key] = nil
+    M._deEnh.release(key)
+  end
   -- and its meshes not made yet (from KyzoFox's 1.5.4, PR #64): a tile sent again under the same key left its old
   -- walkQ / held / createQ entries, which were then made for the new tile from pooled shape paths that had just been
   -- reported gone and refilled with another tile's shape: that tile's buildings drawn here at its ground height (houses
@@ -1073,7 +1156,8 @@ local function updateCollideRange()
       end
       t.cq = keepCq
     end
-    if deOn and pos and t.cx and (t.destreets or t.deshops) and not tileMicroCells[key] then
+    if deOn and pos and t.cx and (t.destreets or t.deshops or (t.data and t.data.deFaces))
+        and not t.microPooledGone and not tileMicroCells[key] then
       M.registerMicroTile(key, t.cx, t.cy, (M.TILE_M or 256) * 0.5)
     end
   end
@@ -1737,7 +1821,8 @@ function M.onGeoTile(msg, currentAnchor, a)
     sinceChange = stopwatch.new()
     queueB3dmr(key, old, data, msg)
     if type(data.deFaces) == 'table' then
-      M._deEnh.retain(key, data.deFaces)
+      deTileDropped[key] = nil
+      M._deEnh.retain(key, data.deFaces, nil, true)
     end
     geoRows(key, old, data, false, true)
     queueGeoParts(key, old, added)
@@ -1784,6 +1869,7 @@ function M.onGeoTile(msg, currentAnchor, a)
   sinceChange = stopwatch.new()
   queueB3dmr(key, t, data, msg)
   if type(data.deFaces) == 'table' then
+    deTileDropped[key] = nil
     M._deEnh.retain(key, data.deFaces)
   end
   geoRows(key, t, data)
@@ -2247,7 +2333,7 @@ function M.onTile(msg, currentAnchor, a)
     end
   end
   local road = type(data.road) == 'table' and data.road.shape and type(data.road.pos) == 'table' and data.road
-  tiles[key] = { anchor = msg.anchorId, objs = {}, queued = road and 0 or #data.chunks,
+  tiles[key] = { anchor = msg.anchorId, objs = {}, queued = road and 0 or #data.chunks, data = data.deFaces and { deFaces = data.deFaces, destreets = data.destreets, deshops = data.deshops } or nil,
     colliders = type(data.colliders) == 'table' and data.colliders or {}, slots = slots, at = now(), colWant = {} }
   protectWater(tiles[key], data, a)
   if type(data.speedTraps) == 'table' and data.speedTraps[1] then
@@ -2339,6 +2425,7 @@ function M.onTile(msg, currentAnchor, a)
     tiles[key].deMaxHeightUnderpasses = true
   end
   if type(data.deFaces) == 'table' then
+    deTileDropped[key] = nil
     M._deEnh.retain(key, data.deFaces)
   end
   for _, what in ipairs({ 'signs', 'wire', 'destreets', 'deshops' }) do
@@ -3355,10 +3442,20 @@ local function processWalkEntry(q, gov, lane)
       collide = (q.what == 'bldcol' or q.what == 'walkcol' or q.what == 'railcol' or q.what == 'buscol') and 'Collision Mesh' or not isRoad
     end
     local deEnh = M._deEnh
+    if (q.what == 'destreets' or q.what == 'deshops') and deEnh.ensureReady then
+      deEnh.ensureReady(q.key, gov)
+    end
     local noShadow = not q.b3dmr and deEnh.NO_SHADOW_WHATS and deEnh.NO_SHADOW_WHATS[q.what] == true
     local isBld = not q.b3dmr and q.what:match('^bld[234]?$') ~= nil
     local ok, id = pcall(createWalk, walk, staged and 'None' or collide, noShadow, isBld)
-    if ok then slotMade(id, walk.shape, (q.what == 'deck' or q.what == 'tunnel') and t.waterguard or nil) end
+    if ok then
+      slotMade(id, walk.shape, (q.what == 'deck' or q.what == 'tunnel') and t.waterguard or nil)
+      if q.what == 'destreets' or q.what == 'deshops' then
+        deObjTile[id] = q.key
+        deTileLive[q.key] = (deTileLive[q.key] or 0) + 1
+        deTileDropped[q.key] = nil
+      end
+    end
     if staged and not ok then                    -- (a shape that cannot be made: the swap must not commit)
       swapState.failed = 'staged ' .. tostring(q.what) .. ': ' .. tostring(id)
     end
@@ -3642,15 +3739,27 @@ function M.update(gov, currentAnchor, player, view, a, dtSim, dtReal)
     end
     M._buildingGone(did)
     slotObjGone(did)
+    local dkey = deObjTile[did]
+    if dkey then
+      deObjTile[did] = nil
+      local rem = (deTileLive[dkey] or 1) - 1
+      if rem <= 0 then
+        deTileLive[dkey] = nil
+        if deTileDropped[dkey] then
+          deTileDropped[dkey] = nil
+          M._deEnh.release(dkey)
+        end
+      else
+        deTileLive[dkey] = rem
+      end
+    end
     farDeletes[did] = nil
     local ms = now() - t0
     gov:charge('roadDelete', ms)
     noteUnit('delete', ms)
     sinceChange = stopwatch.new()
   end
-  if #deleteQ == 0 then
-    M._deEnh.sweep()
-  end
+  M._deEnh.step(gov)
   while #createQ > 0 and gov:try('roadChunk') do
     local q = table.remove(createQ, 1)
     local t = tiles[q.key]
@@ -4405,6 +4514,7 @@ function M.clear()
   farDirty, farDirtyAny = {}, false
   M._contentObjs = {}
   deleteQ = {}
+  deObjTile, deTileLive, deTileDropped = {}, {}, {}
   M._deEnh.clearAll()
   walkQ, parked = {}, {}
   microGrid, tileMicroCells, activeMicroTiles, evictedMicroTiles, bridgeDescriptors = {}, {}, {}, {}, {}
@@ -4435,6 +4545,7 @@ function M.reset()
   tiles, createQ, deleteQ, walkQ, anchorId, loadedMaterials = {}, {}, {}, {}, nil, false
   customMaterialsContent, customMatRevLoaded = customMaterialsNeverLoaded, nil
   M._speedCameras.clear()
+  deObjTile, deTileLive, deTileDropped = {}, {}, {}
   M._deEnh.clearAll()
   far, farQ, farSeen = {}, {}, {}
   held, parked, newColliders, swapQuiet = {}, {}, {}, nil     -- (walkQ entries of objects gone with the level)
@@ -4713,6 +4824,7 @@ function M.heldSessions()
     if f.shape then add(f.shape) end
     for _, p in pairs(f.parts or {}) do if type(p) == 'table' then add(p.shape) end end
   end
+  if M._deEnh and M._deEnh.eachTexture then M._deEnh.eachTexture(add) end
   local out = {}
   for f in pairs(set) do out[#out + 1] = f end
   table.sort(out)
