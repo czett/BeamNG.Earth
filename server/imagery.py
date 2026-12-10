@@ -157,6 +157,9 @@ class Source:
     # Used only for views finer than its own finest zoom at that latitude (its tiles enlarged): the same source's earlier
     # place in the chain draws the views of its own zooms
     enlarge_only: bool = False
+    # High-res roof orthophoto zoom & export offset (0 = use max_zoom / export; 19 & 2 for DOP20 WMS per z17 parent)
+    roof_max_zoom: int = 0
+    roof_export: int = 0
 
 
 def store_of(src):
@@ -280,12 +283,14 @@ REGIONAL_XYZ_MIN_ZOOM = 16
 # on it (lazy_state's expiry): asked again after that
 UNAVAILABLE_RETRY_S = 3600.0
 for _n, (_url, _attr, _bounds, _kind, _leaf) in imagery_regional.REGIONAL.items():
+    _rz = imagery_regional.roof_max_zoom(_n)
+    _re = imagery_regional.roof_export(_n)
     if _kind == "xyz":          # a tile cache: also on the nearer far rings (REGIONAL_XYZ_MIN_ZOOM+)
         SOURCES[_n] = Source(_n, _url, 17, _attr, probe_zooms=(12,), min_zoom=REGIONAL_XYZ_MIN_ZOOM, bounds=_bounds,
-                             leaf_off=_leaf)
+                             leaf_off=_leaf, roof_max_zoom=_rz, roof_export=_re)
     else:                       # a WMS / ArcGIS export: one 1024 px image per z15 parent, ahead of the player
         SOURCES[_n] = Source(_n, _url, 17, _attr, min_zoom=17, export=2, lazy=True, bounds=_bounds, nodata="white",
-                             leaf_off=_leaf)
+                             leaf_off=_leaf, roof_max_zoom=_rz, roof_export=_re)
 # British Columbia's lidar-programme orthophotos (bcortho.py: 10-15 cm, rendered from the Province's GeoTIFFs, not
 # fetched as images): after the regional services, like an export source
 SOURCES["bcortho"] = Source("bcortho", bcorthomod.URL, 17, bcorthomod.ATTRIBUTION, min_zoom=17, export=2, lazy=True,
