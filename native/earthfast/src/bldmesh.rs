@@ -21,10 +21,10 @@ use crate::dmmatmul::dot1;
 use crate::{blake2b_8, ear_clip, py_hypot};
 
 /// A material token (index, RGBA) as buildings._Looks gives.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Mat {
-    idx: i64,
-    rgba: [u8; 4],
+    pub idx: i64,
+    pub rgba: [u8; 4],
 }
 
 fn mat_of(o: &Bound<'_, PyAny>) -> PyResult<Mat> {
@@ -139,6 +139,7 @@ fn pmax(a: f64, b: f64) -> f64 { if b > a { b } else { a } }
 pub struct BldMesh {
     p: Vec<f64>,
     uv: Vec<f64>,
+    uv2: Vec<f64>,
     c: Vec<u8>,
     t: Vec<i64>,
     m: Vec<i64>,
@@ -149,7 +150,43 @@ const UV_PLAIN: [[f64; 2]; 4] = [[0.002, 0.995], [0.012, 0.995], [0.012, 0.999],
 const UV_WALL: [[f64; 2]; 3] = [[0.0, 0.995], [0.02, 0.995], [0.01, 0.999]];
 
 impl BldMesh {
-    fn put_quad(&mut self, q: [[f64; 3]; 4], uv: [[f64; 2]; 4], mat: Mat) {
+    #[inline]
+    fn pad_uv2_if_active(&mut self) {
+        if !self.uv2.is_empty() && self.uv2.len() < (self.n as usize) * 2 {
+            self.uv2.resize((self.n as usize) * 2, 0.0);
+        }
+    }
+
+    pub fn has_uv2(&self) -> bool {
+        !self.uv2.is_empty()
+    }
+
+    pub fn uv2_slice(&self) -> &[f64] {
+        &self.uv2
+    }
+
+    pub fn vert_count(&self) -> usize {
+        self.n as usize
+    }
+
+    pub fn positions_slice(&self) -> &[f64] {
+        &self.p
+    }
+
+    pub fn colours_slice(&self) -> &[u8] {
+        &self.c
+    }
+
+    pub fn set_alpha_range_rs(&mut self, start_vert: usize, end_vert: usize, alpha: u8) {
+        let nv = self.n as usize;
+        let s = start_vert.min(nv);
+        let e = end_vert.min(nv);
+        for v in s..e {
+            self.c[v * 4 + 3] = alpha;
+        }
+    }
+
+    pub fn put_quad(&mut self, q: [[f64; 3]; 4], uv: [[f64; 2]; 4], mat: Mat) {
         let i = self.n;
         for v in q {
             self.p.extend_from_slice(&v);
@@ -163,9 +200,10 @@ impl BldMesh {
         self.t.extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
         self.m.extend_from_slice(&[mat.idx, mat.idx]);
         self.n += 4;
+        self.pad_uv2_if_active();
     }
 
-    fn put_tri(&mut self, q: [[f64; 3]; 3], uv: [[f64; 2]; 3], mat: Mat) {
+    pub fn put_tri(&mut self, q: [[f64; 3]; 3], uv: [[f64; 2]; 3], mat: Mat) {
         let i = self.n;
         for v in q {
             self.p.extend_from_slice(&v);
@@ -178,6 +216,105 @@ impl BldMesh {
         }
         self.t.extend_from_slice(&[i, i + 1, i + 2]);
         self.m.push(mat.idx);
+        self.n += 3;
+        self.pad_uv2_if_active();
+    }
+
+    /// Emit a quad with per-vertex RGBA colors.
+    pub fn put_quad_vc(&mut self, q: [[f64; 3]; 4], uv: [[f64; 2]; 4], cols: [[u8; 4]; 4], mat_idx: i64) {
+        let i = self.n;
+        for v in q {
+            self.p.extend_from_slice(&v);
+        }
+        for v in uv {
+            self.uv.extend_from_slice(&v);
+        }
+        for c in cols {
+            self.c.extend_from_slice(&c);
+        }
+        self.t.extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
+        self.m.extend_from_slice(&[mat_idx, mat_idx]);
+        self.n += 4;
+        self.pad_uv2_if_active();
+    }
+
+    /// Emit a triangle with per-vertex RGBA colors.
+    pub fn put_tri_vc(&mut self, q: [[f64; 3]; 3], uv: [[f64; 2]; 3], cols: [[u8; 4]; 3], mat_idx: i64) {
+        let i = self.n;
+        for v in q {
+            self.p.extend_from_slice(&v);
+        }
+        for v in uv {
+            self.uv.extend_from_slice(&v);
+        }
+        for c in cols {
+            self.c.extend_from_slice(&c);
+        }
+        self.t.extend_from_slice(&[i, i + 1, i + 2]);
+        self.m.push(mat_idx);
+        self.n += 3;
+        self.pad_uv2_if_active();
+    }
+
+    /// Emit a quad with per-vertex RGBA colors and UV2 coordinates (lazily initializing UV2).
+    pub fn put_quad_vc_uv2(
+        &mut self,
+        q: [[f64; 3]; 4],
+        uv: [[f64; 2]; 4],
+        uv2: [[f64; 2]; 4],
+        cols: [[u8; 4]; 4],
+        mat_idx: i64,
+    ) {
+        let prev_n = self.n as usize;
+        if self.uv2.len() < prev_n * 2 {
+            self.uv2.resize(prev_n * 2, 0.0);
+        }
+        let i = self.n;
+        for v in q {
+            self.p.extend_from_slice(&v);
+        }
+        for v in uv {
+            self.uv.extend_from_slice(&v);
+        }
+        for v in uv2 {
+            self.uv2.extend_from_slice(&v);
+        }
+        for c in cols {
+            self.c.extend_from_slice(&c);
+        }
+        self.t.extend_from_slice(&[i, i + 1, i + 2, i, i + 2, i + 3]);
+        self.m.extend_from_slice(&[mat_idx, mat_idx]);
+        self.n += 4;
+    }
+
+    /// Emit a triangle with per-vertex RGBA colors and UV2 coordinates (lazily initializing UV2).
+    pub fn put_tri_vc_uv2(
+        &mut self,
+        q: [[f64; 3]; 3],
+        uv: [[f64; 2]; 3],
+        uv2: [[f64; 2]; 3],
+        cols: [[u8; 4]; 3],
+        mat_idx: i64,
+    ) {
+        let prev_n = self.n as usize;
+        if self.uv2.len() < prev_n * 2 {
+            self.uv2.resize(prev_n * 2, 0.0);
+        }
+        let i = self.n;
+        for v in q {
+            self.p.extend_from_slice(&v);
+        }
+        for v in uv {
+            self.uv.extend_from_slice(&v);
+        }
+        for v in uv2 {
+            self.uv2.extend_from_slice(&v);
+        }
+        for c in cols {
+            self.c.extend_from_slice(&c);
+        }
+        self.t.extend_from_slice(&[i, i + 1, i + 2]);
+        self.m.push(mat_idx);
         self.n += 3;
     }
 
@@ -207,6 +344,7 @@ impl BldMesh {
         }
         self.m.extend(std::iter::repeat_n(mat.idx, tris.len()));
         self.n += pts.len() as i64;
+        self.pad_uv2_if_active();
     }
 
     /// buildings._box: an axis-u box (half sizes hx along u, hy across) from z0 to z1: four sides and a top.
@@ -346,6 +484,7 @@ impl BldMesh {
             self.m.extend_from_slice(&[t.idx, t.idx]);
         }
         self.n += 4 * q as i64;
+        self.pad_uv2_if_active();
         Ok(())
     }
 
@@ -373,6 +512,7 @@ impl BldMesh {
         self.t.extend(i..i + 3 * k as i64);
         self.m.extend(std::iter::repeat_n(mat.idx, k));
         self.n += 3 * k as i64;
+        self.pad_uv2_if_active();
         Ok(())
     }
 
@@ -419,7 +559,7 @@ impl BldMesh {
         Ok((p, uva, t, m, c))
     }
 
-    /// The content as flat lists (Mesh.P / UV / C / T / M): k 0 positions, 1 uvs, 2 colours, 3 triangles, 4 materials.
+    /// The content as flat lists (Mesh.P / UV / C / T / M / UV2): k 0 positions, 1 uvs, 2 colours, 3 triangles, 4 materials, 5 uv2.
     fn flat<'py>(&self, py: Python<'py>, k: usize) -> PyResult<Bound<'py, PyList>> {
         match k {
             0 => PyList::new(py, &self.p),
@@ -427,8 +567,128 @@ impl BldMesh {
             2 => PyList::new(py, self.c.iter().map(|&v| v as i64)),
             3 => PyList::new(py, &self.t),
             4 => PyList::new(py, &self.m),
-            _ => Err(PyValueError::new_err("flat: k is 0-4")),
+            5 => PyList::new(py, &self.uv2),
+            _ => Err(PyValueError::new_err("flat: k is 0-5")),
         }
+    }
+
+    #[getter(P)]
+    fn prop_p<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        self.flat(py, 0)
+    }
+
+    #[getter(UV)]
+    fn prop_uv<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        self.flat(py, 1)
+    }
+
+    #[getter(C)]
+    fn prop_c<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        self.flat(py, 2)
+    }
+
+    #[getter(T)]
+    fn prop_t<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        self.flat(py, 3)
+    }
+
+    #[getter(M)]
+    fn prop_m<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        self.flat(py, 4)
+    }
+
+    #[getter(has_uv2)]
+    fn py_has_uv2(&self) -> bool {
+        !self.uv2.is_empty()
+    }
+
+    fn uv2_array<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        if self.uv2.is_empty() {
+            return Ok(None);
+        }
+        let nuv = self.uv2.len() / 2;
+        let arr = numpy::ndarray::Array2::from_shape_vec((nuv, 2), self.uv2.clone())
+            .map_err(|e| PyValueError::new_err(e.to_string()))?
+            .into_pyarray(py)
+            .into_any();
+        Ok(Some(arr))
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn raw_arrays<'py>(&self, py: Python<'py>)
+        -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>, Bound<'py, PyAny>, Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        self.arrays_scaled(py, Vec::new())
+    }
+
+    fn set_raw_arrays(
+        &mut self,
+        p: &Bound<'_, PyAny>,
+        uv: &Bound<'_, PyAny>,
+        t: &Bound<'_, PyAny>,
+        m: &Bound<'_, PyAny>,
+        c: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let pv = flat_f64(p)?;
+        let uvv = flat_f64(uv)?;
+        let tv: Vec<i64> = if let Ok(a) = t.extract::<PyReadonlyArrayDyn<'_, i64>>() {
+            a.as_array().iter().copied().collect()
+        } else {
+            t.extract()?
+        };
+        let mv: Vec<i64> = if let Ok(a) = m.extract::<PyReadonlyArrayDyn<'_, i64>>() {
+            a.as_array().iter().copied().collect()
+        } else {
+            m.extract()?
+        };
+        let cv: Vec<u8> = if let Ok(a) = c.extract::<PyReadonlyArrayDyn<'_, u8>>() {
+            a.as_array().iter().copied().collect()
+        } else {
+            let vi: Vec<i64> = c.extract()?;
+            vi.into_iter().map(|v| v.clamp(0, 255) as u8).collect()
+        };
+        if pv.len() % 3 != 0 || uvv.len() % 2 != 0 || tv.len() % 3 != 0 || cv.len() % 4 != 0 {
+            return Err(PyValueError::new_err("set_raw_arrays: invalid array shape"));
+        }
+        self.n = (pv.len() / 3) as i64;
+        self.p = pv;
+        self.uv = uvv;
+        self.t = tv;
+        self.m = mv;
+        self.c = cv;
+        if !self.uv2.is_empty() {
+            self.uv2.resize((self.n as usize) * 2, 0.0);
+        }
+        Ok(())
+    }
+
+    fn append_mesh(&mut self, other: Option<&Bound<'_, BldMesh>>) -> PyResult<()> {
+        let Some(other) = other else {
+            return Ok(());
+        };
+        let o = other.borrow();
+        if o.n == 0 {
+            return Ok(());
+        }
+        let off = self.n;
+        let prev_n = self.n as usize;
+        self.p.extend_from_slice(&o.p);
+        self.uv.extend_from_slice(&o.uv);
+        self.c.extend_from_slice(&o.c);
+        self.t.extend(o.t.iter().map(|&idx| idx + off));
+        self.m.extend_from_slice(&o.m);
+        self.n += o.n;
+        if !o.uv2.is_empty() {
+            if self.uv2.len() < prev_n * 2 {
+                self.uv2.resize(prev_n * 2, 0.0);
+            }
+            self.uv2.extend_from_slice(&o.uv2);
+        }
+        self.pad_uv2_if_active();
+        Ok(())
+    }
+
+    fn set_alpha_range(&mut self, start_vert: usize, end_vert: usize, alpha: u8) {
+        self.set_alpha_range_rs(start_vert, end_vert, alpha);
     }
 }
 
@@ -852,4 +1112,48 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bld_kit_boxes, m)?)?;
     m.add_function(wrap_pyfunction!(bld_roof, m)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_lazy_uv2_and_per_vertex_colors() {
+        let mut bm = BldMesh::default();
+        assert!(!bm.has_uv2());
+        let cols = [[10, 20, 30, 40], [50, 60, 70, 80], [90, 100, 110, 120], [130, 140, 150, 160]];
+        bm.put_quad_vc(
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
+            UV_PLAIN,
+            cols,
+            3,
+        );
+        assert_eq!(bm.vert_count(), 4);
+        assert!(!bm.has_uv2(), "uv2 must stay unallocated until used");
+        assert_eq!(&bm.c[0..16], &[10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160]);
+
+        let tri_cols = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]];
+        bm.put_tri_vc_uv2(
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 0.0, 1.0]],
+            UV_WALL,
+            [[0.1, 0.2], [0.3, 0.4], [0.5, 0.6]],
+            tri_cols,
+            5,
+        );
+        assert!(bm.has_uv2());
+        assert_eq!(bm.vert_count(), 7);
+        assert_eq!(bm.uv2_slice().len(), 14);
+        assert_eq!(&bm.uv2_slice()[0..8], &[0.0; 8]);
+        assert_eq!(&bm.uv2_slice()[8..14], &[0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
+
+        bm.put_quad([[0.0, 0.0, 0.0]; 4], UV_PLAIN, Mat { idx: 1, rgba: [255, 255, 255, 255] });
+        assert_eq!(bm.vert_count(), 11);
+        assert_eq!(bm.uv2_slice().len(), 22);
+
+        bm.set_alpha_range_rs(0, 11, 0b101_00111);
+        for v in 0..11 {
+            assert_eq!(bm.c[v * 4 + 3], 0b101_00111);
+        }
+    }
 }

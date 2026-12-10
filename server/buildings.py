@@ -1710,7 +1710,10 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     return de_enhancer.adapt_building(spec, attrs, lat, lon)
 
 
-class Mesh:
+_USE_NATIVE_BLDMESH = hasattr(fast, "_ef") and fast._ef is not None and hasattr(fast._ef, "BldMesh")
+
+
+class _PyMesh:
     """Positions, uvs, colours, triangles and their material index, appended to. A material is a token
     (index, RGBA) as _Looks gives. Kept as flat lists of numbers (x y z x y z ..., one material per triangle):
     a road tile adds ~25k quads, and lists of tuples flattened at the end took ~2.5 s of a Steam Deck's 87 s. The
@@ -1819,6 +1822,33 @@ class Mesh:
         P, UV, C, T, M = (b[0].copy() if len(blocks) == 1 else np.concatenate(b) for b in zip(*blocks))
         return P, UV, T, M, C
 
+
+if _USE_NATIVE_BLDMESH:
+    class Mesh(fast._ef.BldMesh):
+        """Native Rust `earthfast.BldMesh` with `_OWN_UV_SCALE` applied in `arrays()`."""
+
+        def arrays(self):
+            return self.arrays_scaled(_OWN_UV_SCALE)
+else:
+    Mesh = _PyMesh
+
+
+def _interior_subtype(spec):
+    """Map building class/usage to 3-bit interior subtype (0..7) for HLSL Interior Mapping."""
+    cls = str(getattr(spec, "cls", "") or "").lower()
+    fac = str(getattr(spec, "facade", "") or "")
+    if getattr(spec, "shop", False) or cls in ("retail", "commercial", "supermarket", "shop"):
+        return 1
+    if fac.startswith(OFFICE) or cls in ("office", "offices"):
+        return 2
+    if cls in ("industrial", "warehouse", "factory", "hangar", "garage", "garages"):
+        return 3
+    if cls in ("apartments", "residential"):
+        return 4
+    if cls in ("hotel", "hospital", "school", "university", "public", "civic"):
+        return 5
+    return 0
+
     def set_raw_arrays(self, P, UV, T, M, C):
         self._P, self._UV, self._C, self._T, self._M = [], [], [], [], []
         self._blocks = [(P, UV, C, T, M)] if len(P) or len(T) else []
@@ -1845,6 +1875,33 @@ class Mesh:
         return P, UV, T, M, C
 
 
+if _USE_NATIVE_BLDMESH:
+    class Mesh(fast._ef.BldMesh):
+        """Native Rust `earthfast.BldMesh` with `_OWN_UV_SCALE` applied in `arrays()`."""
+
+        def arrays(self):
+            return self.arrays_scaled(_OWN_UV_SCALE)
+else:
+    Mesh = _PyMesh
+
+
+def _interior_subtype(spec):
+    """Map building class/usage to 3-bit interior subtype (0..7) for HLSL Interior Mapping."""
+    cls = str(getattr(spec, "cls", "") or "").lower()
+    fac = str(getattr(spec, "facade", "") or "")
+    if getattr(spec, "shop", False) or cls in ("retail", "commercial", "supermarket", "shop"):
+        return 1
+    if fac.startswith(OFFICE) or cls in ("office", "offices"):
+        return 2
+    if cls in ("industrial", "warehouse", "factory", "hangar", "garage", "garages"):
+        return 3
+    if cls in ("apartments", "residential"):
+        return 4
+    if cls in ("hotel", "hospital", "school", "university", "public", "civic"):
+        return 5
+    return 0
+
+
 # A sash window cut from the plaster sheet (band 2, bay 0, its sill included): u, v ranges (Collada v up)
 WIN_UV = (53 / 1024, 154 / 1024, 1.0 - (512 + 238) / 1024, 1.0 - (512 + 45) / 1024)
 WIN_W, WIN_H, WIN_SILL = 1.05, 1.75, 0.85   # m
@@ -1856,7 +1913,7 @@ WIN_OUT_M = 0.03            # m the window stands proud of its wall
 _WALL_CONSTS = None
 
 
-def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False):
+def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False, gmin=None, gmax=None):
     """Each wall of the ring, floor by floor: one band of the window sheet, a whole number of bays; a plain wall with
     sash windows laid over it for a plain tileable material (spec.wall; a big box's storefront band); a plain plinth
     under the floors on a slope; a shopfront ground floor; the good bays only where a band has some; the front door's
@@ -1875,6 +1932,42 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False):
         and spec.cls not in LOBBY_NOT
     mats = [mat_idx[spec.facade], mat_idx[LOBBY if lobby else SHOP] if (spec.shop or spec.wall) else None,
             mat_idx["bne_bld_fac_white"] if spec.wall else None]
+    edge_classes = [int(c) for c in (getattr(spec, "edge_classes", None) or ())]
+    edge_spans = list(getattr(spec, "edge_spans", None) or ())
+    if not hole and _USE_NATIVE_BLDMESH and isinstance(m, fast._ef.BldMesh) and hasattr(fast._ef, "emit_building_walls_3d"):
+        consts_3d = [
+            float(SIDING_UV_M), float(TILE_PX_M), float(FOUNDATION_M), float(BANDS),
+            float(BAND_SHOP[0]), float(BAND_SHOP[1]), float(DOOR_GAP_M), float(PLAIN_STRIP),
+            float(GROUND_FLOOR_SHOP_M), float(WIN_W), float(WIN_H), float(WIN_SILL),
+        ]
+        g0 = float(z0 + (SKIRT_LITE_M if lite else SKIRT_M)) if gmin is None else float(gmin)
+        g1 = g0 if gmax is None else float(gmax)
+        trim_mat = mat_idx["bne_bld_fac_white"]
+        bal_mat = mat_idx[custom_look(FACADE, (0.76, 0.76, 0.74))]
+        fast._ef.emit_building_walls_3d(
+            m,
+            np.ascontiguousarray(np.asarray(ring, np.float64)[:, :2]),
+            float(z0), g0, g1, float(z_eave),
+            int(spec.floors), float(spec.floor_h), float(spec.min_h or 0.0),
+            bool(spec.wall), bool(spec.plain), str(spec.facade or "").startswith(OFFICE),
+            int(band[0]), int(band[1]), [int(g) for g in good],
+            bool(spec.shop),
+            [-1] if hole else [int(e) for e in (spec.street or ())],
+            [int(e) for e in (spec.street or ())],
+            int(spec.front) if spec.front is not None else -1,
+            int(door[0]) if door else -1,
+            float(door[1]) if door else 0.0,
+            spec.roof == "flat",
+            float(spec.seed) if isinstance(spec.seed, float) else 0.0,
+            spec.windows is False,
+            bool(lite),
+            _interior_subtype(spec),
+            consts_3d,
+            [float(v) for v in WIN_UV],
+            mats[0], mats[1], trim_mat, bal_mat,
+            edge_classes, edge_spans,
+        )
+        return
     # each window its own brightness at night (see WIN_CELLS): the bands whose floors start at a hashed cell, near tiles
     # in runs of two band lengths (the shopfronts' two bays: a bay each)
     vary = []
@@ -1891,7 +1984,8 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False):
         int(spec.front) if spec.front is not None else -1, bool(lite), _WALL_CONSTS, vary,
         WIN_CELLS if spec.wall else [],
         [-1] if hole else [int(e) for e in (spec.street or ())],    # (a shop's ground floor on its street walls: doors())
-        LOBBY_BAND if lobby else None)
+        LOBBY_BAND if lobby else None,
+        edge_classes)
     if len(mid):
         m.quads(P, UV, mid, mats)
 
@@ -3596,37 +3690,36 @@ def build(specs_and_ground, lite=False, de_detail=None):
         mh = spec.min_h or 0.0
         if spec.deck and not lite and _parking_deck(m, spec, gmin, gmax, mat_idx):
             continue
-        de_flag = de_enhancer.is_de_spec(spec)
-        bm = Mesh() if de_flag else m
+        v_start = m.n
         z0 = gmin - (SKIRT_LITE_M if lite else SKIRT_M) if mh <= 0.5 else base_z(spec, gmin, gmax) + mh
         z_eave = base_z(spec, gmin, gmax) + mh + spec.height
-        _walls(bm, spec, ring, z0, z_eave, mat_idx, lite)
+        _walls(m, spec, ring, z0, z_eave, mat_idx, lite, gmin=gmin, gmax=gmax)
         for hole in (spec.holes or ()):               # (a courtyard's walls, facing the yard: the hole clockwise)
-            _walls(bm, spec, hole, z0, z_eave, mat_idx, lite, hole=True)
+            _walls(m, spec, hole, z0, z_eave, mat_idx, lite, hole=True, gmin=gmin, gmax=gmax)
         if mh > 0.5:                                  # a part standing on another / over a street: its underside
-            bm.poly([(p[0], p[1], z0) for p in ring[::-1]], [(0.002, 0.995)] * len(ring), mat_idx[spec.facade])
-        _roof(bm, spec, ring, z_eave, mat_idx, lite)
+            m.poly([(p[0], p[1], z0) for p in ring[::-1]], [(0.002, 0.995)] * len(ring), mat_idx[spec.facade])
+        _roof(m, spec, ring, z_eave, mat_idx, lite)
         if spec.roof == "flat" and not spec.plain and spec.floors <= 6 and not lite:
-            _cornice(bm, spec, ring, z_eave, mat_idx)
+            _cornice(m, spec, ring, z_eave, mat_idx)
         if not lite and not spec.holes:               # (roof clutter scattered over a yard would float)
-            _clutter(bm, spec, ring, z_eave, mat_idx)
+            _clutter(m, spec, ring, z_eave, mat_idx)
         if spec.steeple:
-            _steeple(bm, spec, z_eave, mat_idx, lite=lite)
+            _steeple(m, spec, z_eave, mat_idx, lite=lite)
         if getattr(spec, "de_fire_station", False) and not lite:
-            _fire_station_bays(bm, spec, ring, gmin, gmax, z_eave, mat_idx)
+            _fire_station_bays(m, spec, ring, gmin, gmax, z_eave, mat_idx)
         if spec.stoop and not lite:
-            _stoop(bm, spec, ring, gmin, gmax, mat_idx)
+            _stoop(m, spec, ring, gmin, gmax, mat_idx)
         if spec.porch and spec.door and not lite:
-            _porch(bm, spec, gmax, mat_idx)
+            _porch(m, spec, gmax, mat_idx)
         if spec.sign is not None and spec.roof == "flat" and not lite:
             if spec.windows is False:           # a big box: over its storefront band (_plain_wall_with_windows)
                 z_top = min(gmax + GROUND_FLOOR_SHOP_M + 1.15, z_eave)
             else:
                 z_top = z_eave - (spec.floors - 1) * spec.floor_h if spec.floors > 1 else z_eave
-            _signs(bm, spec, ring, z_top, mat_idx)
-        if de_flag:
-            de_enhancer.bake_building_depth(bm, spec, gmin, gmax, z_eave, lite, mat_idx, de_detail=de_detail)
-            m.append_mesh(bm)
+            _signs(m, spec, ring, z_top, mat_idx)
+        if _USE_NATIVE_BLDMESH and isinstance(m, fast._ef.BldMesh) and hasattr(fast._ef, "stamp_bld_vcol_alpha"):
+            b_seed = float(spec.seed) if isinstance(spec.seed, float) else 0.0
+            fast._ef.stamp_bld_vcol_alpha(m, v_start, m.n, _interior_subtype(spec), b_seed)
     if m.n == 0:
         return None
     P, UV, T, M, C = m.arrays()
