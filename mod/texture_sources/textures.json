@@ -192,6 +192,11 @@
    "format": "BC7",
    "role": "color"
   },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_facade_glass_mask.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_facade_glass_mask.data.webp",
+   "format": "BC4",
+   "role": "data"
+  },
   "levels/beamng_earth/art/shapes/beamngEarth/bne_facade_night_e.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_facade_night_e.webp",
    "format": "BC7",
@@ -206,6 +211,16 @@
    "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_facade_night_e_late.webp",
    "format": "BC7",
    "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_lobby_glass_mask.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_lobby_glass_mask.data.webp",
+   "format": "BC4",
+   "role": "data"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_office_glass_mask.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_office_glass_mask.data.webp",
+   "format": "BC4",
+   "role": "data"
   },
   "levels/beamng_earth/art/shapes/beamngEarth/bne_office_night_e.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_office_night_e.webp",
@@ -314,6 +329,11 @@
    "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_se_signs2.webp",
    "format": "BC7",
    "role": "color"
+  },
+  "levels/beamng_earth/art/shapes/beamngEarth/bne_shop_glass_mask.dds": {
+   "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_shop_glass_mask.data.webp",
+   "format": "BC4",
+   "role": "data"
   },
   "levels/beamng_earth/art/shapes/beamngEarth/bne_signs_vienna.color.dds": {
    "source": "levels/beamng_earth/art/shapes/beamngEarth/bne_signs_vienna.color.webp",

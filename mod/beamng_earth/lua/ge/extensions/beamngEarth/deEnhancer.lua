@@ -75,6 +75,14 @@ local duskActive = false
 local lastDuskCheck = -1e9
 local settingsMod = nil
 local nightlightsMod = nil
+local interiorMatMod = nil
+local function withInteriorMat(fn)
+  if interiorMatMod == nil then
+    local ok, im = pcall(require, 'beamngEarth/interiorMat')
+    interiorMatMod = (ok and type(im) == 'table') and im or false
+  end
+  if interiorMatMod ~= false and type(interiorMatMod[fn]) == 'function' then interiorMatMod[fn]() end
+end
 local sweepBuf = {}
 local session = nil
 local deSlotsGone = {}   -- { slotNum, serial, session } waiting for pose.deSlotsGone
@@ -288,11 +296,13 @@ local function applyBldPbr(elapsed, budgetMs)
   end
   if allDone then
     M.pbrActive = true
+    withInteriorMat('apply')   -- the interior atlas binds once, after the building PBR fields are set
   end
 end
 
 local function restoreBldPbr(elapsed, budgetMs)
   if not M.pbrActive and next(savedBldPbr) == nil and next(pbrApplied) == nil then return end
+  withInteriorMat('restore')   -- hand the overlapping fields back before the stock PBR values are written
   pbrApplied = {}
   if not scenetree or type(scenetree.findObject) ~= 'function' then
     savedBldPbr = {}
