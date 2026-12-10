@@ -46,7 +46,7 @@ SKIRT_M = 3.0
 SKIRT_LITE_M = 10.0
 MIN_AREA_M2 = 12.0          # footprints smaller than this are skipped (kiosks, sheds' slivers)
 MAX_VERTS = 64              # footprints with more vertices are simplified until under this
-SIMPLIFY_M = 0.35           # m: vertices closer than this to the line of their neighbours are dropped
+SIMPLIFY_M = 0.12           # m: vertices closer than this to the line of their neighbours are dropped (corners >35° kept)
 TILE_PX_M = 12.0            # m of wall per 1024 px of the window sheets (5 sash bays of 2.4 m)
 ROOF_UV_M = 6.0             # m per repeat of the roof textures
 SIDING_UV_M = 3.0           # m per repeat of the plain wall textures (sheds, garages)
@@ -865,7 +865,7 @@ class Spec:
     """What is built for one footprint (decided by plan())."""
     __slots__ = ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "door", "windows", "front", "steeple", "stoop",
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
-                 "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "name",
+                 "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "name", "box_fill",
                  "de_eaves", "de_in", "de_hn", "de_fachwerk", "de_alpine", "de_brick_gables",
                  "de_fire_station", "de_fascia_label", "de_bell_tower", "de_clerestory")
 
@@ -1361,10 +1361,16 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         s1 = skeleton_rise(ring, attrs.get("_holes") if holed else ())
         if s1 > 0.3:
             rh_ = mapped_roof_h(roof, attrs.get("roof_height"))
-            k_ = rh_ / s1 if rh_ else dmath.tan(math.radians(style.pitch or PITCH.get(roof, PITCH["gabled"])))
+            has_mapped_roof = bool(rh_ or attrs.get("roof_levels") or roof_ang)
+            if rh_:
+                k_ = rh_ / s1
+            elif roof_ang:
+                k_ = dmath.tan(math.radians(float(roof_ang)))
+            else:
+                k_ = dmath.tan(math.radians(style.pitch or PITCH.get(roof, PITCH["gabled"])))
             k_ = min(max(k_, dmath.tan(math.radians(MAPPED_PITCH[0]))), dmath.tan(math.radians(MAPPED_PITCH[1])))
             skel, skel_pitch = True, math.degrees(dmath.atan(k_))
-            skel_cap = None if rh_ else SKEL_CAP_M
+            skel_cap = None if has_mapped_roof else SKEL_CAP_M
             shw = min(s1, (SKEL_CAP_M / k_) if skel_cap else s1)     # (the roof_rise below: the skeleton's)
     # a city tower's ground floor is shops or a lobby (Midtown, 2026-10-14: most towers have no class, and their
     # curtain wall came down to the pavement)
@@ -1693,6 +1699,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                 else (mapped_pitch(roof, shw, attrs.get("roof_height")) or roof_ang or typology_pitch or style.pitch),
                 across=across, hi=hi, roof_h=mapped_roof_h(roof, attrs.get("roof_height")), hf=hf, skel=skel,
                 skel_cap=skel_cap, slope_dir=_slope_dir(roof, roof_dir), name=attrs.get("name"),
+                box_fill=float(box_fill),
                 de_fire_station=True if fire_station else None,
                 de_fascia_label="Feuerwehr" if fire_station else None,
                 de_bell_tower=True if bell_tower else None,
@@ -2150,12 +2157,16 @@ def _canopy(m, spec, gmin, gmax, roof_tok, post_tok, lite=False):
 
 
 def drawn_ring(spec):
-    """The footprint its walls are drawn on: a pitched roof's house is its oriented box (build); its door, steps and
-    porch go on these walls (on the map's outline they stood off a box wall at an angle, or inside it, only the
-    door's frame showing: Stelvio pass, the user's reports 2026-10-17)."""
+    """The footprint its walls are drawn on: preserves the outline unless it is a genuine 4-corner rectangle
+    (len == 4 and box_fill >= 0.985) on a pitched roof."""
     ring = spec.ring
     if spec.roof != "flat" and spec.roof not in DOME_ROOFS and not getattr(spec, "hf", False):
-        # (a dome stands on its own round drum; a heightfield roof on the outline itself)
+        bf = getattr(spec, "box_fill", None)
+        if bf is None:
+            _c, _u, hl, hw = oriented_box(ring)
+            bf = abs(_area2(ring)) / (2.0 * max(4.0 * hl * hw, 1e-6))
+        if len(ring) != 4 or bf < 0.985:
+            return ring
         if spec.fr_house:
             import francehouse_mesh
             c, u, hl, hw = francehouse_mesh.model_box(ring)
@@ -5737,74 +5748,94 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             else:
                 kept = [] if edge else pieces
             h_ = at.get("height")
-            if len(pieces) > 1 and h_ is not None and np.isfinite(h_) and h_ > 0:
-                # its mapped height is from its lowest ground to its top (OSM's height, a lidar's top less the ground):
-                # the slope along it is in it, and each piece stands on its own ground (the gallery's 18.3 m was
-                # ~3 m of building over a 15.2 m grade: its pieces stood 9 m over I-280's deck, 2026-11-07)
-                at = dict(at, height=max(FLOOR_M, float(h_) - drop))
             lv_ = a["level"][i] if a.get("level") is not None else None
             through_m = ROAD_THROUGH_M if lv_ is None or not np.isfinite(lv_) or lv_ < 1 else LEVEL_THROUGH_M
-            if len(pieces) == 1 and len(parts[0]) > 1:
-                # (its courtyards: the inner rings, research 2026-11-10: only the outer ring was drawn, a Berlin block
-                # solid over its yard)
-                holes_ = []
-                for inner in parts[0][1:]:
-                    if len(inner) < 4:
-                        continue
-                    he, hn = mapgeom.enu_xy(f, frame, np.asarray(inner, np.float64))
-                    hr = clean_ring(np.stack([he - x0, hn - y0], 1))
-                    if hr is not None and abs(_area2(hr)) / 2 >= COURTYARD_MIN_M2:
-                        holes_.append(hr if _area2(hr) < 0 else hr[::-1])       # (clockwise: walls face the yard)
-                if holes_:
-                    at = dict(at, _holes=holes_)
-            at0, mh0 = at, mh
-            for ring in kept:           # (a long one on varied ground: its pieces, each on its own ground)
-                at, mh = at0, mh0
-                rings.append(ring)
-                if mh <= 0.5 and roads_xy and (road_through(ring, roads_xy) >= through_m or road_across(ring, roads_xy)):
-                    mh = OVER_ROAD_CLEAR_M
-                    h = at.get("height")
-                    if h is None or not np.isfinite(h) or h < mh + 3.0:
-                        at = dict(at, height=mh + 3.0)      # keeps its top; at least a slab's worth over the clearance
-                if mh < OVER_TUNNEL_CLEAR_M and tunnels_xy and road_through(ring, tunnels_xy) >= TUNNEL_THROUGH_M \
-                        and not (deck_lines and road_through(ring, deck_lines) >= TUNNEL_THROUGH_M):
-                    # over a tunnel: its floor OVER_TUNNEL_CLEAR_M over the road at the mouth near it (the lowest ground
-                    # along the tunnel's line round it), from its own lowest ground (base_z); none where its ground is
-                    # that high already (a house on the hill over the tube: Wabash's floated ~10 m, 2026-10-17). Over
-                    # the covered ones only: an open one (a building passage) is the street's, the building stands
-                    # beside its way (road_clearance's passages)
-                    if tun_covered is None:
-                        tun_open = _open_tunnels(frame, tunnels_xy, x0, y0, elev)
-                        tun_covered = [ln for ln, o in zip(tunnels_xy, tun_open) if not o]
-                        for ln, hf, o in zip(tunnels_xy, tunnels_xy.half or [ROAD_PASSAGE_W / 2] * len(tunnels_xy),
-                                             tun_open):
-                            if o and len(ln) >= 2:
-                                ln = np.asarray(ln, np.float64)
-                                tun_passages[0].append(np.concatenate([ln[:-1], ln[1:]], 1))
-                                tun_passages[1].append(np.full(len(ln) - 1, float(hf)))
-                    lift = 0.0
-                    if tun_covered and road_through(ring, tun_covered) >= TUNNEL_THROUGH_M:
-                        lift = _portal_lift(frame, ring, x0, y0, tun_covered, elev)
-                    if lift > 0.5:
-                        mh = lift
-                        at = dict(at, portal=True)
+            # Iterate all MultiPolygon parts (parts[0] plus any extra parts[1:]) and preserve courtyard holes.
+            poly_list = [(ring, kept, pieces, drop, parts[0][1:] if len(parts[0]) > 1 else [])]
+            for extra_poly in parts[1:]:
+                if not extra_poly or len(extra_poly[0]) < 4:
+                    continue
+                ee, en = mapgeom.enu_xy(f, frame, np.asarray(extra_poly[0], np.float64))
+                ering = clean_ring(np.stack([ee - x0, en - y0], 1))
+                if ering is None or _area2(ering) / 2 < MIN_AREA_M2:
+                    continue
+                epieces, edrop = ([ering], 0.0) if is_ml or mh > 0.5 or not flat or str(at.get("class") or "") in \
+                    BRIDGE_CLASSES else ground_pieces(frame, ering, x0, y0, elev)
+                if len(epieces) > 1:
+                    epc_ = np.array([r_.mean(0) for r_ in epieces]) + [x0, y0]
+                    emine = (epc_[:, 0] >= x0) & (epc_[:, 0] < x1) & (epc_[:, 1] >= y0) & (epc_[:, 1] < y1) if own is None \
+                        else np.asarray(own.owns(epc_[:, 0], epc_[:, 1]), bool)
+                    ekept = [r_ for r_, k_ in zip(epieces, np.atleast_1d(emine).tolist()) if k_]
+                else:
+                    ekept = [] if edge else epieces
+                poly_list.append((ering, ekept, epieces, edrop, extra_poly[1:] if len(extra_poly) > 1 else []))
+            at_base, mh_base = at, mh
+            for _pring, kept, pieces, drop, inners in poly_list:
+                at, mh = at_base, mh_base
+                h_ = at.get("height")
+                if len(pieces) > 1 and h_ is not None and np.isfinite(h_) and h_ > 0:
+                    at = dict(at, height=max(FLOOR_M, float(h_) - drop))
+                if len(pieces) == 1 and inners:
+                    # (its courtyards: the inner rings, research 2026-11-10: only the outer ring was drawn, a Berlin block
+                    # solid over its yard)
+                    holes_ = []
+                    for inner in inners:
+                        if len(inner) < 4:
+                            continue
+                        he, hn = mapgeom.enu_xy(f, frame, np.asarray(inner, np.float64))
+                        hr = clean_ring(np.stack([he - x0, hn - y0], 1))
+                        if hr is not None and abs(_area2(hr)) / 2 >= COURTYARD_MIN_M2:
+                            holes_.append(hr if _area2(hr) < 0 else hr[::-1])       # (clockwise: walls face the yard)
+                    if holes_:
+                        at = dict(at, _holes=holes_)
+                at0, mh0 = at, mh
+                for ring in kept:           # (a long one on varied ground: its pieces, each on its own ground)
+                    at, mh = at0, mh0
+                    rings.append(ring)
+                    if mh <= 0.5 and roads_xy and (road_through(ring, roads_xy) >= through_m or road_across(ring, roads_xy)):
+                        mh = OVER_ROAD_CLEAR_M
                         h = at.get("height")
                         if h is None or not np.isfinite(h) or h < mh + 3.0:
-                            at = dict(at, height=mh + 3.0)
-                if mh <= 0.5 and garages_xy and _covers_garage(ring, garages_xy):
-                    at = dict(at, garage=True)
-                on = _on_support(ring, supports)
-                if on is not None:              # a bridge's own: no flats' windows (Tower Bridge's towers, the user 2026-10-18)
-                    fm_ = str(at.get("facade_material") or "").lower()
-                    at = dict(at, bridge_part=on) if fm_ in STEEL_MATERIALS else dict(at, bridge_masonry=fm_)
-                if is_ml:
-                    at = dict(at, ml=True)          # (_ml_steep once its ground is known)
-                elif on is None and mh <= 0.5 and (ship_parts is not None or ships.is_ship(
-                        ring, at, lambda: ships.on_water(ring.mean(0), water_xy))):     # (the water test asked last)
-                    at = dict(at, ship=True, ship_parts=ship_parts)
-                attrs.append(at)
-                looks.append(None)
-                mins.append(mh)
+                            at = dict(at, height=mh + 3.0)      # keeps its top; at least a slab's worth over the clearance
+                    if mh < OVER_TUNNEL_CLEAR_M and tunnels_xy and road_through(ring, tunnels_xy) >= TUNNEL_THROUGH_M \
+                            and not (deck_lines and road_through(ring, deck_lines) >= TUNNEL_THROUGH_M):
+                        # over a tunnel: its floor OVER_TUNNEL_CLEAR_M over the road at the mouth near it (the lowest ground
+                        # along the tunnel's line round it), from its own lowest ground (base_z); none where its ground is
+                        # that high already (a house on the hill over the tube: Wabash's floated ~10 m, 2026-10-17). Over
+                        # the covered ones only: an open one (a building passage) is the street's, the building stands
+                        # beside its way (road_clearance's passages)
+                        if tun_covered is None:
+                            tun_open = _open_tunnels(frame, tunnels_xy, x0, y0, elev)
+                            tun_covered = [ln for ln, o in zip(tunnels_xy, tun_open) if not o]
+                            for ln, hf, o in zip(tunnels_xy, tunnels_xy.half or [ROAD_PASSAGE_W / 2] * len(tunnels_xy),
+                                                 tun_open):
+                                if o and len(ln) >= 2:
+                                    ln = np.asarray(ln, np.float64)
+                                    tun_passages[0].append(np.concatenate([ln[:-1], ln[1:]], 1))
+                                    tun_passages[1].append(np.full(len(ln) - 1, float(hf)))
+                        lift = 0.0
+                        if tun_covered and road_through(ring, tun_covered) >= TUNNEL_THROUGH_M:
+                            lift = _portal_lift(frame, ring, x0, y0, tun_covered, elev)
+                        if lift > 0.5:
+                            mh = lift
+                            at = dict(at, portal=True)
+                            h = at.get("height")
+                            if h is None or not np.isfinite(h) or h < mh + 3.0:
+                                at = dict(at, height=mh + 3.0)
+                    if mh <= 0.5 and garages_xy and _covers_garage(ring, garages_xy):
+                        at = dict(at, garage=True)
+                    on = _on_support(ring, supports)
+                    if on is not None:              # a bridge's own: no flats' windows (Tower Bridge's towers, the user 2026-10-18)
+                        fm_ = str(at.get("facade_material") or "").lower()
+                        at = dict(at, bridge_part=on) if fm_ in STEEL_MATERIALS else dict(at, bridge_masonry=fm_)
+                    if is_ml:
+                        at = dict(at, ml=True)          # (_ml_steep once its ground is known)
+                    elif on is None and mh <= 0.5 and (ship_parts is not None or ships.is_ship(
+                            ring, at, lambda: ships.on_water(ring.mean(0), water_xy))):     # (the water test asked last)
+                        at = dict(at, ship=True, ship_parts=ship_parts)
+                    attrs.append(at)
+                    looks.append(None)
+                    mins.append(mh)
     if not rings:
         return []
     # a quay structure alongside a moored ship: a low deck (its scanned height is the ship's flank). The ship may be
@@ -5947,7 +5978,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         spec.tank = ((mh <= 0.5 and look is None) or top_part) and water_tank(
             spec, clat, clon, abs(_area2(ring)) / 2, era(at.get("_year")),
             floors=int(round(float(top_b) / FLOOR_M)) if top_part else None)
-        if at.get("_holes") and ((spec.roof == "flat" and not spec.hf) or spec.skel) and spec.cls not in CANOPY_CLASSES \
+        if at.get("_holes") and spec.cls not in CANOPY_CLASSES \
                 and not spec.deck and not spec.fr_house and spec.cls != landmarks.LANDMARK:
             spec.holes = at["_holes"]
         spec.portal = bool(at.get("portal"))

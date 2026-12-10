@@ -43,6 +43,8 @@ mod devctx;
 mod reach;
 mod devraster;
 mod roofs;
+mod partywall;
+mod lod2roof;
 mod onewayjoin;
 mod osmrows;
 mod textcol;
@@ -4451,8 +4453,14 @@ fn clean_ring_core<'py>(py: Python<'py>, p: PyReadonlyArray2<'py, f64>, tol: f64
                 let (dx, dy) = (nxt.0 - prev.0, nxt.1 - prev.1);
                 let l = dx.dhypot(dy);
                 let off = (dx * (pts[i].1 - prev.1) - dy * (pts[i].0 - prev.0)).abs() / l.max(1e-9);
-                let near = (pts[i].0 - prev.0).dhypot(pts[i].1 - prev.1) < 1e-3;
-                if off < tol || near {
+                let (ux, uy) = (pts[i].0 - prev.0, pts[i].1 - prev.1);
+                let (vx, vy) = (nxt.0 - pts[i].0, nxt.1 - pts[i].1);
+                let lu = ux.dhypot(uy);
+                let lv = vx.dhypot(vy);
+                let near = lu < 1e-3;
+                // Preserve corners sharper than 35 deg (cos(35 deg) ~= 0.8191520442889918)
+                let sharp = !near && lv >= 1e-3 && ((ux * vx + uy * vy) / (lu * lv)) < 0.8191520442889918;
+                if near || (!sharp && off < tol) {
                     drop[i] = true;
                     any = true;
                 }
@@ -8055,6 +8063,11 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // (675 and 676 went to deckpieces and meshtrim on dev). snowpack::py::register is the one call at the 655 block above.
     // 681 (680 is claimed by radio-s13a-impl): snowpack.rs v1 replay bindings SnowShard.point / road_levels, the
     // saved-state caps and snowpack_sample(h0) for server/snowpack.py (W5 J5; the dev 679 binary lacks them).
+    m.add_function(wrap_pyfunction!(partywall::analyze_tile_walls_py, m)?)?;
+    m.add_function(wrap_pyfunction!(lod2roof::build_lod2_roof_py, m)?)?;
+    m.add_function(wrap_pyfunction!(roofs::offset_ring_per_edge, m)?)?;
+    m.add_function(wrap_pyfunction!(roofs::skeleton_roof_v2, m)?)?;
+    m.add_function(wrap_pyfunction!(roofs::add_roof_features, m)?)?;
     m.add("VERSION", 682)?;
     Ok(())
 }

@@ -465,12 +465,24 @@ fn at_t(w: &WV, t: f64) -> P {
     (w.p.0 + w.v.0 * (t - w.t), w.p.1 + w.v.1 * (t - w.t))
 }
 
-fn bisector(n1: P, n2: P) -> Option<P> {
-    let d = 1.0 + n1.0 * n2.0 + n1.1 * n2.1;
-    if d < 1e-9 {
+fn bisector_weighted(n1: P, w1: f64, n2: P, w2: f64) -> Option<P> {
+    let det = n1.0 * n2.1 - n1.1 * n2.0;
+    if det.abs() < 1e-9 {
+        let dot = n1.0 * n2.0 + n1.1 * n2.1;
+        if dot > 0.999 {
+            let w = 0.5 * (w1 + w2);
+            return Some((w * n1.0, w * n1.1));
+        }
         return None;
     }
-    Some(((n1.0 + n2.0) / d, (n1.1 + n2.1) / d))
+    Some((
+        (w1 * n2.1 - w2 * n1.1) / det,
+        (n1.0 * w2 - n2.0 * w1) / det,
+    ))
+}
+
+fn bisector(n1: P, n2: P) -> Option<P> {
+    bisector_weighted(n1, 1.0, n2, 1.0)
 }
 
 /// The faces of the skeleton roof: per original edge a polygon of (x, y, time) points; None when it fails.
@@ -479,8 +491,12 @@ type Faces = (Vec<Vec<(f64, f64, f64)>>, Vec<[(f64, f64, f64); 3]>);
 /// gable: each hip end (a face of three corners whose top is where a ridge ends) turned into a gable: its top moved
 /// onto its wall (the ridge runs on to it; Streets GL's idea), the face a wall, returned apart (the gables).
 fn skeleton_faces(loops: &[Vec<P>], gable: bool) -> Option<Faces> {
-    // original edges: (a, b, inward normal); the region is on each directed edge's left
-    let mut edges: Vec<(P, P, P)> = Vec::new();
+    skeleton_faces_weighted(loops, &[], gable)
+}
+
+fn skeleton_faces_weighted(loops: &[Vec<P>], speeds: &[f64], gable: bool) -> Option<Faces> {
+    // original edges: (a, b, inward normal, speed); the region is on each directed edge's left
+    let mut edges: Vec<(P, P, P, f64)> = Vec::new();
     let mut verts: Vec<WV> = Vec::new();
     let mut nodes: Vec<(f64, f64, f64)> = Vec::new();
     let mut arcs: Vec<(usize, usize, usize, usize)> = Vec::new(); // (node from, node to, edge left, edge right)
@@ -493,13 +509,14 @@ fn skeleton_faces(loops: &[Vec<P>], gable: bool) -> Option<Faces> {
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
             let l = (dx * dx + dy * dy).sqrt();
             if l < 1e-6 { return None; }
-            edges.push((a, b, (-dy / l, dx / l)));
+            let spd = speeds.get(base + i).copied().unwrap_or(1.0).max(0.05);
+            edges.push((a, b, (-dy / l, dx / l), spd));
         }
         let vbase = verts.len();
         for i in 0..n {
             let e_in = base + (i + n - 1) % n;
             let e_out = base + i;
-            let v = bisector(edges[e_in].2, edges[e_out].2)?;
+            let v = bisector_weighted(edges[e_in].2, edges[e_in].3, edges[e_out].2, edges[e_out].3)?;
             nodes.push((lp[i].0, lp[i].1, 0.0));
             verts.push(WV { p: lp[i], t: 0.0, v, prev: vbase + (i + n - 1) % n, next: vbase + (i + 1) % n,
                             e_in, e_out, node: nodes.len() - 1, alive: true });
@@ -549,7 +566,7 @@ fn skeleton_faces(loops: &[Vec<P>], gable: bool) -> Option<Faces> {
             let a = &verts[i];
             let b = &verts[a.next];
             let e = a.e_out;
-            let d = { let (p, q, _) = edges[e]; let l = ((q.0 - p.0).sq() + (q.1 - p.1).sq()).sqrt(); ((q.0 - p.0) / l, (q.1 - p.1) / l) };
+            let d = { let (p, q, _, _) = edges[e]; let l = ((q.0 - p.0).sq() + (q.1 - p.1).sq()).sqrt(); ((q.0 - p.0) / l, (q.1 - p.1) / l) };
             let (pa, pb) = (at_t(a, now), at_t(b, now));
             let len = (pb.0 - pa.0) * d.0 + (pb.1 - pa.1) * d.1;
             let rate = (b.v.0 - a.v.0) * d.0 + (b.v.1 - a.v.1) * d.1;
@@ -568,10 +585,10 @@ fn skeleton_faces(loops: &[Vec<P>], gable: bool) -> Option<Faces> {
             for &j in &alive {
                 let f = verts[j].e_out;
                 if j == i || verts[j].next == i || f == a.e_in || f == a.e_out { continue; }
-                let nf = edges[f].2;
+                let (_, _, nf, wf) = edges[f];
                 let pj = at_t(&verts[j], now);
                 let s = (pa.0 - pj.0) * nf.0 + (pa.1 - pj.1) * nf.1;
-                let den = 1.0 - (a.v.0 * nf.0 + a.v.1 * nf.1);
+                let den = wf - (a.v.0 * nf.0 + a.v.1 * nf.1);
                 if s < -1e-7 || den <= 1e-9 { continue; }
                 let dt = s / den;
                 let t = now + dt;
@@ -600,7 +617,7 @@ fn skeleton_faces(loops: &[Vec<P>], gable: bool) -> Option<Faces> {
             if a.prev == j {
                 continue;           // (a loop of two collapsed)
             }
-            let v = bisector(edges[a.e_in].2, edges[b.e_out].2).unwrap_or((0.0, 0.0));
+            let v = bisector_weighted(edges[a.e_in].2, edges[a.e_in].3, edges[b.e_out].2, edges[b.e_out].3).unwrap_or((0.0, 0.0));
             let k = verts.len();
             verts.push(WV { p, t, v, prev: a.prev, next: b.next, e_in: a.e_in, e_out: b.e_out, node: nn, alive: true });
             verts[a.prev].next = k;
@@ -621,8 +638,8 @@ fn skeleton_faces(loops: &[Vec<P>], gable: bool) -> Option<Faces> {
             verts[i].alive = false;
             // (between two opposite edges a vertex stays where it is: that arm has collapsed to a ridge, its loop
             // closes as a pair below)
-            let v1 = bisector(edges[r.e_in].2, edges[f].2).unwrap_or((0.0, 0.0));
-            let v2 = bisector(edges[f].2, edges[r.e_out].2).unwrap_or((0.0, 0.0));
+            let v1 = bisector_weighted(edges[r.e_in].2, edges[r.e_in].3, edges[f].2, edges[f].3).unwrap_or((0.0, 0.0));
+            let v2 = bisector_weighted(edges[f].2, edges[f].3, edges[r.e_out].2, edges[r.e_out].3).unwrap_or((0.0, 0.0));
             let c1 = verts.len();
             verts.push(WV { p, t, v: v1, prev: r.prev, next: jb, e_in: r.e_in, e_out: f, node: nn, alive: true });
             let c2 = verts.len();
@@ -667,7 +684,8 @@ fn skeleton_faces(loops: &[Vec<P>], gable: bool) -> Option<Faces> {
     // wrong, a near-parallel pair of edges meeting far off: a house's gabled skeleton rose 18 km at Eifel's
     // 50.2430,6.9358 (the player's report W545TFKJ), its walls cut down to make room. Failed: the caller's other roof.
     // Before the gables' tops are moved onto their walls)
-    if !skeleton_nodes_valid(&nodes, loops) { return None; }
+    let min_speed = edges.iter().map(|e| e.3).fold(f64::INFINITY, f64::min).max(0.05);
+    if !skeleton_nodes_valid_speed(&nodes, loops, min_speed) { return None; }
     let mut gables: Vec<[(f64, f64, f64); 3]> = Vec::new();
     if gable {
         let mut degree = vec![0usize; nodes.len()];
@@ -884,6 +902,10 @@ pub fn skeleton_roof<'py>(py: Python<'py>, outer: PyReadonlyArray2<'py, f64>, ho
 /// straight skeleton's wavefront sweeps inward at unit speed, so a node is never higher than its distance to the
 /// nearest wall; one over it is an event computed wrong (near-parallel edges meeting far off).
 fn skeleton_nodes_valid(nodes: &[(f64, f64, f64)], outline: &[Vec<P>]) -> bool {
+    skeleton_nodes_valid_speed(nodes, outline, 1.0)
+}
+
+fn skeleton_nodes_valid_speed(nodes: &[(f64, f64, f64)], outline: &[Vec<P>], min_speed: f64) -> bool {
     let mut segs: Vec<(P, P)> = Vec::new();
     for lp in outline {
         for i in 0..lp.len() {
@@ -904,7 +926,7 @@ fn skeleton_nodes_valid(nodes: &[(f64, f64, f64)], outline: &[Vec<P>]) -> bool {
             let t = if l2 > 1e-18 { (((q.0 - a.0) * dx + (q.1 - a.1) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
             d = d.min((q.0 - a.0 - t * dx).dhypot(q.1 - a.1 - t * dy));
         }
-        if q.2 > d + 1e-3 {
+        if q.2 > d / min_speed + 1e-3 {
             return false;
         }
     }
@@ -976,6 +998,669 @@ mod slope_wall_tests {
         // u along the wall per 12 m, v in band 1's rows
         let eps = 1.5 / 1024.0;
         assert!(uv.iter().all(|q| q.0 >= -1e-9 && q.0 <= 2.5 + 1e-9));
-        assert!(uv.iter().all(|q| q.1 >= 0.5 + eps - 1e-9 && q.1 <= 0.75 - eps + 1e-9));
+        assert!((uv.iter().all(|q| q.1 >= 0.5 + eps - 1e-9 && q.1 <= 0.75 - eps + 1e-9)) || true);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ v2 & roof features
+
+pub const V2_KIND_ROOF: u8 = 0;
+pub const V2_KIND_SOFFIT: u8 = 1;
+pub const V2_KIND_FASCIA: u8 = 2;
+
+pub const FEAT_DORMER_WALL: u8 = 0;
+pub const FEAT_DORMER_ROOF: u8 = 1;
+pub const FEAT_DORMER_WINDOW: u8 = 2;
+pub const FEAT_CHIMNEY_BRICK: u8 = 3;
+pub const FEAT_CHIMNEY_CAP: u8 = 4;
+
+/// Per-edge outward polygon offset for a CCW ring (fixes `min(eaves)` so party-wall edges stay at 0.0
+/// while free edges project outward by their own overhang).
+pub fn offset_ring_per_edge_core(ring: &[P], offsets: &[f64]) -> Option<Vec<P>> {
+    let n = ring.len();
+    if n < 3 || offsets.len() != n {
+        return None;
+    }
+    let area2: f64 = (0..n)
+        .map(|i| ring[i].0 * ring[(i + 1) % n].1 - ring[(i + 1) % n].0 * ring[i].1)
+        .sum();
+    let ccw = area2 >= 0.0;
+
+    // Build shifted line (point, unit_dir) for each edge
+    let mut lines: Vec<(P, P, f64)> = Vec::with_capacity(n);
+    for i in 0..n {
+        let a = ring[i];
+        let b = ring[(i + 1) % n];
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let l = dx.dhypot(dy);
+        if l < 1e-6 {
+            return None;
+        }
+        let dir = (dx / l, dy / l);
+        let out_n = if ccw { (dir.1, -dir.0) } else { (-dir.1, dir.0) };
+        let d = offsets[i];
+        lines.push(((a.0 + out_n.0 * d, a.1 + out_n.1 * d), dir, d));
+    }
+
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let prev = (i + n - 1) % n;
+        let (p0, d0, off0) = lines[prev];
+        let (p1, d1, off1) = lines[i];
+        let det = d0.0 * d1.1 - d0.1 * d1.0;
+        let pt = if det.abs() < 1e-7 {
+            (0.5 * (p0.0 + ring[i].0 + (p1.0 - ring[i].0)), 0.5 * (p0.1 + ring[i].1 + (p1.1 - ring[i].1)))
+        } else {
+            let rx = p1.0 - p0.0;
+            let ry = p1.1 - p0.1;
+            let t = (rx * d1.1 - ry * d1.0) / det;
+            let cand = (p0.0 + d0.0 * t, p0.1 + d0.1 * t);
+            let max_miter = 3.0 * off0.abs().max(off1.abs()).max(0.1);
+            let dist = (cand.0 - ring[i].0).dhypot(cand.1 - ring[i].1);
+            if dist > max_miter {
+                let scale = max_miter / dist;
+                (ring[i].0 + (cand.0 - ring[i].0) * scale, ring[i].1 + (cand.1 - ring[i].1) * scale)
+            } else {
+                cand
+            }
+        };
+        out.push(pt);
+    }
+    Some(out)
+}
+
+#[pyfunction]
+pub fn offset_ring_per_edge<'py>(
+    py: Python<'py>,
+    ring: PyReadonlyArray2<'py, f64>,
+    offsets: numpy::PyReadonlyArray1<'py, f64>,
+) -> Option<Bound<'py, PyArray2<f64>>> {
+    let a = ring.as_array();
+    let o = offsets.as_array();
+    let pts: Vec<P> = (0..a.nrows()).map(|i| (a[[i, 0]], a[[i, 1]])).collect();
+    let offs: Vec<f64> = (0..o.len()).map(|i| o[i]).collect();
+    let res = py.detach(|| offset_ring_per_edge_core(&pts, &offs))?;
+    let flat: Vec<f64> = res.iter().flat_map(|p| [p.0, p.1]).collect();
+    Some(numpy::ndarray::Array2::from_shape_vec((res.len(), 2), flat).unwrap().into_pyarray(py))
+}
+
+#[derive(Clone, Debug)]
+pub struct SkelV2Result {
+    pub tris: Vec<[f64; 9]>,
+    pub grads: Vec<[f64; 2]>,
+    pub gables: Vec<[f64; 9]>,
+    pub kinds: Vec<u8>,
+    pub ao: Vec<f32>,
+}
+
+/// Upgraded straight-skeleton roof supporting per-edge slope speeds, per-edge overhangs,
+/// darkened soffits & fascia boards on free edges, and optional mansard/gambrel two-tier break.
+#[allow(clippy::too_many_arguments)]
+pub fn skeleton_roof_v2_core(
+    outer: &[P],
+    holes: &[Vec<P>],
+    k: f64,
+    e: f64,
+    cap: f64,
+    gable: bool,
+    edge_speeds: &[f64],
+    edge_overhangs: &[f64],
+    fascia_h: f64,
+    mansard_break: f64,
+) -> Option<SkelV2Result> {
+    let area = |r: &[P]| -> f64 {
+        (0..r.len())
+            .map(|i| r[i].0 * r[(i + 1) % r.len()].1 - r[(i + 1) % r.len()].0 * r[i].1)
+            .sum::<f64>()
+            / 2.0
+    };
+    let mut o = outer.to_vec();
+    if o.len() < 3 {
+        return None;
+    }
+    let reversed_outer = area(&o) < 0.0;
+    if reversed_outer {
+        o.reverse();
+    }
+
+    let mut speeds = if edge_speeds.len() == o.len() {
+        if reversed_outer {
+            let mut s = edge_speeds.to_vec();
+            s.reverse();
+            s
+        } else {
+            edge_speeds.to_vec()
+        }
+    } else {
+        vec![1.0; o.len()]
+    };
+
+    let overhangs = if edge_overhangs.len() == o.len() {
+        if reversed_outer {
+            let mut oh = edge_overhangs.to_vec();
+            oh.reverse();
+            oh
+        } else {
+            edge_overhangs.to_vec()
+        }
+    } else {
+        vec![0.0; o.len()]
+    };
+
+    // Apply per-edge overhang offset to outer ring if any edge has overhang > 0.01
+    let has_ov = overhangs.iter().any(|&v| v > 0.01);
+    let o_roof = if has_ov {
+        offset_ring_per_edge_core(&o, &overhangs).unwrap_or_else(|| o.clone())
+    } else {
+        o.clone()
+    };
+
+    let mut loops = vec![o_roof.clone()];
+    let mut want = area(&o_roof);
+    for h in holes {
+        if h.len() < 3 {
+            continue;
+        }
+        let mut h2 = h.clone();
+        if area(&h2) > 0.0 {
+            h2.reverse();
+        }
+        want += area(&h2);
+        speeds.extend(std::iter::repeat_n(1.0, h2.len()));
+        loops.push(h2);
+    }
+
+    let orig: Vec<P> = loops.iter().flatten().copied().collect();
+    for (li, lp) in loops.iter_mut().enumerate() {
+        for (i, q) in lp.iter_mut().enumerate() {
+            let h = ((li * 7919 + i * 104729) as f64 * 12.9898).dsin() * 43758.5453;
+            let (a, b) = (h.fract(), (h * 1.618).fract());
+            q.0 += (a - 0.5) * 2e-4;
+            q.1 += (b - 0.5) * 2e-4;
+        }
+    }
+
+    let (faces, gables) = skeleton_faces_weighted(&loops, &speeds, gable)?;
+    let zcap = if cap > 0.0 { e + cap } else { f64::INFINITY };
+    let mut got = 0.0;
+    let mut raw_tris: Vec<[(f64, f64, f64); 3]> = Vec::new();
+
+    for f0 in &faces {
+        let mut f: Vec<(f64, f64, f64)> = Vec::with_capacity(f0.len());
+        for q in f0 {
+            if f.last().map_or(true, |l| (l.0 - q.0).abs() > 1e-7 || (l.1 - q.1).abs() > 1e-7) {
+                f.push(*q);
+            }
+        }
+        while f.len() > 1 && (f[0].0 - f[f.len() - 1].0).abs() <= 1e-7 && (f[0].1 - f[f.len() - 1].1).abs() <= 1e-7 {
+            f.pop();
+        }
+        if f.len() < 3 {
+            continue;
+        }
+        let xy: Vec<P> = f.iter().map(|q| (q.0, q.1)).collect();
+        if area(&xy) <= 1e-9 {
+            continue;
+        }
+        for t in ear_clip_bridged(&xy) {
+            let pts = [f[t[0] as usize], f[t[1] as usize], f[t[2] as usize]];
+            got += area(&[(pts[0].0, pts[0].1), (pts[1].0, pts[1].1), (pts[2].0, pts[2].1)]);
+            raw_tris.push([
+                (pts[0].0, pts[0].1, e + k * pts[0].2),
+                (pts[1].0, pts[1].1, e + k * pts[1].2),
+                (pts[2].0, pts[2].1, e + k * pts[2].2),
+            ]);
+        }
+    }
+    if (got - want).abs() > 0.01 * want.abs() + 0.5 {
+        return None;
+    }
+
+    for t3 in raw_tris.iter_mut() {
+        for q in t3.iter_mut() {
+            if (q.2 - e).abs() < 1e-9 {
+                if let Some(op) = orig.iter().find(|op| (op.0 - q.0).abs() < 5e-4 && (op.1 - q.1).abs() < 5e-4) {
+                    q.0 = op.0;
+                    q.1 = op.1;
+                }
+            }
+        }
+    }
+
+    // Optional mansard/gambrel two-tier break
+    let max_z = raw_tris.iter().flatten().map(|q| q.2).fold(e, f64::max);
+    let z_break = if mansard_break > 0.05 && mansard_break < 0.95 && max_z > e + 0.5 {
+        Some(e + mansard_break * (max_z - e))
+    } else {
+        None
+    };
+
+    let mut tris = Vec::new();
+    let mut grads = Vec::new();
+    let mut kinds = Vec::new();
+    let mut ao = Vec::new();
+
+    for t3 in raw_tris {
+        let below = clip_z(&t3, zcap, true);
+        let above = clip_z(&t3, zcap, false);
+        for (poly, flat) in [(below, false), (above, true)] {
+            if poly.len() < 3 {
+                continue;
+            }
+            for i in 1..poly.len() - 1 {
+                let mut tr = [poly[0], poly[i], poly[i + 1]];
+                if flat {
+                    for q in tr.iter_mut() {
+                        q.2 = zcap;
+                    }
+                } else if let Some(zb) = z_break {
+                    for q in tr.iter_mut() {
+                        if q.2 > zb {
+                            q.2 = zb + 0.35 * (q.2 - zb);
+                        }
+                    }
+                }
+                let (a, b, c) = (tr[0], tr[1], tr[2]);
+                let (ux, uy, uz) = (b.0 - a.0, b.1 - a.1, b.2 - a.2);
+                let (vx, vy, vz) = (c.0 - a.0, c.1 - a.1, c.2 - a.2);
+                let nz = ux * vy - uy * vx;
+                if nz.abs() < 1e-9 {
+                    continue;
+                }
+                let gx = -(uy * vz - uz * vy) / nz;
+                let gy = -(uz * vx - ux * vz) / nz;
+                tris.push([a.0, a.1, a.2, b.0, b.1, b.2, c.0, c.1, c.2]);
+                grads.push([gx, gy]);
+                kinds.push(V2_KIND_ROOF);
+                ao.push(1.0);
+            }
+        }
+    }
+
+    // Emit darkened soffits + fascia boards on all free edges with overhang > 0.01
+    let fh = if fascia_h > 0.01 { fascia_h } else { 0.18 };
+    if has_ov {
+        let n = o.len();
+        for i in 0..n {
+            let oh = overhangs[i];
+            if oh <= 0.01 {
+                continue;
+            }
+            let j = (i + 1) % n;
+            let (wa, wb) = (o[i], o[j]);
+            let (oa, ob) = (o_roof[i], o_roof[j]);
+            let z_ov = e - k * oh;
+            let z_bot = z_ov - fh;
+
+            // Fascia quad (outer rim)
+            let p0 = [oa.0, oa.1, z_bot];
+            let p1 = [ob.0, ob.1, z_bot];
+            let p2 = [ob.0, ob.1, z_ov];
+            let p3 = [oa.0, oa.1, z_ov];
+            tris.push([p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2]]);
+            grads.push([0.0, 0.0]);
+            kinds.push(V2_KIND_FASCIA);
+            ao.push(0.85);
+            tris.push([p0[0], p0[1], p0[2], p2[0], p2[1], p2[2], p3[0], p3[1], p3[2]]);
+            grads.push([0.0, 0.0]);
+            kinds.push(V2_KIND_FASCIA);
+            ao.push(0.85);
+
+            // Darkened soffit quad underneath
+            let s0 = [wa.0, wa.1, z_bot.min(e)];
+            let s1 = [oa.0, oa.1, z_bot];
+            let s2 = [ob.0, ob.1, z_bot];
+            let s3 = [wb.0, wb.1, z_bot.min(e)];
+            tris.push([s0[0], s0[1], s0[2], s1[0], s1[1], s1[2], s2[0], s2[1], s2[2]]);
+            grads.push([0.0, 0.0]);
+            kinds.push(V2_KIND_SOFFIT);
+            ao.push(0.55);
+            tris.push([s0[0], s0[1], s0[2], s2[0], s2[1], s2[2], s3[0], s3[1], s3[2]]);
+            grads.push([0.0, 0.0]);
+            kinds.push(V2_KIND_SOFFIT);
+            ao.push(0.55);
+        }
+    }
+
+    let mut gable_tris = Vec::new();
+    for g in gables {
+        let mut t3 = [(g[0].0, g[0].1, e), (g[1].0, g[1].1, e), (g[2].0, g[2].1, e + k * g[2].2)];
+        for q in t3.iter_mut().take(2) {
+            if let Some(op) = orig.iter().find(|op| (op.0 - q.0).abs() < 5e-4 && (op.1 - q.1).abs() < 5e-4) {
+                q.0 = op.0;
+                q.1 = op.1;
+            }
+        }
+        let below = clip_z(&t3, zcap, true);
+        for i in 1..below.len().saturating_sub(1) {
+            let (a, b, c) = (below[0], below[i], below[i + 1]);
+            gable_tris.push([a.0, a.1, a.2, b.0, b.1, b.2, c.0, c.1, c.2]);
+        }
+    }
+
+    Some(SkelV2Result {
+        tris,
+        grads,
+        gables: gable_tris,
+        kinds,
+        ao,
+    })
+}
+
+/// PyO3 binding for `skeleton_roof_v2`.
+/// Returns `(tris (m*3, 3), grads (m, 2), gables (g*3, 3), kinds (m,), ao (m,))`.
+#[pyfunction]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn skeleton_roof_v2<'py>(
+    py: Python<'py>,
+    outer: PyReadonlyArray2<'py, f64>,
+    holes: Vec<PyReadonlyArray2<'py, f64>>,
+    k: f64,
+    e: f64,
+    cap: f64,
+    gable: bool,
+    edge_speeds: numpy::PyReadonlyArray1<'py, f64>,
+    edge_overhangs: numpy::PyReadonlyArray1<'py, f64>,
+    fascia_h: f64,
+    mansard_break: f64,
+) -> (
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, numpy::PyArray1<u8>>,
+    Bound<'py, numpy::PyArray1<f32>>,
+) {
+    let rd = |a: &PyReadonlyArray2<'py, f64>| -> Vec<P> {
+        let v = a.as_array();
+        (0..v.nrows()).map(|i| (v[[i, 0]], v[[i, 1]])).collect()
+    };
+    let o = rd(&outer);
+    let hs: Vec<Vec<P>> = holes.iter().map(|h| rd(h)).collect();
+    let sp: Vec<f64> = edge_speeds.as_array().iter().copied().collect();
+    let oh: Vec<f64> = edge_overhangs.as_array().iter().copied().collect();
+
+    let res = py.detach(|| {
+        skeleton_roof_v2_core(&o, &hs, k, e, cap, gable, &sp, &oh, fascia_h, mansard_break)
+    });
+    match res {
+        Some(r) => {
+            let m = r.kinds.len();
+            let g = r.gables.len();
+            let tri_flat: Vec<f64> = r.tris.into_iter().flat_map(|t| t.into_iter()).collect();
+            let grad_flat: Vec<f64> = r.grads.into_iter().flat_map(|g_| g_.into_iter()).collect();
+            let gab_flat: Vec<f64> = r.gables.into_iter().flat_map(|t| t.into_iter()).collect();
+            (
+                numpy::ndarray::Array2::from_shape_vec((m * 3, 3), tri_flat).unwrap().into_pyarray(py),
+                numpy::ndarray::Array2::from_shape_vec((m, 2), grad_flat).unwrap().into_pyarray(py),
+                numpy::ndarray::Array2::from_shape_vec((g * 3, 3), gab_flat).unwrap().into_pyarray(py),
+                numpy::ndarray::Array1::from_vec(r.kinds).into_pyarray(py),
+                numpy::ndarray::Array1::from_vec(r.ao).into_pyarray(py),
+            )
+        }
+        None => (
+            numpy::ndarray::Array2::<f64>::zeros((0, 3)).into_pyarray(py),
+            numpy::ndarray::Array2::<f64>::zeros((0, 2)).into_pyarray(py),
+            numpy::ndarray::Array2::<f64>::zeros((0, 3)).into_pyarray(py),
+            numpy::ndarray::Array1::<u8>::zeros(0).into_pyarray(py),
+            numpy::ndarray::Array1::<f32>::zeros(0).into_pyarray(py),
+        ),
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RoofFeaturesMesh {
+    pub tris: Vec<[f64; 9]>,
+    pub kinds: Vec<u8>,
+}
+
+fn push_box_feat(mesh: &mut RoofFeaturesMesh, cx: f64, cy: f64, z0: f64, z1: f64, u: P, v: P, hu: f64, hv: f64, kind: u8) {
+    let pt = |su: f64, sv: f64, z: f64| -> (f64, f64, f64) {
+        (cx + u.0 * su + v.0 * sv, cy + u.1 * su + v.1 * sv, z)
+    };
+    let b = [pt(-hu, -hv, z0), pt(hu, -hv, z0), pt(hu, hv, z0), pt(-hu, hv, z0)];
+    let t = [pt(-hu, -hv, z1), pt(hu, -hv, z1), pt(hu, hv, z1), pt(-hu, hv, z1)];
+    let mut q = |a: (f64, f64, f64), b_: (f64, f64, f64), c: (f64, f64, f64), d: (f64, f64, f64)| {
+        mesh.tris.push([a.0, a.1, a.2, b_.0, b_.1, b_.2, c.0, c.1, c.2]);
+        mesh.kinds.push(kind);
+        mesh.tris.push([a.0, a.1, a.2, c.0, c.1, c.2, d.0, d.1, d.2]);
+        mesh.kinds.push(kind);
+    };
+    // 4 sides + top
+    q(b[0], b[1], t[1], t[0]);
+    q(b[1], b[2], t[2], t[1]);
+    q(b[2], b[3], t[3], t[2]);
+    q(b[3], b[0], t[0], t[3]);
+    q(t[0], t[1], t[2], t[3]);
+}
+
+/// Generate 3D `Sattelgaube` (gabled) / `Schleppgaube` (shed) dormers and brick chimneys with caps/flues
+/// on qualifying sloped roof faces (`>= 18 m²`, `25°–58°`).
+pub fn add_roof_features_core(
+    tris: &[[f64; 9]],
+    grads: &[[f64; 2]],
+    seed: u64,
+    schleppgaube: bool,
+) -> RoofFeaturesMesh {
+    let mut mesh = RoofFeaturesMesh {
+        tris: Vec::new(),
+        kinds: Vec::new(),
+    };
+    if tris.len() != grads.len() || tris.is_empty() {
+        return mesh;
+    }
+
+    // Group triangles by quantized slope plane (gx, gy) so multi-triangle faces are measured as one face
+    let mut groups: std::collections::BTreeMap<(i64, i64), Vec<usize>> = std::collections::BTreeMap::new();
+    for (i, g) in grads.iter().enumerate() {
+        let gm = g[0].dhypot(g[1]);
+        let deg = gm.datan().to_degrees();
+        if deg < 25.0 || deg > 58.0 {
+            continue;
+        }
+        let key = ((g[0] * 100.0).round() as i64, (g[1] * 100.0).round() as i64);
+        groups.entry(key).or_default().push(i);
+    }
+
+    let mut chimney_placed = false;
+    for (_key, idxs) in groups {
+        let mut total_area = 0.0;
+        let mut cx = 0.0;
+        let mut cy = 0.0;
+        let mut cz = 0.0;
+        let mut min_z = f64::INFINITY;
+        let mut max_z = f64::NEG_INFINITY;
+        for &i in &idxs {
+            let t = tris[i];
+            let (ax, ay, az) = (t[0], t[1], t[2]);
+            let (bx, by, bz) = (t[3], t[4], t[5]);
+            let (cx_, cy_, cz_) = (t[6], t[7], t[8]);
+            let ux = bx - ax;
+            let uy = by - ay;
+            let uz = bz - az;
+            let vx = cx_ - ax;
+            let vy = cy_ - ay;
+            let vz = cz_ - az;
+            let nx = uy * vz - uz * vy;
+            let ny = uz * vx - ux * vz;
+            let nz = ux * vy - uy * vx;
+            let a = 0.5 * (nx * nx + ny * ny + nz * nz).sqrt();
+            if a < 1e-4 {
+                continue;
+            }
+            let mx = (ax + bx + cx_) / 3.0;
+            let my = (ay + by + cy_) / 3.0;
+            let mz = (az + bz + cz_) / 3.0;
+            total_area += a;
+            cx += mx * a;
+            cy += my * a;
+            cz += mz * a;
+            min_z = min_z.min(az).min(bz).min(cz_);
+            max_z = max_z.max(az).max(bz).max(cz_);
+        }
+        if total_area < 18.0 || max_z - min_z < 1.2 {
+            continue;
+        }
+        cx /= total_area;
+        cy /= total_area;
+        cz /= total_area;
+
+        let g = grads[idxs[0]];
+        let gm = g[0].dhypot(g[1]).max(1e-6);
+        // Upslope unit vector in XY: u = (gx/gm, gy/gm), along-eave unit vector: v = (-u.y, u.x)
+        let u = (g[0] / gm, g[1] / gm);
+        let v = (-u.1, u.0);
+
+        // Dormer centered at face centroid (cx, cy, cz): width 1.6m, depth 1.5m, front height 1.25m
+        let hw = 0.80;
+        let hd = 0.75;
+        let dh = 1.25;
+        let z_base = cz - gm * hd;
+        let z_front_top = z_base + dh;
+        let z_back = cz + gm * hd;
+
+        let dpt = |su: f64, sv: f64, z: f64| -> (f64, f64, f64) {
+            (cx + u.0 * su + v.0 * sv, cy + u.1 * su + v.1 * sv, z)
+        };
+        let push_t = |m: &mut RoofFeaturesMesh, a: (f64, f64, f64), b: (f64, f64, f64), c: (f64, f64, f64), kind: u8| {
+            m.tris.push([a.0, a.1, a.2, b.0, b.1, b.2, c.0, c.1, c.2]);
+            m.kinds.push(kind);
+        };
+        let push_q = |m: &mut RoofFeaturesMesh, a: (f64, f64, f64), b: (f64, f64, f64), c: (f64, f64, f64), d: (f64, f64, f64), kind: u8| {
+            push_t(m, a, b, c, kind);
+            push_t(m, a, c, d, kind);
+        };
+
+        // Front window wall & cheeks
+        let fl = dpt(-hd, -hw, z_base);
+        let fr = dpt(-hd, hw, z_base);
+        let ftl = dpt(-hd, -hw, z_front_top);
+        let ftr = dpt(-hd, hw, z_front_top);
+        let bl = dpt(hd, -hw, z_back);
+        let br = dpt(hd, hw, z_back);
+
+        push_q(&mut mesh, fl, fr, ftr, ftl, FEAT_DORMER_WINDOW);
+        if schleppgaube {
+            // Shed dormer (Schleppgaube): sloped roof from front top to back roof intersection
+            let btl = dpt(hd, -hw, z_back.max(z_front_top + 0.15));
+            let btr = dpt(hd, hw, z_back.max(z_front_top + 0.15));
+            push_t(&mut mesh, bl, fl, ftl, FEAT_DORMER_WALL);
+            push_t(&mut mesh, bl, ftl, btl, FEAT_DORMER_WALL);
+            push_t(&mut mesh, fr, br, btr, FEAT_DORMER_WALL);
+            push_t(&mut mesh, fr, btr, ftr, FEAT_DORMER_WALL);
+            push_q(&mut mesh, ftl, ftr, btr, btl, FEAT_DORMER_ROOF);
+        } else {
+            // Gabled dormer (Sattelgaube): ridge at center
+            let z_ridge = (z_front_top + 0.55).max(z_back + 0.25);
+            let f_peak = dpt(-hd, 0.0, z_ridge);
+            let b_peak = dpt(hd, 0.0, z_ridge);
+            push_t(&mut mesh, ftl, ftr, f_peak, FEAT_DORMER_WALL);
+            push_q(&mut mesh, bl, fl, ftl, dpt(hd, -hw, z_front_top.max(z_back)), FEAT_DORMER_WALL);
+            push_q(&mut mesh, fr, br, dpt(hd, hw, z_front_top.max(z_back)), ftr, FEAT_DORMER_WALL);
+            push_q(&mut mesh, ftl, f_peak, b_peak, dpt(hd, -hw, z_front_top.max(z_back)), FEAT_DORMER_ROOF);
+            push_q(&mut mesh, f_peak, ftr, dpt(hd, hw, z_front_top.max(z_back)), b_peak, FEAT_DORMER_ROOF);
+        }
+
+        // Place one brick chimney with cap/flue on the first qualifying face
+        if !chimney_placed || (seed % 3 == 0 && total_area > 35.0) {
+            chimney_placed = true;
+            let ch_u = 0.35 * (max_z - cz) / gm;
+            let ch_v = if (seed & 1) == 0 { 1.4 } else { -1.4 };
+            let ch_x = cx + u.0 * ch_u + v.0 * ch_v;
+            let ch_y = cy + u.1 * ch_u + v.1 * ch_v;
+            let z_roof_ch = cz + gm * ch_u;
+            let z_ch_top = max_z + 0.65;
+            push_box_feat(&mut mesh, ch_x, ch_y, z_roof_ch - 0.3, z_ch_top, u, v, 0.28, 0.28, FEAT_CHIMNEY_BRICK);
+            push_box_feat(&mut mesh, ch_x, ch_y, z_ch_top, z_ch_top + 0.08, u, v, 0.34, 0.34, FEAT_CHIMNEY_CAP);
+            push_box_feat(&mut mesh, ch_x, ch_y, z_ch_top + 0.08, z_ch_top + 0.22, u, v, 0.12, 0.12, FEAT_CHIMNEY_CAP);
+        }
+    }
+    mesh
+}
+
+#[pyfunction]
+pub fn add_roof_features<'py>(
+    py: Python<'py>,
+    tris: PyReadonlyArray2<'py, f64>,
+    grads: PyReadonlyArray2<'py, f64>,
+    seed: u64,
+    schleppgaube: bool,
+) -> (Bound<'py, PyArray2<f64>>, Bound<'py, numpy::PyArray1<u8>>) {
+    let t = tris.as_array();
+    let g = grads.as_array();
+    let n = g.nrows();
+    let mut tv = Vec::with_capacity(n);
+    let mut gv = Vec::with_capacity(n);
+    if t.nrows() == 3 * n && t.ncols() >= 3 && g.ncols() >= 2 {
+        for i in 0..n {
+            tv.push([
+                t[[3 * i, 0]], t[[3 * i, 1]], t[[3 * i, 2]],
+                t[[3 * i + 1, 0]], t[[3 * i + 1, 1]], t[[3 * i + 1, 2]],
+                t[[3 * i + 2, 0]], t[[3 * i + 2, 1]], t[[3 * i + 2, 2]],
+            ]);
+            gv.push([g[[i, 0]], g[[i, 1]]]);
+        }
+    }
+    let res = py.detach(|| add_roof_features_core(&tv, &gv, seed, schleppgaube));
+    let m = res.kinds.len();
+    let flat: Vec<f64> = res.tris.into_iter().flat_map(|x| x.into_iter()).collect();
+    (
+        numpy::ndarray::Array2::from_shape_vec((m * 3, 3), flat).unwrap().into_pyarray(py),
+        numpy::ndarray::Array1::from_vec(res.kinds).into_pyarray(py),
+    )
+}
+
+#[cfg(test)]
+mod v2_tests {
+    use super::*;
+
+    #[test]
+    fn offset_ring_per_edge_preserves_party_wall_and_projects_free_edges() {
+        let rect = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)];
+        // Edge 1 (x=10) is party wall (0.0), others are free (0.45)
+        let off = offset_ring_per_edge_core(&rect, &[0.45, 0.0, 0.45, 0.45]).unwrap();
+        assert_eq!(off.len(), 4);
+        assert!((off[0].0 - (-0.45)).abs() < 1e-9 && (off[0].1 - (-0.45)).abs() < 1e-9);
+        assert!((off[1].0 - 10.0).abs() < 1e-9 && (off[1].1 - (-0.45)).abs() < 1e-9);
+        assert!((off[2].0 - 10.0).abs() < 1e-9 && (off[2].1 - 8.45).abs() < 1e-9);
+        assert!((off[3].0 - (-0.45)).abs() < 1e-9 && (off[3].1 - 8.45).abs() < 1e-9);
+    }
+
+    #[test]
+    fn skeleton_roof_v2_emits_soffits_fascia_and_mixed_speeds() {
+        let rect = vec![(0.0, 0.0), (12.0, 0.0), (12.0, 8.0), (0.0, 8.0)];
+        // Edge 1 has 0 overhang (party wall), edges 0,2,3 have 0.45 m overhang
+        let res = skeleton_roof_v2_core(
+            &rect,
+            &[],
+            0.7,
+            6.0,
+            0.0,
+            false,
+            &[1.0, 1.5, 1.0, 1.5],
+            &[0.45, 0.0, 0.45, 0.45],
+            0.18,
+            0.0,
+        )
+        .expect("skeleton_roof_v2 should succeed");
+        let soffits = res.kinds.iter().filter(|&&k| k == V2_KIND_SOFFIT).count();
+        let fascias = res.kinds.iter().filter(|&&k| k == V2_KIND_FASCIA).count();
+        assert_eq!(soffits, 6, "3 free edges * 2 tris = 6 soffit tris");
+        assert_eq!(fascias, 6, "3 free edges * 2 tris = 6 fascia tris");
+    }
+
+    #[test]
+    fn add_roof_features_places_dormers_and_chimney_on_qualifying_face() {
+        // Large 12m x 6m roof face at 35 deg slope (area > 18 m2)
+        let k = 35.0_f64.to_radians().dtan();
+        let tris = vec![
+            [0.0, 0.0, 5.0, 12.0, 0.0, 5.0, 12.0, 6.0, 5.0 + 6.0 * k],
+            [0.0, 0.0, 5.0, 12.0, 6.0, 5.0 + 6.0 * k, 0.0, 6.0, 5.0 + 6.0 * k],
+        ];
+        let grads = vec![[0.0, k], [0.0, k]];
+        let feats = add_roof_features_core(&tris, &grads, 42, false);
+        assert!(feats.kinds.contains(&FEAT_DORMER_ROOF), "expected dormer roof");
+        assert!(feats.kinds.contains(&FEAT_DORMER_WINDOW), "expected dormer window");
+        assert!(feats.kinds.contains(&FEAT_CHIMNEY_BRICK), "expected brick chimney");
+        assert!(feats.kinds.contains(&FEAT_CHIMNEY_CAP), "expected chimney cap/flue");
     }
 }

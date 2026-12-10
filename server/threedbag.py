@@ -126,7 +126,7 @@ def records_from_faces(features):
         if len(ring) < 3:
             continue
         area, cx, cy = _ring_area_centroid([c[:2] for c in ring])
-        by.setdefault(bag, []).append((p, area, cx, cy))
+        by.setdefault(bag, []).append((p, area, cx, cy, ring))
     out = []
     for bag, faces in by.items():
         p0 = faces[0][0]
@@ -136,9 +136,9 @@ def records_from_faces(features):
             continue
         if not math.isfinite(ground):
             continue
-        tot = sum(a for _p, a, _x, _y in faces) or 1.0
-        cx = sum(a * x for _p, a, x, _y in faces) / tot
-        cy = sum(a * y for _p, a, _x, y in faces) / tot
+        tot = sum(a for _p, a, _x, _y, _r in faces) or 1.0
+        cx = sum(a * x for _p, a, x, _y, _r in faces) / tot
+        cy = sum(a * y for _p, a, _x, y, _r in faces) / tot
         tops = [float(p.get("b3_h_max")) for p, *_ in faces if p.get("b3_h_max") is not None]
         nok = p0.get("b3_h_nok")
         ridge = float(nok) if nok is not None else (max(tops) if tops else None)
@@ -147,7 +147,7 @@ def records_from_faces(features):
         height = ridge - ground
         if not 2.0 <= height <= 400.0:
             continue
-        sloped = [(p, a) for p, a, _x, _y in faces
+        sloped = [(p, a) for p, a, _x, _y, _r in faces
                   if p.get("b3_hellingshoek") is not None and float(p["b3_hellingshoek"]) >= SLOPED_DEG
                   and p.get("b3_azimut") is not None]
         sloped_area = sum(a for _p, a in sloped)
@@ -190,9 +190,19 @@ def records_from_faces(features):
             area = float(p0.get("b3_opp_grond")) if p0.get("b3_opp_grond") is not None else tot
         except (TypeError, ValueError):
             area = tot
+        faces_3d = []
+        for p_, _a, _x, _y, ring_ in faces:
+            z_fallback = float(p_.get("b3_h_min") if p_.get("b3_h_min") is not None else ground)
+            poly3d = [
+                [round(float(c[0]) - cx, 3), round(float(c[1]) - cy, 3),
+                 round((float(c[2]) if len(c) >= 3 else z_fallback) - ground, 3)]
+                for c in (ring_[:-1] if len(ring_) > 3 and ring_[0][:2] == ring_[-1][:2] else ring_)
+            ]
+            if len(poly3d) >= 3:
+                faces_3d.append(poly3d)
         out.append({"bag": bag, "lat": lat, "lon": lon, "area": area, "height": height,
                     "roof_height": roof_h if shape != "flat" else 0.0, "roof_shape": shape,
-                    "roof_direction": direction,
+                    "roof_direction": direction, "faces": faces_3d,
                     "year": int(year) if isinstance(year, (int, float)) and math.isfinite(year) else None})
     return out
 
@@ -376,6 +386,8 @@ def apply(at, rec):
             out["roof_height"] = rec["roof_height"]
     if rec.get("year") and not out.get("_year"):
         out["_year"] = rec["year"]      # (its era: buildings.era)
+    if rec.get("faces"):
+        out["_3dbag_faces"] = rec["faces"]
     out["_3dbag"] = True
     return out
 
