@@ -16,7 +16,7 @@ import germany
 
 log = logging.getLogger("earthd.de_enhancer")
 
-PACKAGE_VERSION = 5
+PACKAGE_VERSION = 6
 
 
 def enabled() -> bool:

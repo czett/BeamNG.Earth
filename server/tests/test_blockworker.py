@@ -722,5 +722,87 @@ class FirstCellsTest(unittest.TestCase):
                 self.assertFalse(earthd.sharing_machine())
 
 
+class Phase1ACacheAndGpuTests(unittest.TestCase):
+    def test_town_face_files_captures_town_and_all_de_prefixes(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            vfs = "/temp/beamngEarth/s1"
+            wanted = [
+                "town_sign.png",
+                "de_rf_111.dds",
+                "de_sh_222.dds",
+                "de_shm_333.dds",
+                "de_fp_444.dds",
+                "de_fc_555.dds",
+            ]
+            ignored = ["road_1_0_0.cdae", "de_missing.dds"]
+            for fn in wanted + ["road_1_0_0.cdae"]:
+                Path(d, fn).write_bytes(b"data")
+            tile = {
+                "road": {"shape": f"{vfs}/road_1_0_0.cdae"},
+                "townsigns": {"t": {"texture": f"{vfs}/town_sign.png"}},
+                "deFaces": {
+                    "m1": {"texture": f"{vfs}/de_rf_111.dds"},
+                    "m2": {"texture": f"{vfs}/de_sh_222.dds"},
+                    "m3": {"texture": f"{vfs}/de_shm_333.dds"},
+                    "m4": {"baseColorMap": f"{vfs}/de_fp_444.dds", "normalMap": f"{vfs}/de_fc_555.dds"},
+                    "m5": {"texture": f"{vfs}/de_missing.dds"},
+                },
+            }
+            Path(d, "rg_g17_0_0.json").write_text(json.dumps(tile, separators=(",", ":")), encoding="utf-8")
+            got = blockworker._town_face_files(d, vfs, "rg_g17_0_0.json")
+            self.assertEqual([name for name, _p in got], sorted(wanted))
+            for fn in ignored:
+                self.assertNotIn(fn, [name for name, _p in got])
+
+    def test_bldsky_revisit_keys_include_de_enhancer_cache_parts(self):
+        from unittest import mock
+        import de_enhancer
+        import geotiles
+        import revisit
+
+        munich = (48.137, 11.575)
+        keys_seen = []
+        blockworker._s = SimpleNamespace(cache_dir=tmp_cache(self), md=None)
+
+        def fake_revisit_tile(kind, k, *a, **kw):
+            keys_seen.append((kind, k))
+            return ("/x/bldsky.json", 0)
+
+        with mock.patch.object(blockworker, "_revisit_tile", side_effect=fake_revisit_tile), \
+                mock.patch.object(blockworker, "_md_versions", return_value="v"):
+            with mock.patch.dict(os.environ, {"BNE_DE_STREET_IMMERSION": "off"}):
+                blockworker.skyline_tile(1, munich[0], munich[1], 15, 0, 0, "/tmp/x", "/x")
+            with mock.patch.dict(os.environ, {"BNE_DE_STREET_IMMERSION": "on"}):
+                blockworker.skyline_tile(1, munich[0], munich[1], 15, 0, 0, "/tmp/x", "/x")
+        self.assertEqual(len(keys_seen), 2)
+        self.assertNotEqual(keys_seen[0][1], keys_seen[1][1])
+
+        geo_keys = []
+        gx, gy = geotiles.tile_of(munich[0], munich[1], geotiles.SKY_Z)
+        with mock.patch.object(revisit, "load", side_effect=lambda _c, kind, k: geo_keys.append((kind, k)) or None), \
+                mock.patch.object(blockworker, "_far_geo_build", return_value=None), \
+                mock.patch.object(blockworker, "_md_versions", return_value="v"):
+            with mock.patch.dict(os.environ, {"BNE_DE_STREET_IMMERSION": "off"}):
+                blockworker.far_geo("bldsky", gx, gy, 15, "/tmp/x", "/x")
+            with mock.patch.dict(os.environ, {"BNE_DE_STREET_IMMERSION": "on"}):
+                blockworker.far_geo("bldsky", gx, gy, 15, "/tmp/x", "/x")
+                tile = geotiles.geobox(gx, gy, geotiles.SKY_Z)
+                self.assertTrue(de_enhancer.cache_parts(tile.frame, tile.box))
+        self.assertEqual(len(geo_keys), 2)
+        self.assertNotEqual(geo_keys[0][1], geo_keys[1][1])
+
+    def test_earthd_sets_gpu_owner_before_spawning_pools(self):
+        import inspect
+        import earthd
+        src = inspect.getsource(earthd.main_async)
+        gpu_pos = src.find("fast.gpu_owner()")
+        self.assertNotEqual(gpu_pos, -1, "earthd.main_async must call fast.gpu_owner()")
+        for spawn_token in ("RespawningPool(", "ElasticPool(", "v2_pool("):
+            spawn_pos = src.find(spawn_token)
+            self.assertNotEqual(spawn_pos, -1, spawn_token)
+            self.assertLess(gpu_pos, spawn_pos, f"fast.gpu_owner() must run before {spawn_token}")
+
+
 if __name__ == "__main__":
     unittest.main()

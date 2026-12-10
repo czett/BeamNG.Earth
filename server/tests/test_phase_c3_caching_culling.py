@@ -22,9 +22,40 @@ import roads  # noqa: E402
 
 class TestPhaseC3CachingAndBatching(unittest.TestCase):
     def test_existing_package_api_intact(self):
+        import de_enhancer
         self.assertIsInstance(de_street_enhancer.PACKAGE_VERSION, int)
-        self.assertGreaterEqual(de_street_enhancer.PACKAGE_VERSION, 1)
+        self.assertEqual(de_street_enhancer.PACKAGE_VERSION, 6)
+        self.assertEqual(de_enhancer.PACKAGE_VERSION, de_street_enhancer.PACKAGE_VERSION)
+        self.assertEqual(de_street_enhancer._DTILE_MAGIC, b"BNGE_DTILE_V2\x00")
         self.assertTrue(callable(de_street_enhancer.enabled))
+
+    def test_tile_disk_cache_v2_zstd_and_v1_rejection(self):
+        import struct
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = os.path.join(tmp, "cache")
+            out_dir = os.path.join(tmp, "out")
+            cache = de_street_enhancer.TileDiskCache(cache_dir)
+            big_json = json.dumps({"roads": [{"id": i, "name": "Hauptstraße"} for i in range(60)]}).encode("utf-8")
+            big_cdae = b"CDAE_REPEATED_BLOCK_" * 200
+            dest = cache.put(4, 9, "zstd_test_hash", {"n": 7}, files={"roads_1_4_9.json": big_json, "road_1_4_9.cdae": big_cdae})
+            disk_size = os.path.getsize(dest)
+            raw_size = len(big_json) + len(big_cdae)
+            self.assertLess(disk_size, raw_size * 0.5, f"expected zstd compression ({disk_size} vs {raw_size})")
+            with open(dest, "rb") as fh:
+                self.assertEqual(fh.read(14), b"BNGE_DTILE_V2\x00")
+
+            hit = cache.get(4, 9, "zstd_test_hash", out_dir=out_dir)
+            self.assertEqual(hit, {"n": 7})
+            with open(os.path.join(out_dir, "road_1_4_9.cdae"), "rb") as fh:
+                self.assertEqual(fh.read(), big_cdae)
+
+            # Older V1 .dtile envelopes must miss cleanly and never raise
+            v1_path = cache.path_for(5, 10, "v1_legacy_hash")
+            os.makedirs(os.path.dirname(v1_path), exist_ok=True)
+            v1_meta = b'{"n":1}'
+            with open(v1_path, "wb") as fh:
+                fh.write(struct.pack("<14sII", b"BNGE_DTILE_V1\x00", len(v1_meta), 0) + v1_meta)
+            self.assertIsNone(cache.get(5, 10, "v1_legacy_hash"))
 
     def test_tile_disk_cache_hit_speed_and_invalidation(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -107,7 +107,9 @@ def _fake_md(infra=None, land_use=None):
 
 class RestAreasTest(unittest.TestCase):
     def test_package_version_off_switch_and_border_isolation(self):
-        self.assertEqual(de_enhancer.PACKAGE_VERSION, 5)
+        import de_street_enhancer
+        self.assertEqual(de_enhancer.PACKAGE_VERSION, 6)
+        self.assertEqual(de_street_enhancer.PACKAGE_VERSION, 6)
         frame_de = geodesy.EnuFrame(*DORTMUND)
         frame_fr = geodesy.EnuFrame(*PARIS)
         frame_at = geodesy.EnuFrame(*SALZBURG)

@@ -417,6 +417,11 @@ def code_key():
         return _code[0]
 
 
+BLD_GEOM_VERSION = 1        # bump when building mesh geometry/UVs change (revisit.key)
+ORTHO_ROOF_VERSION = 1      # bump when ortho roof texture/projection changes (revisit.key)
+ATLAS_SCHEMA_VERSION = 1    # bump when DE material/atlas schema changes (revisit.key)
+
+
 def _key(kind, code, parts):
     return hashlib.sha1(repr((kind, code, parts)).encode()).hexdigest()
 
@@ -425,10 +430,11 @@ def key(kind, *parts):
     """The cache key of an item: its kind, what it was built from (the anchor's lat/lon, the tile, the settings) and
     the code. In a stale() scope the keys the item had under the older generations are remembered beside it (_alias):
     load / has / locate fall back to them."""
-    k = _key(kind, code_key(), parts)
+    vparts = (*parts, ("v", BLD_GEOM_VERSION, ORTHO_ROOF_VERSION, ATLAS_SCHEMA_VERSION))
+    k = _key(kind, code_key(), vparts)
     ctx = getattr(_tl, "stale", None)
     if ctx is not None and kind in STALE_KINDS:
-        _alias(kind, k, parts, ctx[0])
+        _alias(kind, k, vparts, ctx[0])
     return k
 
 
@@ -1106,7 +1112,7 @@ def swap(text, tokens):
     return text
 
 
-SHAPE_RE = re.compile(r'"(?:shape|texture)":"([^"]+)"')   # (texture: a town sign's face, townsigns.write_face)
+SHAPE_RE = re.compile(r'"(?:shape|texture|baseColorMap|normalMap|roughnessMap|emissiveMap)":"([^"]+)"')   # (texture: a town sign's face / DE material maps)
 
 
 def shapes_in(text, vfs_dir):

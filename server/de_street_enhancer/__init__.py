@@ -18,12 +18,17 @@ import os
 import struct
 import tempfile
 
-PACKAGE_VERSION = 1
+PACKAGE_VERSION = 6
+CACHE_MB = float(os.environ.get("BNE_DE_TILES_MB", "1024"))
 
-_DTILE_MAGIC = b"BNGE_DTILE_V1\x00"
-_HEADER_FMT = "<14sII"  # magic (14), meta_len (4), file_count (4)
+_DTILE_MAGIC = b"BNGE_DTILE_V2\x00"
+_HEADER_FMT = "<14sBI"   # magic (14), codec (1: 0=raw, 1=zstd), raw_len (4)
+_BODY_HDR_FMT = "<II"    # meta_len (4), file_count (4)
 _FILE_NAME_FMT = "<H"
 _FILE_DATA_FMT = "<I"
+_CODEC_RAW = 0
+_CODEC_ZSTD = 1
+_ZSTD_LEVEL = 1
 
 
 def enabled() -> bool:
@@ -88,12 +93,41 @@ def _write_atomic(path: str, data: bytes) -> None:
         raise
 
 
+def _encode_body(raw: bytes) -> tuple[int, bytes]:
+    try:
+        import fast
+
+        if fast._ef is not None and getattr(fast._ef, "VERSION", 0) >= 171:
+            z = fast._ef.zstd_pack(raw, _ZSTD_LEVEL)
+            if len(z) < len(raw):
+                return _CODEC_ZSTD, bytes(z)
+    except Exception:
+        pass
+    return _CODEC_RAW, raw
+
+
+def _decode_body(codec: int, stored: bytes, raw_len: int) -> bytes | None:
+    if codec == _CODEC_RAW:
+        return stored if len(stored) == raw_len else None
+    if codec == _CODEC_ZSTD:
+        try:
+            import fast
+
+            if fast._ef is None or getattr(fast._ef, "VERSION", 0) < 171:
+                return None
+            return bytes(fast._ef.zstd_unpack(stored, raw_len))
+        except Exception:
+            return None
+    return None
+
+
 class TileDiskCache:
     """Deterministic binary disk cache for built road/immersion tiles.
 
     Each entry is stored at `<cache_dir>/<namespace>/<tx>_<ty>_<hash>.dtile`
-    using a flat length-prefixed binary envelope so cache hits unpack and
-    materialize in `< 5 ms` with zero Python/OSM recomputation.
+    using a zstd-compressed length-prefixed binary envelope (`_DTILE_MAGIC`)
+    so cache hits unpack and materialize in `< 5 ms` with zero Python/OSM
+    recomputation.
     """
 
     def __init__(self, cache_dir: str, namespace: str = "de_tiles") -> None:
@@ -127,14 +161,22 @@ class TileDiskCache:
         hdr_size = struct.calcsize(_HEADER_FMT)
         if len(raw) < hdr_size:
             return None
-        magic, meta_len, file_count = struct.unpack_from(_HEADER_FMT, raw, 0)
+        magic, codec, raw_len = struct.unpack_from(_HEADER_FMT, raw, 0)
         if magic != _DTILE_MAGIC:
             return None
-        pos = hdr_size
-        if pos + meta_len > len(raw):
+        payload = _decode_body(codec, raw[hdr_size:], raw_len)
+        if payload is None:
+            return None
+
+        body_hdr_size = struct.calcsize(_BODY_HDR_FMT)
+        if len(payload) < body_hdr_size:
+            return None
+        meta_len, file_count = struct.unpack_from(_BODY_HDR_FMT, payload, 0)
+        pos = body_hdr_size
+        if pos + meta_len > len(payload):
             return None
         try:
-            meta = json.loads(raw[pos : pos + meta_len].decode("utf-8"))
+            meta = json.loads(payload[pos : pos + meta_len].decode("utf-8"))
         except Exception:
             return None
         pos += meta_len
@@ -144,19 +186,19 @@ class TileDiskCache:
             name_hdr = struct.calcsize(_FILE_NAME_FMT)
             data_hdr = struct.calcsize(_FILE_DATA_FMT)
             for _ in range(file_count):
-                if pos + name_hdr > len(raw):
+                if pos + name_hdr > len(payload):
                     return None
-                (name_len,) = struct.unpack_from(_FILE_NAME_FMT, raw, pos)
+                (name_len,) = struct.unpack_from(_FILE_NAME_FMT, payload, pos)
                 pos += name_hdr
-                if pos + name_len + data_hdr > len(raw):
+                if pos + name_len + data_hdr > len(payload):
                     return None
-                rel_name = raw[pos : pos + name_len].decode("utf-8")
+                rel_name = payload[pos : pos + name_len].decode("utf-8")
                 pos += name_len
-                (data_len,) = struct.unpack_from(_FILE_DATA_FMT, raw, pos)
+                (data_len,) = struct.unpack_from(_FILE_DATA_FMT, payload, pos)
                 pos += data_hdr
-                if pos + data_len > len(raw):
+                if pos + data_len > len(payload):
                     return None
-                blob = raw[pos : pos + data_len]
+                blob = payload[pos : pos + data_len]
                 pos += data_len
                 out_name = rel_name
                 if subs:
@@ -167,6 +209,12 @@ class TileDiskCache:
                     blob = _apply_subs(blob, subs)
                 _write_atomic(os.path.join(out_dir, os.path.basename(out_name)), blob)
 
+        try:
+            import cache as cachemod
+
+            cachemod.touch_once(path)
+        except Exception:
+            pass
         return meta
 
     def put(
@@ -180,20 +228,22 @@ class TileDiskCache:
     ) -> str:
         meta_bytes = json.dumps(meta, separators=(",", ":")).encode("utf-8")
         file_items = list((files or {}).items())
-        chunks = [
-            struct.pack(_HEADER_FMT, _DTILE_MAGIC, len(meta_bytes), len(file_items)),
+        body_chunks = [
+            struct.pack(_BODY_HDR_FMT, len(meta_bytes), len(file_items)),
             meta_bytes,
         ]
         for name, data in file_items:
             name_b = str(name).encode("utf-8")
             data_b = bytes(data)
-            chunks.append(struct.pack(_FILE_NAME_FMT, len(name_b)))
-            chunks.append(name_b)
-            chunks.append(struct.pack(_FILE_DATA_FMT, len(data_b)))
-            chunks.append(data_b)
+            body_chunks.append(struct.pack(_FILE_NAME_FMT, len(name_b)))
+            body_chunks.append(name_b)
+            body_chunks.append(struct.pack(_FILE_DATA_FMT, len(data_b)))
+            body_chunks.append(data_b)
 
+        raw_body = b"".join(body_chunks)
+        codec, stored = _encode_body(raw_body)
         dest = self.path_for(tx, ty, content_hash)
-        _write_atomic(dest, b"".join(chunks))
+        _write_atomic(dest, struct.pack(_HEADER_FMT, _DTILE_MAGIC, codec, len(raw_body)) + stored)
         return dest
 
 
@@ -234,6 +284,7 @@ def put_cached_tile(
 
 
 __all__ = [
+    "CACHE_MB",
     "PACKAGE_VERSION",
     "TileDiskCache",
     "bridges_tunnels_de",

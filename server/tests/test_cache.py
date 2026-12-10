@@ -853,6 +853,27 @@ class PruneDirTest(unittest.TestCase):
         cachemod.touch_once(path)
         self.assertEqual(os.path.getmtime(path), 1, "once per process")
 
+    def test_de_tiles_managed_and_pruned_by_prune_own_caches(self):
+        import shutil
+        import de_street_enhancer
+        self.assertIn("de_tiles", cachemod.MANAGED)
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        now = 1_000_000.0
+        for i in range(4):
+            p = put(root, f"de_tiles/0_{i}_abc{i}.dtile", 1000, now - (10000 - i * 100))
+            os.utime(p, (now - 10000 + i * 100, now - 10000 + i * 100))
+        c = cachemod.Cache(root, cap_gb=0.000002, now=lambda: now + 7200, start=False)
+        c.scan()
+        self.assertEqual(c.usage(), (4000, 4))
+        evicted, _ = c.evict()
+        self.assertGreaterEqual(evicted, 2)
+        with mock.patch.object(de_street_enhancer, "CACHE_MB", 0.0015), \
+                mock.patch.object(cachemod.time, "time", return_value=now):
+            earthd.prune_own_caches(root, started=now)
+        remaining = os.listdir(os.path.join(root, "de_tiles"))
+        self.assertLessEqual(len(remaining), 1)
+
 
 class ChangeHookTest(Base):
     """on_change (the map's cache view, covermap.py): called for keys new to the index and keys gone from it, never for

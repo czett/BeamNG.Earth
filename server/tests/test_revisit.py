@@ -221,6 +221,34 @@ class RevisitTest(unittest.TestCase):
         self.assertIn(revisit.code_key(), codes)
         self.assertIn(revisit.format_marker("plans", plancache.plans_format()), codes)
 
+    def test_schema_version_constants_change_revisit_key(self):
+        base = revisit.key("roads", 1, 2)
+        for const in ("BLD_GEOM_VERSION", "ORTHO_ROOF_VERSION", "ATLAS_SCHEMA_VERSION"):
+            val = getattr(revisit, const)
+            self.assertIsInstance(val, int)
+            self.assertGreaterEqual(val, 1)
+            with mock.patch.object(revisit, const, val + 1):
+                self.assertNotEqual(revisit.key("roads", 1, 2), base, const)
+
+    def test_shapes_in_captures_de_pbr_texture_maps(self):
+        vfs = "/temp/beamngEarth/s9"
+        text = json.dumps({
+            "road": {"shape": f"{vfs}/road_9_1_2.cdae"},
+            "deFaces": {
+                "bne_de_rf_1": {
+                    "texture": f"{vfs}/de_rf_1.dds",
+                    "baseColorMap": f"{vfs}/de_fp_1.dds",
+                    "normalMap": f"{vfs}/de_fc_1_n.dds",
+                    "roughnessMap": f"{vfs}/de_shm_1_r.dds",
+                    "emissiveMap": f"{vfs}/de_sh_1_e.dds",
+                }
+            },
+        }, separators=(",", ":"))
+        self.assertEqual(
+            revisit.shapes_in(text, vfs),
+            ["de_fc_1_n.dds", "de_fp_1.dds", "de_rf_1.dds", "de_sh_1_e.dds", "de_shm_1_r.dds", "road_9_1_2.cdae"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

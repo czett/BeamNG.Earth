@@ -2996,8 +2996,8 @@ def town_signs(frame, tx, ty, out_dir, vfs_dir, faces):
 
 
 def _town_face_files(out_dir, vfs_dir, json_name):
-    """[(file name, path)] of the town signs' faces (townsigns.write_face's .png and .dae) a written tile's JSON names:
-    a geotile's content kept in the revisit cache keeps them with it (a later session's folder has none)."""
+    """[(file name, path)] of the town signs' faces and DE texture files (town*, de_rf_*, de_sh_*, de_shm_*, de_fp_*,
+    de_fc_*, etc.) a written tile's JSON names: a geotile's content kept in the revisit cache keeps them with it."""
     import revisit
     try:
         with open(os.path.join(out_dir, json_name), encoding="utf-8") as f:
@@ -3416,13 +3416,15 @@ def skyline_tile(aid, lat, lon, zoom, ux, uy, out_dir, vfs_dir, lamp_region=None
     """earthd.Server.build_sky_tile here (the far buildings' pool): buildings.skyline_tile (from the revisit cache when
     built in this anchor's place before)."""
     import buildings as buildingsmod
+    import de_enhancer
     import revisit
     frame = geodesy.EnuFrame(lat, lon)
-    k = revisit.key("bldsky", round(float(lat), 7), round(float(lon), 7), zoom, ux, uy,
-                    _md_versions(True), lamp_region)
     u = buildingsmod.SKY_UNIT
     sx0, sy0, _, _ = roadsmod_tile_bbox(ux * u, uy * u)
     _, _, sx1, sy1 = roadsmod_tile_bbox(ux * u + u - 1, uy * u + u - 1)
+    k = revisit.key("bldsky", round(float(lat), 7), round(float(lon), 7), zoom, ux, uy,
+                    _md_versions(True), lamp_region,
+                    *de_enhancer.cache_parts(frame, (sx0, sy0, sx1, sy1)))
     return _revisit_tile("bldsky", k, aid, ux, uy, out_dir, vfs_dir, f"bldsky_{aid}_{ux}_{uy}.json",
                          lambda: buildingsmod.skyline_tile(frame, ux, uy, _s.md,
                                                            lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)),
@@ -3673,7 +3675,7 @@ def far_geo(kind, gx, gy, gzoom, out_dir, vfs_dir, lamp_region=None):
     names = far_geo_names(kind, tile.key)
     style = buildingsmod.PACK_STYLE if kind == "bldpack" else "lite"
     de_imm = ()
-    if kind in ("bldfar", "bldpack"):
+    if kind in ("bldfar", "bldsky", "bldpack"):
         import de_enhancer
         de_imm = de_enhancer.cache_parts(tile.frame, tile.box)
     k = revisit.key(kind, "g", tile.key, int(gzoom), _md_versions(kind != "brfar"), lamp_region,

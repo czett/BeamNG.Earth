@@ -13101,6 +13101,7 @@ async def main_async(args, restart=None):
         os.environ[netfetch.SHARED_ENV] = os.path.join(args.cache_dir, "netgate")
     netfetch.SHARED_DIR = os.environ[netfetch.SHARED_ENV]
     log.info("startup: preparing worker processes")
+    fast.gpu_owner()        # (this process alone makes a GPU device; worker pools inherit BNGE_GPU_OWNER)
     block_pools, far_pool, photo_pool = [], None, None
     plancachemod.start_run(args.cache_dir)      # (before the workers: they inherit the run's id)
     if not sharing_machine() and not os.environ.get("BNE_STAGE_SHARE"):
@@ -13603,12 +13604,14 @@ def prune_own_caches(cache_dir, started=None):
             log.info("cache: mapdata-mirror cut back: %d layer files' mirrors removed", n)
     except Exception as e:
         log.warning("cache: mapdata-mirror not cut back: %s", e)
+    import de_street_enhancer
     for sub, mb, match in (("seacarve", seacarvemod.RAW_MB, lambda n: n.endswith(".rawb.npy")),
                            ("seacarve", 0, lambda n: n.endswith(".raw.npy")),  # (whole rasters, before 2026-11-05)
                            (os.path.join("dem", "decoded"), demmod.MIRROR_MB,
                             lambda n: n.endswith((".npy", ".f32z"))),
                            ("peercache", peerworkmod.CACHE_BYTES / 1e6, None),
-                           ("roadwidth", roadwidthmod.STORE_MB, lambda n: n.endswith(".npy"))):
+                           ("roadwidth", roadwidthmod.STORE_MB, lambda n: n.endswith(".npy")),
+                           ("de_tiles", de_street_enhancer.CACHE_MB, lambda n: n.endswith(".dtile"))):
         try:
             n, left = cachemod.prune_dir(os.path.join(cache_dir, sub), mb * 1e6, match=match)
             if n:
