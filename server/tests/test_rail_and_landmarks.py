@@ -168,13 +168,17 @@ class RailAndLandmarksTest(unittest.TestCase):
         )
         md = _FakeMD({"infrastructure": infra_f})
 
-        # Telecom mast planned & baked into red-and-white lattice tower
+        # Telecom mast promoted to trees.lua Forest prop row (not heavy mesh-baked in destreets.cdae)
         plan = rail_and_landmarks.plan_rail_and_landmarks(md, frame, self.BOX, [], _flat_ground, level="medium")
         self.assertEqual(len(plan.telecom_masts), 1)
         self.assertAlmostEqual(plan.telecom_masts[0].height_m, 45.0)
+        mast_rows = [r for r in plan.prop_rows if r[0] == rail_and_landmarks.TELECOM_MAST_GROUP]
+        self.assertEqual(len(mast_rows), 1)
+        self.assertAlmostEqual(mast_rows[0][6], 45.0)
+        self.assertIn(rail_and_landmarks.TELECOM_MAST_GROUP, _trees_lua_groups())
         mb = placement._MeshBuilder(["m0", "m1"], origin=(0.0, 0.0, 0.0))
         rail_and_landmarks.bake(mb, plan, _flat_ground, uv_map={furniture_de.FURNITURE_SWATCH_KEY: (0.0, 0.0, 1.0, 1.0)})
-        self.assertGreater(len(mb.tris), 100)
+        self.assertEqual(len(mb.tris), 0)
 
         # Standalone power=tower node in powerlines.tile_lines places a `pylon` prop row
         props, wires = [], []

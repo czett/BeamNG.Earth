@@ -196,13 +196,14 @@ class TestPhaseD1TownEdge(unittest.TestCase):
             if abs(float(r[2])) >= 29.0:
                 self.assertGreaterEqual(abs(float(r[1])), 5.5)
 
-        self.assertGreater(len(plan.industrial_doors), 0)
-        self.assertTrue(all(d.has_dock for d in plan.industrial_doors))
+        # Industrial doors moved to tile-local landmark_mesh.py (town_edge_de._plan_industrial_doors deleted)
+        self.assertFalse(hasattr(plan, "industrial_doors"))
+        self.assertFalse(hasattr(town_edge_de, "_plan_industrial_doors"))
 
         mb = _FakeMB()
         uv_map = {furniture_de.FURNITURE_SWATCH_KEY: (0.0, 0.0, 1.0, 1.0)}
         town_edge_de.bake(mb, plan, _flat_ground, uv_map=uv_map)
-        self.assertEqual(len(mb.boxes), 3 * len(plan.industrial_doors))
+        self.assertEqual(len(mb.boxes), 0)
 
     def test_glass_banks_and_parcel_lockers_with_supermarket_fallback_and_dedup(self):
         infra = _FakeFeatures(self.frame, [

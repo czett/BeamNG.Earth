@@ -97,17 +97,6 @@ class AllotmentLaubeItem:
 
 
 @dataclass(frozen=True)
-class IndustrialDoorItem:
-    center_xy: np.ndarray       # (2,) ENU
-    d_along: np.ndarray         # (2,) unit vector along wall
-    out_normal: np.ndarray      # (2,) unit outward normal
-    z_bottom: float
-    width_m: float = 3.60
-    height_m: float = 3.80
-    has_dock: bool = True
-
-
-@dataclass(frozen=True)
 class TownEdgeBoxItem:
     kind: str                   # "altglas" | "packstation"
     xy: np.ndarray              # (2,) ENU
@@ -121,7 +110,6 @@ class TownEdgePlan:
     prop_rows: list[list]
     pitches: tuple[SoccerPitchItem, ...] = ()
     lauben: tuple[AllotmentLaubeItem, ...] = ()
-    industrial_doors: tuple[IndustrialDoorItem, ...] = ()
     glass_banks: tuple[TownEdgeBoxItem, ...] = ()
     parcel_lockers: tuple[TownEdgeBoxItem, ...] = ()
 
@@ -131,7 +119,6 @@ class TownEdgePlan:
             self.prop_rows
             or self.pitches
             or self.lauben
-            or self.industrial_doors
             or self.glass_banks
             or self.parcel_lockers
         )
@@ -609,77 +596,6 @@ def _plan_industrial_fence(
         prop_rows.append([CHAINLINK_GROUP, px, py, float(pz) + CHAINLINK_LIFT_M, yaw, 1.0, CHAINLINK_HEIGHT_M, 0.0])
 
 
-def _plan_industrial_doors(
-    items: list | None,
-    frame,
-    industrial_rings: list[np.ndarray],
-    ground,
-) -> list[IndustrialDoorItem]:
-    doors: list[IndustrialDoorItem] = []
-    if not items:
-        return doors
-    for item in items:
-        ring = _building_footprint_xy(item)
-        if ring is None or len(ring) < 3:
-            continue
-        cx = float(ring[:, 0].mean())
-        cy = float(ring[:, 1].mean())
-        if not _in_de_point(frame, cx, cy):
-            continue
-        cls_v, tags = _item_tags(item)
-        bld_t = tags.get("building", "")
-        is_ind_bld = (cls_v in INDUSTRIAL_BUILDING_CLASSES) or (bld_t in INDUSTRIAL_BUILDING_CLASSES)
-        in_ind_zone = any(_point_in_poly(cx, cy, ir) for ir in industrial_rings)
-        if not (is_ind_bld or in_ind_zone):
-            continue
-
-        pts = ring[:-1] if (len(ring) > 3 and np.allclose(ring[0], ring[-1])) else ring
-        if len(pts) < 3:
-            continue
-        x = pts[:, 0]
-        y = pts[:, 1]
-        signed_area2 = float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
-        if signed_area2 < 0:
-            pts = pts[::-1]
-
-        best_len = 0.0
-        best_a = None
-        best_b = None
-        for i in range(len(pts)):
-            a, b = pts[i], pts[(i + 1) % len(pts)]
-            seg_len = float(math.hypot(float(b[0] - a[0]), float(b[1] - a[1])))
-            if seg_len > best_len:
-                best_len = seg_len
-                best_a, best_b = a, b
-
-        if best_a is None or best_len < 7.5:
-            continue
-        dx = float(best_b[0] - best_a[0])
-        dy = float(best_b[1] - best_a[1])
-        d_along = np.array([dx / best_len, dy / best_len], dtype=np.float64)
-        out_normal = np.array([dy / best_len, -dx / best_len], dtype=np.float64)
-
-        n_doors = min(3, max(1, int((best_len - 2.0) // 6.0)))
-        pitch = (best_len - 2.0) / n_doors
-        for k in range(n_doors):
-            s = 1.0 + (k + 0.5) * pitch
-            px = float(best_a[0]) + d_along[0] * s
-            py = float(best_a[1]) + d_along[1] * s
-            pz = _sample_ground_one(ground, px, py)
-            doors.append(
-                IndustrialDoorItem(
-                    center_xy=np.array([px, py], dtype=np.float64),
-                    d_along=d_along,
-                    out_normal=out_normal,
-                    z_bottom=pz,
-                    width_m=3.60,
-                    height_m=3.80,
-                    has_dock=(best_len >= 12.0),
-                )
-            )
-    return doors
-
-
 def plan_town_edge(
     md,
     frame,
@@ -852,13 +768,10 @@ def plan_town_edge(
                 parcel_lockers.append(TownEdgeBoxItem("packstation", cand, cz, along, toward))
                 existing_locker_xy.append(cand)
 
-    industrial_doors = _plan_industrial_doors(items, frame, industrial_rings, ground)
-
     return TownEdgePlan(
         prop_rows=prop_rows,
         pitches=tuple(pitches),
         lauben=tuple(lauben),
-        industrial_doors=tuple(industrial_doors),
         glass_banks=tuple(glass_banks),
         parcel_lockers=tuple(parcel_lockers),
     )
@@ -1040,36 +953,6 @@ def bake(mb, plan: TownEdgePlan, ground, uv_map: dict | None = None, mat_idx: in
             0.42, 0.02, 0.36,
             glass_uv, atlas_mat,
         )
-
-    for door in plan.industrial_doors:
-        ax = np.array([float(door.d_along[0]), float(door.d_along[1]), 0.0], dtype=np.float64)
-        ay = np.array([float(door.out_normal[0]), float(door.out_normal[1]), 0.0], dtype=np.float64)
-        dx, dy = float(door.center_xy[0]), float(door.center_xy[1])
-        dz = _sample_ground_one(ground, dx, dy, door.z_bottom)
-        hw = door.width_m * 0.5
-        hh = door.height_m * 0.5
-        _emit_box(
-            mb,
-            np.array([dx + ay[0] * 0.04, dy + ay[1] * 0.04, dz + hh]),
-            ax, ay, axis_z,
-            hw + 0.12, 0.05, hh + 0.08,
-            steel_uv, atlas_mat,
-        )
-        _emit_box(
-            mb,
-            np.array([dx + ay[0] * 0.07, dy + ay[1] * 0.07, dz + hh]),
-            ax, ay, axis_z,
-            hw, 0.03, hh,
-            conc_uv, atlas_mat,
-        )
-        if door.has_dock:
-            _emit_box(
-                mb,
-                np.array([dx + ay[0] * 0.95, dy + ay[1] * 0.95, dz + 0.06]),
-                ax, ay, axis_z,
-                hw + 0.30, 0.90, 0.08,
-                conc_uv, atlas_mat,
-            )
 
     alt_uvs = (_uv("altglas_w"), _uv("altglas_b"), _uv("altglas_g"))
     for gb in plan.glass_banks:

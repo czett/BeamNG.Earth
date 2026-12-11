@@ -73,10 +73,10 @@ DE_RAIL_GROUPS: dict[str, dict[str, Any]] = {
     },
     TELECOM_MAST_GROUP: {
         "height_m": TELECOM_DEFAULT_HEIGHT_M,
-        "group_max_m": 1500,
+        "group_max_m": 2000,
         "one_spelling": True,
-        "existing_in_trees_lua": False,
-        "description": "Red-and-white steel lattice communication tower (also mesh-baked in bake())",
+        "existing_in_trees_lua": True,
+        "description": "Aviation-red lattice communication tower (trees.lua Forest prop)",
     },
 }
 
@@ -682,9 +682,18 @@ def plan_rail_and_landmarks(
 
     # --- 1. Overhead Catenary Masts (~60 m along electrified railway=rail) ---
     existing_cat_xy: list[tuple[float, float]] = []
+    existing_shelter_xy: list[tuple[float, float]] = []
+    existing_mast_xy: list[tuple[float, float]] = []
     for row in existing_props or ():
-        if row and str(row[0]).startswith("catmast"):
+        if not row:
+            continue
+        grp = str(row[0])
+        if grp.startswith("catmast"):
             existing_cat_xy.append((float(row[1]), float(row[2])))
+        elif grp.startswith("busshelter"):
+            existing_shelter_xy.append((float(row[1]), float(row[2])))
+        elif grp in (TELECOM_MAST_GROUP, "celltower"):
+            existing_mast_xy.append((float(row[1]), float(row[2])))
 
     track_polylines = [xy for _, xy, _, _ in rail_tracks]
     for fid, xy, is_elec, tags in rail_tracks:
@@ -765,7 +774,7 @@ def plan_rail_and_landmarks(
             width_m = _PLATFORM_DEFAULT_WIDTH_M
             poly = _make_rect_poly(c_xy, along, normal, length_m, width_m)
         z_deck = _sample_ground_one(ground, float(c_xy[0]), float(c_xy[1]), 0.0) + _PLATFORM_HEIGHT_M
-        platforms_out.append(PlatformItem(
+        cand_plat = PlatformItem(
             poly_xy=poly,
             center_xy=c_xy,
             along=along,
@@ -774,7 +783,30 @@ def plan_rail_and_landmarks(
             length_m=length_m,
             width_m=width_m,
             name=name_raw,
-        ))
+        )
+        merged_idx = None
+        for idx_ex, ex in enumerate(platforms_out):
+            if float(np.hypot(*(ex.center_xy - c_xy))) < 12.0:
+                merged_idx = idx_ex
+                break
+        if merged_idx is not None:
+            ex = platforms_out[merged_idx]
+            keep = cand_plat if (cand_plat.length_m * cand_plat.width_m > ex.length_m * ex.width_m) else ex
+            merged_name = keep.name.strip() or (ex.name.strip() or cand_plat.name.strip())
+            if merged_name != keep.name:
+                keep = PlatformItem(
+                    poly_xy=keep.poly_xy,
+                    center_xy=keep.center_xy,
+                    along=keep.along,
+                    normal=keep.normal,
+                    z=keep.z,
+                    length_m=keep.length_m,
+                    width_m=keep.width_m,
+                    name=merged_name,
+                )
+            platforms_out[merged_idx] = keep
+        else:
+            platforms_out.append(cand_plat)
 
     for fid, s_xy, name_raw, st_kind in station_nodes:
         if not _in_de_point(frame, float(s_xy[0]), float(s_xy[1])):
@@ -789,7 +821,9 @@ def plan_rail_and_landmarks(
             if float(np.dot(diff, nrm)) < 0.0:
                 nrm = -nrm
             plat_center = proj_xy + nrm * (_PLATFORM_TRACK_OFFSET_M + 0.5 * _PLATFORM_DEFAULT_WIDTH_M)
-            if _in_box(float(plat_center[0]), float(plat_center[1]), box, pad=20.0):
+            if _in_box(float(plat_center[0]), float(plat_center[1]), box, pad=20.0) and not any(
+                float(np.hypot(*(p.center_xy - plat_center))) < 12.0 for p in platforms_out
+            ):
                 length_m = _PLATFORM_STATION_LEN_M if st_kind == "station" else _PLATFORM_HALT_LEN_M
                 poly = _make_rect_poly(plat_center, tan, nrm, length_m, _PLATFORM_DEFAULT_WIDTH_M)
                 z_deck = _sample_ground_one(ground, float(plat_center[0]), float(plat_center[1]), 0.0) + _PLATFORM_HEIGHT_M
@@ -836,18 +870,25 @@ def plan_rail_and_landmarks(
 
         if level != "low":
             sh_pos = plat.center_xy + plat.normal * (0.25 * plat.width_m)
-            if _in_box(float(sh_pos[0]), float(sh_pos[1]), box, pad=0.0) and _road_clear(float(sh_pos[0]), float(sh_pos[1]), road_lines, extra_m=1.0):
+            sx_p, sy_p = float(sh_pos[0]), float(sh_pos[1])
+            has_shelter = any(
+                math.hypot(sx_p - ex, sy_p - ey) < 15.0
+                or math.hypot(float(plat.center_xy[0]) - ex, float(plat.center_xy[1]) - ey) < 15.0
+                for ex, ey in existing_shelter_xy
+            )
+            if not has_shelter and _in_box(sx_p, sy_p, box, pad=0.0) and _road_clear(sx_p, sy_p, road_lines, extra_m=1.0):
                 sh_yaw = _yaw_deg(-float(plat.normal[0]), -float(plat.normal[1]))
                 prop_rows.append([
                     SHELTER_GROUP,
-                    round(float(sh_pos[0]), 2),
-                    round(float(sh_pos[1]), 2),
+                    round(sx_p, 2),
+                    round(sy_p, 2),
                     round(float(plat.z), 2),
                     round(sh_yaw, 1),
                     1.0,
                     SHELTER_HEIGHT_M,
                     0.0,
                 ])
+                existing_shelter_xy.append((sx_p, sy_p))
                 shelter_count += 1
 
     # --- 4. Telecom / Communication Masts (man_made=mast, tower:type=communication) ---
@@ -870,13 +911,27 @@ def plan_rail_and_landmarks(
                     pass
         else:
             h_m = round(36.0 + 14.0 * _h01(fid, "telecom_h"), 1)
+        if any(math.hypot(mx - ex, my - ey) < 15.0 for ex, ey in existing_mast_xy):
+            continue
         mz = _sample_ground_one(ground, mx, my, 0.0)
+        yaw_m = round(360.0 * _h01(fid, "telecom_yaw"), 1)
         is_comm = tags.get("tower:type", "").lower() == "communication" or tags.get("man_made", "").lower() == "mast"
+        prop_rows.append([
+            TELECOM_MAST_GROUP,
+            round(mx, 2),
+            round(my, 2),
+            round(mz, 2),
+            yaw_m,
+            1.0,
+            round(h_m, 2),
+            0.0,
+        ])
+        existing_mast_xy.append((mx, my))
         masts_out.append(TelecomMastItem(
             xy=np.array([mx, my], dtype=np.float64),
             z=mz,
             height_m=h_m,
-            yaw_deg=round(360.0 * _h01(fid, "telecom_yaw"), 1),
+            yaw_deg=yaw_m,
             is_comm=is_comm,
         ))
 
@@ -1159,61 +1214,7 @@ def bake(mb, plan: RailLandmarksPlan | None, ground, uv_map: dict | None = None,
             uv_rect=plate_uv,
         )
 
-    # 3. Red-and-white lattice telecom towers
-    for tm in plan.telecom_masts:
-        tx, ty = float(tm.xy[0]), float(tm.xy[1])
-        tz = _sample_ground_one(ground, tx, ty, tm.z)
-        h_tot = float(tm.height_m)
-        rad = math.radians(float(tm.yaw_deg))
-        ax_t = np.array([math.cos(rad), math.sin(rad), 0.0], dtype=np.float64)
-        ay_t = np.array([-ax_t[1], ax_t[0], 0.0], dtype=np.float64)
-        tiers = 6
-        tier_h = h_tot * 0.86 / tiers
-        base_r = 1.25
-        top_r = 0.34
-        for t in range(tiers):
-            f0 = t / tiers
-            f1 = (t + 1) / tiers
-            fm = 0.5 * (f0 + f1)
-            r_mid = base_r + (top_r - base_r) * fm
-            z_mid = tz + (t + 0.5) * tier_h
-            band_uv = red_uv if (t % 2 == 0) else white_uv
-            for sx in (-1.0, 1.0):
-                for sy in (-1.0, 1.0):
-                    cx_l = tx + ax_t[0] * (sx * r_mid) + ay_t[0] * (sy * r_mid)
-                    cy_l = ty + ax_t[1] * (sx * r_mid) + ay_t[1] * (sy * r_mid)
-                    _emit_prism(
-                        mb,
-                        np.array([cx_l, cy_l, z_mid], dtype=np.float64),
-                        ax_t, ay_t, axis_z,
-                        0.08, 0.08, 0.5 * tier_h,
-                        mat_idx=atlas_mat,
-                        uv_rect=band_uv,
-                        skip_bottom=(t == 0),
-                    )
-            # Horizontal collar ring at top of tier
-            z_ring = tz + (t + 1) * tier_h
-            r_top = base_r + (top_r - base_r) * f1
-            _emit_prism(
-                mb,
-                np.array([tx, ty, z_ring], dtype=np.float64),
-                ax_t, ay_t, axis_z,
-                r_top, r_top, 0.07,
-                mat_idx=atlas_mat,
-                uv_rect=band_uv,
-            )
-        # Top antenna spire
-        spire_h = h_tot * 0.14
-        _emit_prism(
-            mb,
-            np.array([tx, ty, tz + h_tot * 0.86 + 0.5 * spire_h], dtype=np.float64),
-            ax_t, ay_t, axis_z,
-            0.07, 0.07, 0.5 * spire_h,
-            mat_idx=atlas_mat,
-            uv_rect=red_uv,
-        )
-
-    # 4. Retaining walls + top coping
+    # 3. Retaining walls + top coping (telecom masts promoted to trees.lua Forest props)
     for rw in plan.retaining_walls:
         w_uv = _uv("wood") if rw.style == "stone" else conc_uv
         for sa, sb, z_seg in rw.segments:

@@ -279,10 +279,11 @@ class LandmarksPlannerAndBakeTest(unittest.TestCase):
         self.assertEqual(len(p1.church_bells[0]), 4)
         self.assertGreater(p1.church_bells[0][3], 100.0)
 
-        # Fire station treated
+        # Fire station treated (bay doors now rendered by landmark_mesh.py, not landmarks_de.fire_doors)
         self.assertTrue(fire_spec.de_fire_station)
         self.assertEqual(fire_spec.de_fascia_label, "Feuerwehr")
-        self.assertGreater(len(p1.fire_doors), 0)
+        self.assertFalse(hasattr(p1, "fire_doors"))
+        self.assertGreater(len(p1.fire_stations), 0)
 
         # Bus stop H sign: only the stop lacking a shelter
         self.assertEqual(len(p1.bus_signs), 1)
