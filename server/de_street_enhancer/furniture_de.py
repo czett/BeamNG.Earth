@@ -24,6 +24,7 @@ import mapgeom
 import roads as roadsmod
 
 from . import classifier
+from . import fuel_station_de
 from . import texture_atlas
 
 
@@ -90,6 +91,9 @@ class FuelPylonItem:
     e10: str
     e5: str
     diesel: str
+    is_24h: bool = False
+    has_shop: bool = False
+    car_wash: bool = False
 
 
 @dataclass(frozen=True)
@@ -101,6 +105,7 @@ class FurniturePlan:
     bollards: tuple[BollardItem, ...]
     suppressed_recycle_xy: tuple[tuple[float, float], ...]
     fuel_pylons: tuple[FuelPylonItem, ...] = ()
+    canopy_collars: tuple = ()
 
     @property
     def has_any(self) -> bool:
@@ -111,6 +116,7 @@ class FurniturePlan:
             or self.recyclers
             or self.bollards
             or self.fuel_pylons
+            or self.canopy_collars
         )
 
 
@@ -438,32 +444,16 @@ def _snap_to_outer_sidewalk(
 
 
 _FUEL_BRAND_MAP = {
-    "aral": ("aral", "ARAL"),
-    "shell": ("shell", "SHELL"),
-    "esso": ("esso", "ESSO"),
-    "jet": ("jet", "JET"),
-    "total": ("totalenergies", "TOTAL"),
-    "totalenergies": ("totalenergies", "TOTAL"),
-    "avia": ("avia", "AVIA"),
-    "bft": ("bft", "bft"),
-    "star": ("star", "STAR"),
+    tok: (key, lbl) for tok, key, lbl in fuel_station_de._FUEL_TOKEN_RULES
 }
 
 
 def _match_fuel_brand(name_str: str) -> tuple[str, str]:
-    low = (name_str or "").strip().lower()
-    for token, pair in _FUEL_BRAND_MAP.items():
-        if token in low:
-            return pair
-    return ("fuel_generic", "TANKSTELLE")
+    return fuel_station_de.match_fuel_brand(name_str)
 
 
 def _fuel_prices_for(seed_parts: tuple) -> tuple[str, str, str]:
-    step = int(_hash01(*seed_parts, "fuel_e10") * 12)
-    e10_c = 171 + step
-    e5_c = e10_c + 6
-    diesel_c = e10_c - 8
-    return f"{e10_c / 100.0:.2f}9", f"{e5_c / 100.0:.2f}9", f"{diesel_c / 100.0:.2f}9"
+    return fuel_station_de.default_fuel_prices(seed_parts)
 
 
 def plan_de_street_furniture(
@@ -514,7 +504,8 @@ def plan_de_street_furniture(
     cab_raw: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
     lock_raw: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
     rec_raw: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
-    fuel_cands: list[tuple[np.ndarray, str, str]] = []
+    fuel_cands: list[tuple[np.ndarray, object]] = []
+    unified_fuel_stations: list[fuel_station_de.FuelStationDE] = []
     sup_rec_xy: list[tuple[float, float]] = []
 
     if md is not None:
@@ -549,7 +540,7 @@ def plan_de_street_furniture(
                     continue
 
                 if kind == "fuel":
-                    fuel_cands.append((pt, fid, s_name))
+                    continue
                 elif kind == "bus":
                     snapped = None
                     has_shelter = False
@@ -592,22 +583,54 @@ def plan_de_street_furniture(
                         rec_raw.append(snapped)
                         sup_rec_xy.append((float(pt[0]), float(pt[1])))
 
-        # Also scan Overture `places` for fuel stations when `infrastructure` had none at that site.
+        # Unified German fuel stations (osmfuel + osmpois + infrastructure + Overture places).
+        unified_fuel_stations = fuel_station_de.collect_de_fuel_stations(
+            md, frame, box=box, bbox_cells=bbox_cells
+        )
+        for st in unified_fuel_stations:
+            st_pt = np.array([st.x, st.y], dtype=np.float64)
+            if roadsmod.box_owns(box, st.x, st.y):
+                fuel_cands.append((st_pt, st))
+
+        # Also scan fused retail POIs for any fuel POI missed by Overture gasstations filter.
         box_origin = np.array([float(box[0]), float(box[1])], dtype=np.float64)
         for cand, xy_local in classifier.load_tile_pois(md, frame, bbox_cells, float(box[0]), float(box[1]), box=box):
             cat = (cand.category or "").lower()
-            if cat not in ("gas_station", "fueling_station", "fuel") and cand.brand_key not in ("aral", "shell", "esso", "totalenergies", "jet"):
+            if cat not in ("gas_station", "fueling_station", "fuel") and cand.brand_key not in fuel_station_de.FUEL_BRAND_PALETTES:
                 continue
             xy_world = np.asarray(xy_local, dtype=np.float64) + box_origin
             if not roadsmod.box_owns(box, float(xy_world[0]), float(xy_world[1])):
                 continue
-            if any(math.hypot(float(xy_world[0]) - float(fp[0]), float(xy_world[1]) - float(fp[1])) < 35.0 for fp, _, _ in fuel_cands):
+            if any(math.hypot(float(xy_world[0]) - float(fp[0]), float(xy_world[1]) - float(fp[1])) < 35.0 for fp, _ in fuel_cands):
                 continue
-            fuel_cands.append((xy_world, cand.poi_id, cand.display_name or ""))
+            b_key, b_lbl = fuel_station_de.match_fuel_brand(cand.display_name or "", cand.brand_key)
+            def_e10, def_e5, def_diesel = fuel_station_de.default_fuel_prices(
+                (cand.poi_id, round(float(xy_world[0]), 1), round(float(xy_world[1]), 1)),
+                lat=cand.lat, lon=cand.lon,
+            )
+            st_fb = fuel_station_de.FuelStationDE(
+                station_id=cand.poi_id,
+                x=float(xy_world[0]),
+                y=float(xy_world[1]),
+                lon=float(cand.lon),
+                lat=float(cand.lat),
+                name=cand.display_name or b_lbl,
+                brand=b_lbl,
+                brand_key=b_key,
+                brand_label=b_lbl,
+                e10=getattr(cand, "fuel_e10", "") or def_e10,
+                e5=getattr(cand, "fuel_e5", "") or def_e5,
+                diesel=getattr(cand, "fuel_diesel", "") or def_diesel,
+                is_24h=bool(getattr(cand, "is_24h", False)),
+                has_shop=bool(getattr(cand, "has_shop", False)),
+                car_wash=bool(getattr(cand, "car_wash", False)),
+            )
+            unified_fuel_stations.append(st_fb)
+            fuel_cands.append((xy_world, st_fb))
 
-    fuel_raw: list[tuple[np.ndarray, np.ndarray, np.ndarray, str, str, str, str, str]] = []
+    fuel_raw: list[tuple[np.ndarray, np.ndarray, np.ndarray, str, str, str, str, str, bool, bool, bool]] = []
     placed_fuel_xy: list[tuple[float, float]] = []
-    for f_pt, f_id, f_name in fuel_cands:
+    for f_pt, st_obj in fuel_cands:
         if any(math.hypot(float(f_pt[0]) - px, float(f_pt[1]) - py) < 35.0 for px, py in placed_fuel_xy):
             continue
         snapped = _snap_to_outer_sidewalk(
@@ -624,10 +647,19 @@ def plan_de_street_furniture(
             continue
         if any(math.hypot(px - dx, py - dy) < 1.50 for dx, dy in door_pts):
             continue
-        b_key, b_lbl = _match_fuel_brand(f_name)
-        e10, e5, diesel = _fuel_prices_for((f_id, round(px, 1), round(py, 1)))
-        fuel_raw.append((pos, along, toward, b_key, b_lbl, e10, e5, diesel))
+        fuel_raw.append((
+            pos, along, toward,
+            st_obj.brand_key, st_obj.brand_label,
+            st_obj.e10, st_obj.e5, st_obj.diesel,
+            st_obj.is_24h, st_obj.has_shop, st_obj.car_wash,
+        ))
         placed_fuel_xy.append((px, py))
+
+    canopy_collars = tuple(
+        fuel_station_de.plan_canopy_collars(
+            unified_fuel_stations, items, frame, ground, box, near_roads=near_roads
+        )
+    ) if (unified_fuel_stations and level != "low" and not fast_pass) else ()
 
     # Procedural deterministic Stromkästen (max 1-2 per 256m tile at street corners, flush on outer walk back edge).
     occupied_xy: list[tuple[float, float]] = [(float(p[0]), float(p[1])) for p, _, _, _, _ in bus_raw]
@@ -784,7 +816,7 @@ def plan_de_street_furniture(
         + [x[0] for x in fuel_raw]
         + bollard_raw
     )
-    if not all_pts:
+    if not all_pts and not canopy_collars:
         return empty
     n_base = len(all_pts)
     wide_start = len(bus_raw)
@@ -836,9 +868,12 @@ def plan_de_street_furniture(
             rec_out.append(BoxPropItem("altglas", pos, float(zs[cur]), along, toward))
         cur += 1
     fuel_out: list[FuelPylonItem] = []
-    for pos, along, toward, b_key, b_lbl, e10, e5, diesel in fuel_raw:
+    for pos, along, toward, b_key, b_lbl, e10, e5, diesel, is_24h, has_shop, car_wash in fuel_raw:
         if in_de[cur] and np.isfinite(zs[cur]):
-            fuel_out.append(FuelPylonItem(pos, float(zs[cur]), along, toward, b_key, b_lbl, e10, e5, diesel))
+            fuel_out.append(FuelPylonItem(
+                pos, float(zs[cur]), along, toward, b_key, b_lbl, e10, e5, diesel,
+                is_24h=is_24h, has_shop=has_shop, car_wash=car_wash,
+            ))
         cur += 1
     bollard_out: list[BollardItem] = []
     for pos in bollard_raw:
@@ -854,6 +889,7 @@ def plan_de_street_furniture(
         bollards=tuple(bollard_out),
         suppressed_recycle_xy=tuple(sup_rec_xy),
         fuel_pylons=tuple(fuel_out),
+        canopy_collars=canopy_collars,
     )
 
 
@@ -867,7 +903,7 @@ def append_furniture_geometry(
     """Append watertight closed prisms & posts for all planned German street furniture into `_MeshBuilder`."""
     if not plan.has_any:
         return
-    if macro_only and not plan.bus_stops and not plan.fuel_pylons:
+    if macro_only and not plan.bus_stops and not plan.fuel_pylons and not plan.canopy_collars:
         return
     axis_z = np.array([0.0, 0.0, 1.0], dtype=np.float64)
     sw_uv = uv_map.get(FURNITURE_SWATCH_KEY)
@@ -971,3 +1007,14 @@ def append_furniture_geometry(
         # Concrete footing plinth + main price totem
         mb.add_box((fx, fy, fp.z - 0.02), ax, ay, axis_z, 0.64, 0.16, 0.14, conc_uv, conc_uv, body_mat=1, face_mat=1, skip_bottom=True)
         mb.add_box((fx, fy, fp.z + 1.90), ax, ay, axis_z, 0.60, 0.125, 1.90, fp_uv, fp_uv, body_mat=0, face_mat=fp_face_mat)
+
+    # 7. Branded Fuel Canopy Fascia Collars & Under-Canopy LED Soffits
+    if getattr(plan, "canopy_collars", ()):
+        fuel_station_de.append_canopy_geometry(
+            mb,
+            list(plan.canopy_collars),
+            uv_map,
+            collar_mat_idx=fp_face_mat,
+            soffit_mat_idx=fp_face_mat,
+            fallback_mat_idx=1,
+        )
