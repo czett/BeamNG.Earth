@@ -187,8 +187,8 @@ do
 
   settings.set('expDeDetailLevel', 'low')
   deEnhancer.setDetailLevel('low')
-  T.check(deEnhancer.detailLevel() == 'low' and deEnhancer.cullDistance('deshops') == 85 and trees.GROUP_MAX_M.de_hedge == 0,
-    'low detail sets 85m deshops cull and 0m de_hedge')
+  T.check(deEnhancer.detailLevel() == 'low' and deEnhancer.cullDistance('deshops') == 140 and trees.GROUP_MAX_M.de_hedge == 0,
+    'low detail sets 140m deshops cull and 0m de_hedge')
   settings.set('expDeDetailLevel', 'medium')
   deEnhancer.setDetailLevel('medium')
   T.check(deEnhancer.detailLevel() == 'medium' and deEnhancer.cullDistance('destreets') == 160 and trees.GROUP_MAX_M.de_hedge == 160,

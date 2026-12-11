@@ -519,6 +519,8 @@ FUEL_PYLON_PALETTES: dict[str, tuple[tuple[int, int, int], tuple[int, int, int],
     "hoyer": ((214, 24, 34), (255, 255, 255), "HOYER"),
     "oil": ((228, 30, 36), (255, 255, 255), "OIL!"),
     "agip": ((255, 208, 0), (24, 24, 28), "Agip Eni"),
+    "omv": ((0, 88, 154), (255, 255, 255), "OMV"),
+    "raiffeisen": ((0, 92, 62), (255, 255, 255), "Raiffeisen"),
     "raiffeisen_tank": ((0, 92, 62), (255, 255, 255), "Raiffeisen"),
     "fuel_generic": ((24, 62, 118), (255, 255, 255), "TANKSTELLE"),
 }

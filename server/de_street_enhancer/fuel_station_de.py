@@ -47,6 +47,7 @@ FUEL_BRAND_PALETTES: dict[str, tuple[tuple[int, int, int], tuple[int, int, int],
     "classic": ((168, 24, 32), (255, 255, 255), (234, 196, 48), "CLASSIC"),
     "westfalen": ((18, 68, 134), (255, 255, 255), (228, 44, 38), "Westfalen"),
     "raiffeisen": ((14, 108, 56), (255, 255, 255), (244, 202, 24), "Raiffeisen"),
+    "raiffeisen_tank": ((14, 108, 56), (255, 255, 255), (244, 202, 24), "Raiffeisen"),
     "hoyer": ((18, 62, 120), (255, 255, 255), (232, 122, 22), "Hoyer"),
     "fuel_generic": ((24, 62, 118), (255, 255, 255), (236, 240, 244), "TANKSTELLE"),
 }

@@ -803,17 +803,17 @@ def _choose_sign_style(
 
 
 def _resolve_interior_subtype(spec_brand, category: str, label: str) -> int:
-    explicit = getattr(spec_brand, "interior_subtype", None)
-    if explicit is not None:
-        return int(explicit)
     bkey = getattr(spec_brand, "key", "local_shop")
+    explicit = getattr(spec_brand, "interior_subtype", None)
+    if explicit is not None and bkey != "local_shop":
+        return int(explicit)
     cat = (category or "").strip().lower()
     low_lbl = (label or "").strip().lower()
     if bkey in _OFFICE_SUBTYPE_KEYS or cat in _OFFICE_SUBTYPE_CATS or any(tok in low_lbl for tok in _OFFICE_SUBTYPE_TOKENS):
         return 2
     if bkey in _HOSPITALITY_SUBTYPE_KEYS or cat in _HOSPITALITY_SUBTYPE_CATS or any(tok in low_lbl for tok in ("hotel", "gasthof", "restaurant", "café", "cafe", "biergarten")):
         return 5
-    return 1
+    return int(explicit) if explicit is not None else 1
 
 
 def _mutate_spec_pre_build(spec, edge: int, interior_subtype: int) -> None:

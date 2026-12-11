@@ -692,6 +692,7 @@ def encode_streets_and_furniture_mesh(
     rl_plan=None,
     te_plan=None,
     bt_plan=None,
+    fc_mat: str | None = None,
 ) -> bytes | None:
     """Encode batched `destreets.cdae` containing street signs + German transit stops, parking, landmarks & micro-props."""
     from . import bridges_tunnels_de
@@ -711,6 +712,13 @@ def encode_streets_and_furniture_mesh(
         return None
     mats = [METAL_MATERIAL, atlas_mat] + ([fuel_mat] if fuel_mat else [])
     fuel_mat_idx = 2 if fuel_mat else None
+    fc_mat_idx = fuel_mat_idx
+    if fc_mat:
+        if fc_mat in mats:
+            fc_mat_idx = mats.index(fc_mat)
+        else:
+            fc_mat_idx = len(mats)
+            mats.append(fc_mat)
     mb = _MeshBuilder(mats, origin=origin)
     axis_z = np.array([0.0, 0.0, 1.0], dtype=np.float64)
 
@@ -754,7 +762,7 @@ def encode_streets_and_furniture_mesh(
         log.warning("de_street_enhancer placement: skipped %d street blade(s) missing atlas UVs", missing_street)
 
     if has_furn:
-        furniture_de.append_furniture_geometry(mb, furn_plan, uv_map, fuel_mat_idx=fuel_mat_idx)
+        furniture_de.append_furniture_geometry(mb, furn_plan, uv_map, fuel_mat_idx=fuel_mat_idx, fc_mat_idx=fc_mat_idx)
     if has_park:
         parking_de.bake(mb, park_plan, uv_map=uv_map)
     if has_lm:
@@ -773,7 +781,7 @@ def encode_streets_and_furniture_mesh(
     min_visible_px = None
     if has_furn and (furn_plan.fuel_pylons or furn_plan.bus_stops or getattr(furn_plan, "canopy_collars", ())):
         macro_mb = _MeshBuilder(mats, origin=origin)
-        furniture_de.append_furniture_geometry(macro_mb, furn_plan, uv_map, macro_only=True, fuel_mat_idx=fuel_mat_idx)
+        furniture_de.append_furniture_geometry(macro_mb, furn_plan, uv_map, macro_only=True, fuel_mat_idx=fuel_mat_idx, fc_mat_idx=fc_mat_idx)
         if has_park:
             parking_de.bake(macro_mb, park_plan, uv_map=uv_map)
         if has_lm:
@@ -1075,6 +1083,11 @@ def encode_shop_and_housenumbers_mesh(
 
     hn_face_mat = _mat_index(hn_mat, 1)
     matte_face_mat = _mat_index(matte_mat, 1)
+    if shop_mat_by_key:
+        for t in targets or ():
+            key = f"shop|{t.spec_brand.key}|{t.label}"
+            if key in shop_mat_by_key:
+                _mat_index(shop_mat_by_key[key], 1)
 
     mb = _MeshBuilder(mats, origin=(0.0, 0.0, 0.0))
     axis_z = np.array([0.0, 0.0, 1.0], dtype=np.float64)

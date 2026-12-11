@@ -899,6 +899,7 @@ def append_furniture_geometry(
     uv_map: dict[str, tuple[float, float, float, float]],
     macro_only: bool = False,
     fuel_mat_idx: int | None = None,
+    fc_mat_idx: int | None = None,
 ) -> None:
     """Append watertight closed prisms & posts for all planned German street furniture into `_MeshBuilder`."""
     if not plan.has_any:
@@ -1010,11 +1011,12 @@ def append_furniture_geometry(
 
     # 7. Branded Fuel Canopy Fascia Collars & Under-Canopy LED Soffits
     if getattr(plan, "canopy_collars", ()):
+        collar_m = fp_face_mat if fc_mat_idx is None else int(fc_mat_idx)
         fuel_station_de.append_canopy_geometry(
             mb,
             list(plan.canopy_collars),
             uv_map,
-            collar_mat_idx=fp_face_mat,
-            soffit_mat_idx=fp_face_mat,
+            collar_mat_idx=collar_m,
+            soffit_mat_idx=collar_m,
             fallback_mat_idx=1,
         )

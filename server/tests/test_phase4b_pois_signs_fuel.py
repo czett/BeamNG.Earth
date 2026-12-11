@@ -69,6 +69,8 @@ def _road_spec(cls="residential", width=6.5, subclass=None):
         oneway=False,
         walk=True,
         subclass=subclass,
+        link=False,
+        median=False,
     )
 
 
@@ -590,6 +592,115 @@ class TestFuelStationDeAndCanopies(unittest.TestCase):
             )
             self.assertIsNotNone(site_at)
             self.assertIn(gasstations.ITA_SIGN, [p["shape"] for p in site_at.props])
+
+    def test_end_to_end_hooks_multipage_matte_and_fuel_canopy_dds(self):
+        import tempfile
+        from de_street_enhancer import hooks
+
+        frame = geodesy.EnuFrame(*MUNICH)
+        box = (0.0, 0.0, 256.0, 256.0)
+        road_pts = np.array([[0.0, 10.0, 0.0], [250.0, 10.0, 0.0]], dtype=np.float64)
+        near_roads = [("r_main", _road_spec("secondary", 7.0), road_pts, MUNICH[1])]
+
+        # 35 unique lit chains (>32 per 2048x2048 page -> 2 sh pages) + 2 matte local signs (shm page)
+        poi_rows = []
+        items = []
+        for k in range(37):
+            bx = 6.0 + (k % 18) * 13.0
+            by = 20.0 if k < 18 else 40.0
+            r = np.array([[bx, by], [bx + 10.0, by], [bx + 10.0, by + 8.0], [bx, by + 8.0]], dtype=np.float64)
+            sp = buildings.Spec(ring=r, floors=2, floor_h=3.0, height=6.0, roof="gable", cls="", shop=False, seed=0.1 + 0.01 * k, min_h=0.0, street=(0,))
+            items.append((sp, 0.0, 0.0))
+            if k < 35:
+                poi_rows.append((f"p_lit_{k}", bx + 5.0, by + 2.0, None, None, f"Stadt-Apotheke {k:02d}", "pharmacy"))
+            else:
+                poi_rows.append((f"p_mat_{k}", bx + 5.0, by + 2.0, None, None, f"Dr. med. Praxis {k}", "doctors"))
+
+        # Add fuel canopy building + fuel station POI
+        roof_ring = np.array([[80.0, 110.0], [102.0, 110.0], [102.0, 124.0], [80.0, 124.0]], dtype=np.float64)
+        roof_spec = buildings.Spec(ring=roof_ring, floors=1, floor_h=4.7, height=4.7, roof="flat", cls="roof", seed=0.5, min_h=0.0)
+        items.append((roof_spec, 0.0, 0.0))
+        poi_rows.append(("p_fuel", 91.0, 117.0, "Q565734", "ARAL", "ARAL Station", "gas_station"))
+
+        # Build places + roads + infrastructure Layers
+        lonlat = np.array([frame.enu_to_geodetic(px, py, 0.0)[1::-1] for _, px, py, *_ in poi_rows], dtype=np.float64)
+        n = len(poi_rows)
+        places = mapgeom.Features(
+            layer="places",
+            ids=np.array([r[0] for r in poi_rows], dtype=object),
+            kind=np.array([mapgeom.POINT] * n, dtype=np.int8),
+            part_off=np.arange(n + 1, dtype=np.int64),
+            ring_off=np.arange(n + 1, dtype=np.int64),
+            coord_off=np.arange(n + 1, dtype=np.int64),
+            lonlat=lonlat,
+            attrs={
+                "operating_status": np.array(["open"] * n, dtype=object),
+                "brand_wikidata": np.array([r[3] for r in poi_rows], dtype=object),
+                "brand_name": np.array([r[4] for r in poi_rows], dtype=object),
+                "name": np.array([r[5] for r in poi_rows], dtype=object),
+                "basic_category": np.array([r[6] for r in poi_rows], dtype=object),
+                "taxonomy": np.array([r[6] for r in poi_rows], dtype=object),
+                "confidence": np.array([0.95] * n, dtype=np.float64),
+            },
+            rules={},
+        )
+        la_r, lo_r, _ = frame.enu_to_geodetic(road_pts[:, 0], road_pts[:, 1], 0.0)
+        roads_layer = mapgeom.Features(
+            layer="roads",
+            ids=np.array(["r_sec"], dtype=object),
+            kind=np.array([mapgeom.LINE], dtype=np.int8),
+            part_off=np.array([0, 1], dtype=np.int64),
+            ring_off=np.array([0, 1], dtype=np.int64),
+            coord_off=np.array([0, len(road_pts)], dtype=np.int64),
+            lonlat=np.column_stack([lo_r, la_r]),
+            attrs={"class": np.array(["secondary"], dtype=object)},
+            rules={},
+        )
+        road_near2 = np.array([[0.0, 35.0, 0.0], [250.0, 35.0, 0.0]], dtype=np.float64)
+        road_fuel = np.array([[0.0, 102.0, 0.0], [250.0, 102.0, 0.0]], dtype=np.float64)
+        near_roads.append(("r_2", _road_spec("residential", 6.0), road_near2, MUNICH[1]))
+        near_roads.append(("r_fuel", _road_spec("secondary", 7.0), road_fuel, MUNICH[1]))
+        md = types.SimpleNamespace(
+            cell=lambda _k, layers=(), kind="demand": types.SimpleNamespace(
+                layers={
+                    **({"places": places} if "places" in layers else {}),
+                    **({"roads": roads_layer} if "roads" in layers else {}),
+                }
+            )
+        )
+
+        with mock.patch.dict(os.environ, {"BNE_DE_STREET_IMMERSION": "on"}), tempfile.TemporaryDirectory() as tmp:
+            face_sh, blob_sh, _ = hooks.prepare_commercial_fascias(md, frame, 0, 0, items, tmp, "/temp/v")
+            self.assertIsNotNone(face_sh)
+            self.assertIsNotNone(blob_sh)
+            sh_mats = [k for k in face_sh if k.startswith("bne_de_sh_")]
+            shm_mats = [k for k in face_sh if k.startswith("bne_de_shm_")]
+            self.assertGreaterEqual(len(sh_mats), 2, "35 lit shops must shard across >=2 sh pages without truncation")
+            self.assertEqual(len(shm_mats), 1, "matte local brass_plaque signs route to bne_de_shm_*")
+            self.assertIn("emissiveMap", face_sh[sh_mats[0]])
+            self.assertFalse(face_sh[shm_mats[0]]["emissive"])
+            dec_sh = cdae.decode(blob_sh)
+            cdae_mats_sh = {m["name"] for m in dec_sh["materials"]}
+            for sm in sh_mats + shm_mats:
+                self.assertIn(sm, cdae_mats_sh)
+
+            props = []
+            st_face, st_blob, _, _ = hooks.build_streets_and_yards(
+                md, frame, 0, 0, box, near_roads, {}, props, None,
+                items, [], [], [roof_ring], _flat_ground, tmp, "/temp/v",
+            )
+            self.assertIsNotNone(st_face)
+            self.assertIsNotNone(st_blob)
+            fp_mats = [k for k in st_face if k.startswith("bne_de_fp_")]
+            fc_mats = [k for k in st_face if k.startswith("bne_de_fc_")]
+            self.assertEqual(len(fp_mats), 1)
+            self.assertEqual(len(fc_mats), 1)
+            self.assertIn("emissiveMap", st_face[fp_mats[0]])
+            self.assertIn("emissiveMap", st_face[fc_mats[0]])
+            dec_st = cdae.decode(st_blob)
+            cdae_mats_st = {m["name"] for m in dec_st["materials"]}
+            self.assertIn(fp_mats[0], cdae_mats_st)
+            self.assertIn(fc_mats[0], cdae_mats_st)
 
 
 if __name__ == "__main__":

@@ -206,14 +206,16 @@ def prepare_commercial_fascias(
             spec.sign = None
 
     enc_params = inspect.signature(placement.encode_shop_and_housenumbers_mesh).parameters
-    if "mat_by_key" in enc_params:
-        shop_blob = placement.encode_shop_and_housenumbers_mesh(
-            targets, hn_targets, atlas_primary, uv_map, hn_mat=hn_mat, mat_by_key=shop_mat_by_key
-        )
-    else:
-        shop_blob = placement.encode_shop_and_housenumbers_mesh(
-            targets, hn_targets, atlas_primary, uv_map, hn_mat=hn_mat
-        )
+    enc_kwargs: dict[str, object] = {"hn_mat": hn_mat}
+    if "matte_mat" in enc_params and shm_pages:
+        enc_kwargs["matte_mat"] = shm_pages[0]["mat_name"]
+    if "shop_mat_by_key" in enc_params:
+        enc_kwargs["shop_mat_by_key"] = shop_mat_by_key
+    elif "mat_by_key" in enc_params:
+        enc_kwargs["mat_by_key"] = shop_mat_by_key
+    shop_blob = placement.encode_shop_and_housenumbers_mesh(
+        targets, hn_targets, atlas_primary, uv_map, **enc_kwargs
+    )
     if shop_blob is None:
         return None, None, set()
 
@@ -414,7 +416,18 @@ def build_streets_and_yards(
 
             def _render_fuel_slot_pair(item):
                 _kind, a, _b = item
-                return texture_atlas.render_fuel_pylon_pair(a.brand_key, a.brand_label, a.e10, a.e5, a.diesel)
+                svcs = tuple(
+                    s
+                    for ok, s in (
+                        (getattr(a, "is_24h", True), "24h"),
+                        (getattr(a, "has_shop", True), "Shop"),
+                        (getattr(a, "car_wash", False), "Wash"),
+                    )
+                    if ok
+                ) or ("24h", "Shop")
+                return texture_atlas.render_fuel_pylon_pair(
+                    a.brand_key, a.brand_label, a.e10, a.e5, a.diesel, services=svcs
+                )
 
             mat_name, _dds, vfs_tex, uv_map, _img = texture_atlas.pack_atlas(
                 entries,
@@ -448,6 +461,67 @@ def build_streets_and_yards(
                     fp_em_vfs = fp_pages[0].get("emissive_vfs_path")
                     for fp_pg in fp_pages:
                         uv_map.update(fp_pg["uv_map"])
+
+            fc_mat_name = None
+            fc_vfs_tex = None
+            fc_em_vfs = None
+            canopy_collars = getattr(furn_plan, "canopy_collars", ()) or ()
+            if mat_name and vfs_tex and canopy_collars:
+                from . import fuel_station_de
+
+                fc_entries: list[tuple[str, object]] = [
+                    (f"canopy|{col.brand_key}|{col.brand_label}", ("collar", col))
+                    for col in canopy_collars
+                ]
+                fc_entries.append((fuel_station_de.CANOPY_SOFFIT_KEY, ("soffit", None)))
+
+                def _render_fc_pair(item):
+                    fc_kind, col_obj = item
+                    if fc_kind == "soffit":
+                        return (
+                            fuel_station_de.render_canopy_soffit(
+                                w=texture_atlas.SHOP_SLOT_W, h=texture_atlas.SHOP_SLOT_H
+                            ),
+                            fuel_station_de.render_canopy_soffit_emissive(
+                                w=texture_atlas.SHOP_SLOT_W, h=texture_atlas.SHOP_SLOT_H
+                            ),
+                        )
+                    return (
+                        fuel_station_de.render_canopy_collar(
+                            col_obj.brand_key,
+                            col_obj.brand_label,
+                            w=texture_atlas.SHOP_SLOT_W,
+                            h=texture_atlas.SHOP_SLOT_H,
+                        ),
+                        fuel_station_de.render_canopy_collar_emissive(
+                            col_obj.brand_key,
+                            col_obj.brand_label,
+                            w=texture_atlas.SHOP_SLOT_W,
+                            h=texture_atlas.SHOP_SLOT_H,
+                        ),
+                    )
+
+                fc_pages = texture_atlas.pack_atlas_pages(
+                    fc_entries,
+                    _render_fc_pair,
+                    out_dir,
+                    vfs_dir,
+                    prefix="fc",
+                    skip_render_if_cached=True,
+                    slot_w=texture_atlas.SHOP_SLOT_W,
+                    slot_h=texture_atlas.SHOP_SLOT_H,
+                    pad_px=texture_atlas.SHOP_INNER_PAD,
+                    use_bc7=True,
+                    bc7_fast_mode=True,
+                    emissive_pair=True,
+                )
+                if fc_pages:
+                    fc_mat_name = fc_pages[0]["mat_name"]
+                    fc_vfs_tex = fc_pages[0]["vfs_path"]
+                    fc_em_vfs = fc_pages[0].get("emissive_vfs_path")
+                    for fc_pg in fc_pages:
+                        uv_map.update(fc_pg["uv_map"])
+
             if mat_name and vfs_tex:
                 street_blob = placement.encode_streets_and_furniture_mesh(
                     posts,
@@ -456,6 +530,7 @@ def build_streets_and_yards(
                     uv_map,
                     (x0, y0, 0.0),
                     fuel_mat=fp_mat_name,
+                    fc_mat=fc_mat_name,
                     park_plan=park_plan,
                     lm_plan=lm_plan,
                     ground=ground,
@@ -475,6 +550,16 @@ def build_streets_and_yards(
                         if fp_em_vfs:
                             fp_entry["emissiveMap"] = fp_em_vfs
                         street_face[fp_mat_name] = fp_entry
+                    if fc_mat_name and fc_vfs_tex:
+                        fc_entry = {
+                            "texture": fc_vfs_tex,
+                            "emissive": True,
+                            "nits": 32,
+                            "glowColor": "1 0.96 0.90",
+                        }
+                        if fc_em_vfs:
+                            fc_entry["emissiveMap"] = fc_em_vfs
+                        street_face[fc_mat_name] = fc_entry
 
     yard_rows: list[list] = []
     if items and near_roads:

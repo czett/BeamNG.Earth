@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+os.environ.setdefault(
+    "BNE_REGIONAL_DIR",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "regional"),
+)
 import sys
 import unittest
 from types import SimpleNamespace
