@@ -11,8 +11,6 @@
 local M = {}
 local localplayers = require('beamngEarth/localplayers')
 local controlled = {}
-local tableClear = table.clear or function(t) for k in pairs(t) do t[k] = nil end end
-local jbeamCache, jbeamNext = {}, {}
 
 M.PLAYER_R = 320        -- m: another player's or a player-spawned car (roads.lua COLLIDE_M min, the active car's slow radius)
 M.TRAFFIC_R = 80        -- m: an AI traffic car
@@ -91,9 +89,7 @@ end
 -- terrain block and its own island follow it as for any car.
 M.WALKER_JBEAM = 'unicycle'
 function M.isWalker(o)
-  local fn = o and o.getJBeamFilename
-  if not fn then return false end
-  local ok, name = pcall(fn, o)
+  local ok, name = pcall(function() return o.getJBeamFilename and o:getJBeamFilename() end)
   return ok and name == M.WALKER_JBEAM
 end
 
@@ -102,30 +98,34 @@ end
 -- forever (in game 2026-11-10: z -1.17e6 at 2100 m/s), and as 'player' cars each was an island of its own that moved
 -- every second: terrain patches and solid trees remade round it, a be:reloadCollision every 6 s even with the player
 -- parked (0 in 40 s with them left out).
+-- Since 2026-11-27 every model whose info.json says "Type": "Prop" (the game's own cones, barriers, ramps, spike
+-- strips; another mod's props: the AWS Tornado mod's debris, ~/bnge-tests/compat/AWS_COMPAT.md) is one: it pools up to
+-- 28 debris "vehicles" parked inactive over a storm km away, each was a 'player' car (an island of its own with solid
+-- trees, a focus the server built road tiles round), and farcars.lua saved and deleted the ones past 2.5 km, so the mod
+-- spawned them again (a long frame each) and lost them again 5 s later. A prop is not a car someone drives: no island
+-- of its own (it lies in the active car's, or is the mod's to handle) and never saved and taken out.
 M.PROP_JBEAMS = { spikestrip = true }
 M.PROP_TYPE = 'prop'
 local propType = {}     -- jbeam -> true / false: its info.json's Type, read once
-function M._infoType(name)           -- (tests: replaced) the model's info.json Type, or nil
-  if type(jsonReadFile) ~= 'function' then return nil end
+-- (tests: replaced) the model's info.json Type ('' when it names none) and whether the file was read: a failed read
+-- (no file, not mounted yet, a parse error) is not kept, so the model is looked at again next time
+function M._infoType(name)
+  if type(jsonReadFile) ~= 'function' then return nil, false end
   local ok, info = pcall(jsonReadFile, '/vehicles/' .. name .. '/info.json')
-  return ok and type(info) == 'table' and type(info.Type) == 'string' and info.Type or nil
+  if not (ok and type(info) == 'table') then return nil, false end
+  return type(info.Type) == 'string' and info.Type or '', true
 end
-local function isPropName(name)
-  if type(name) ~= 'string' then return false end
+function M.isProp(o)
+  local ok, name = pcall(function() return o.getJBeamFilename and o:getJBeamFilename() end)
+  if not ok or type(name) ~= 'string' then return false end
   if M.PROP_JBEAMS[name] then return true end
   local known = propType[name]
   if known == nil then
-    local t = M._infoType(name)
+    local t, read = M._infoType(name)
     known = type(t) == 'string' and t:lower() == M.PROP_TYPE
-    propType[name] = known
+    if read then propType[name] = known end
   end
   return known
-end
-function M.isProp(o)
-  local fn = o and o.getJBeamFilename
-  if not fn then return false end
-  local ok, name = pcall(fn, o)
-  return ok and isPropName(name)
 end
 function M._resetPropTypes() propType = {} end
 
@@ -157,36 +157,27 @@ function M.vehicles()
     if ok and type(d) == 'table' then for _, id in pairs(d) do parked[id] = true end end
   end
   -- (other BeamMP players' cars floating off our block, mpsession.lua: nothing is made solid round them)
+  local buses = package.loaded['beamngEarth/busparked']
   local ms = package.loaded['beamngEarth/mpsession']
   local floats = ms and ms.isFloating
-  tableClear(jbeamNext)
   for i = 0, be:getObjectCount() - 1 do
     local o = be:getObject(i)
-    if o and o.getPosition then
+    local occupied = false
+    local keep = o and o.getPosition and not (floats and floats(o:getId())) and not M.isWalker(o)
+    if keep then
+      occupied = localplayers.controlled(o:getId(), o, controlled)
+      keep = occupied or not M.isProp(o)       -- (a prop someone drives is their car)
+    end
+    if keep then
       local id = o:getId()
-      if not (floats and floats(id)) then
-        local jb = jbeamCache[id]
-        if jb == nil then
-          local fn = o.getJBeamFilename
-          if fn then
-            local ok, name = pcall(fn, o)
-            jb = (ok and type(name) == 'string') and name or false
-          else
-            jb = false
-          end
-        end
-        jbeamNext[id] = jb
-        if jb ~= M.WALKER_JBEAM and not isPropName(jb) then
-          local p = o:getPosition()
-          local occupied = localplayers.controlled(id, o, controlled)
-          out[#out + 1] = { id = id, x = p.x, y = p.y, z = p.z, controlled = occupied,
-            kind = occupied and 'player' or traffic[id] and 'traffic' or parked[id] and 'parked' or 'player' }
-        end
-      end
+      local p = o:getPosition()
+      -- (our bus at a bus station is parked: as a 'player' car it got a ground island of its own and farcars.lua
+      -- saved and deleted it 2.5 km away, so every station spawned a new one, a ~1 s frame: busparked.lua)
+      if not occupied and buses and buses.isOurs(id) then parked[id] = true end
+      out[#out + 1] = { id = id, x = p.x, y = p.y, z = p.z, controlled = occupied,
+        kind = occupied and 'player' or traffic[id] and 'traffic' or parked[id] and 'parked' or 'player' }
     end
   end
-  jbeamCache, jbeamNext = jbeamNext, jbeamCache
-  tableClear(jbeamNext)
   return out
 end
 

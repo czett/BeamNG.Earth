@@ -32,3 +32,5 @@ setExtensionUnloadMode('beamngEarth_transportModes', 'manual')
 setExtensionUnloadMode('beamngEarth_locationRadio', 'manual')
 -- Turn-by-Turn Navigation & Highway-Exit Engine (turnByTurn.lua).
 setExtensionUnloadMode('beamngEarth_turnByTurn', 'manual')
+-- The live air traffic (airtraffic.lua: off by default; while off it has no per-frame hook at all).
+setExtensionUnloadMode('beamngEarth_airtraffic', 'manual')

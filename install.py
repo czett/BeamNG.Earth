@@ -224,11 +224,9 @@ def choose_user_dir(args):
 
 # --- the mod ------------------------------------------------------------------------------------
 
-# files made in the installed copy at install time, not in the source (skypatch.py): the sky and the interior
-# patch flags, neither part of the mod's hash. (The DDS textures made from mod/texture_sources, modtextures.py, are
-# not either: they are checked against its stamp.)
-GENERATED = ("lua/ge/extensions/beamngEarth/skypatch_flag.lua",
-             "lua/ge/extensions/beamngEarth/interiorpatch_flag.lua")
+# files made in the installed copy at install time, not in the source (skypatch.py): not part of its hash. (The DDS
+# textures made from mod/texture_sources, modtextures.py, are not either: they are checked against its stamp.)
+GENERATED = ("lua/ge/extensions/beamngEarth/skypatch_flag.lua",)
 
 
 def tree_hash(path, skip=()):
@@ -297,8 +295,9 @@ def ensure_mods_not_disabled(user_dir):
     return True
 
 
-def install_mod(user_dir, assume_yes, dry_run, quiet=False, game_running=False):
-    """Copy the mod into the user folder. Returns 'current', 'enabled' (current, but it had been turned off in the
+def install_mod(user_dir, assume_yes, dry_run, quiet=False, game_running=False, env=None):
+    """Copy the mod into the user folder (env: the start's environment with its cliff choice frozen, the caller's
+    cliffsettings.frozen_env; default this process's: no choice frozen means the defaults, never a read here). Returns 'current', 'enabled' (current, but it had been turned off in the
     game's mod list), 'updated', 'installed', 'kept' or None (dry run); quiet: no messages but the notes (the launcher
     prints one status line); game_running: the game is open (its settings are not touched: ensure_mods_not_disabled)."""
     def note(msg):
@@ -317,7 +316,7 @@ def install_mod(user_dir, assume_yes, dry_run, quiet=False, game_running=False):
     if enabled:
         say("Mod: it had been turned off in the game's mod list (a BeamMP server does that); turned it back on.")
     try:
-        todo = modtextures.plan(env=dict(os.environ, BNGE_USER_DIR=user_dir))
+        todo = modtextures.plan(env=dict(os.environ if env is None else env, BNGE_USER_DIR=user_dir))
     except modtextures.TexturesError as e:
         fail(f"the mod's textures cannot be made: {e}")
     made = modtextures.generated(todo)
@@ -542,82 +541,6 @@ def reload_running_game(user_dir):
 
 # --- the server's Python environment ------------------------------------------------------------
 
-def _native_binary():
-    return os.path.join(ROOT, "server", "earthfast.pyd" if IS_WIN else "earthfast.abi3.so")
-
-
-def _native_needs_build():
-    """True when native/earthfast sources exist, cargo is on PATH, and the compiled extension is missing or older."""
-    crate = os.path.join(ROOT, "native", "earthfast")
-    if not os.path.isfile(os.path.join(crate, "Cargo.toml")) or not shutil.which("cargo"):
-        return False
-    out = _native_binary()
-    if not os.path.isfile(out):
-        return True
-    try:
-        out_mtime = os.path.getmtime(out)
-    except OSError:
-        return True
-    for sub in ("earthfast", "roadsys"):
-        base = os.path.join(ROOT, "native", sub)
-        if not os.path.isdir(base):
-            continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [d for d in dirnames if d != "target"]
-            for fn in filenames:
-                if fn.endswith((".rs", ".toml", ".lock")):
-                    try:
-                        if os.path.getmtime(os.path.join(dirpath, fn)) > out_mtime:
-                            return True
-                    except OSError:
-                        pass
-    return False
-
-
-def build_native(dry_run):
-    """Build native/earthfast into server/earthfast.abi3.so (or .pyd) when sources are newer than the binary."""
-    if not _native_needs_build():
-        return
-    script = os.path.join(ROOT, "tools", "build_native.py")
-    cmd = [sys.executable, script]
-    if not IS_WIN and not (shutil.which("cargo-zigbuild") and shutil.which("zig")):
-        cmd.append("--host-glibc")
-    if dry_run:
-        say(f"(dry run) would build native extension: {' '.join(cmd)}")
-        return
-    say("Native module: building native/earthfast (cargo build --release) ...")
-    r = subprocess.run(cmd, cwd=ROOT)
-    if r.returncode != 0 or not os.path.isfile(_native_binary()):
-        fail("could not build the native module (native/earthfast).")
-
-
-def _install_native_into_venv(py, dry_run):
-    """Copy the compiled earthfast extension into .venv's site-packages so `import earthfast` works directly."""
-    src = _native_binary()
-    if not os.path.isfile(src):
-        return
-    if dry_run:
-        say(f"(dry run) would install {os.path.basename(src)} into {VENV} site-packages")
-        return
-    r = subprocess.run([py, "-c", "import sysconfig; print(sysconfig.get_path('platlib'))"],
-                       capture_output=True, text=True, errors="replace")
-    if r.returncode != 0 or not r.stdout.strip():
-        return
-    platlib = r.stdout.strip()
-    os.makedirs(platlib, exist_ok=True)
-    dst = os.path.join(platlib, os.path.basename(src))
-    if os.path.isfile(dst):
-        try:
-            import filecmp
-            if filecmp.cmp(src, dst, shallow=False):
-                return
-        except OSError:
-            pass
-    tmp = dst + ".new"
-    shutil.copyfile(src, tmp)
-    os.replace(tmp, dst)
-
-
 def venv_python():
     return os.path.join(VENV, "Scripts", "python.exe") if IS_WIN else os.path.join(VENV, "bin", "python")
 
@@ -659,7 +582,6 @@ def setup_venv(dry_run):
     if r.returncode != 0:
         fail("the packages were installed but do not import:\n" + r.stderr)
     say("Python packages: ready (" + r.stdout.strip() + ")")
-    _install_native_into_venv(py, dry_run)
     with open(REQ_STAMP, "w", encoding="utf-8") as f:     # start.py updates the packages when the list changes
         f.write(requirements_hash())
 
@@ -686,10 +608,31 @@ def load_config():
         return {}
 
 
+def freeze_cliff_choice(user_dir, settings=None, env=None):
+    """This start's environment with its cliff choice frozen (cliffsettings.frozen_env: from settings when given, else
+    the settings file of user_dir read once), handed explicitly to the texture plan (install_mod) and the cliff
+    preparation, so they share one choice and neither reads the file (tq259 round 7, Codex r259f #2, r259g F2). env:
+    the server's base environment (launcher.server_base_env: BNGE_SERVER_ENV's BNE_CLIFFS is the child's, tq259 round
+    8, Codex r259j #6), default this process's; never changed, a copy of it when the cliffs are off. When the reader
+    cannot load, the defaults are published (CHOICES_ENV "{}", cliffsettings.choices({})): no inherited choice, in
+    CHOICES_ENV or in the restart page's START_ENV values, can be taken instead (tq259 round 9, Codex r259n P3 #6)."""
+    env = dict(os.environ if env is None else env)
+    try:
+        server = os.path.join(ROOT, "server")
+        if server not in sys.path:
+            sys.path.insert(0, server)
+        import cliffsettings
+        return cliffsettings.frozen_env(dict(env, BNGE_USER_DIR=user_dir), settings)
+    except Exception:
+        env["BNGEARTH_CLIFF_CHOICES"] = "{}"        # (cliffsettings.CHOICES_ENV: the defaults; env is canonical: a
+        return env                                  # copy of os.environ or of server_base_env, upper-case on Windows)
+
+
 def main():
     ap = argparse.ArgumentParser(description=f"Install BeamNG.Earth {version()}: the mod into BeamNG.drive and "
                                              "the companion server's Python packages into .venv.")
     ap.add_argument("--user-dir", help="BeamNG.drive user folder (default: found automatically)")
+    ap.add_argument("--game-dir", help="BeamNG.drive installation for optional private cliff contact textures")
     ap.add_argument("--yes", "-y", action="store_true", help="answer yes to every question (replace an older mod copy, "
                                                              "pick the first user folder found)")
     ap.add_argument("--no-venv", action="store_true", help="only install the mod; skip the Python environment")
@@ -701,10 +644,13 @@ def main():
              "Get it from https://www.python.org/downloads/")
     say(f"BeamNG.Earth {version()} installer")
     say("")
-    build_native(args.dry_run)
     user_dir = choose_user_dir(args)
+    env = freeze_cliff_choice(user_dir)
     try:
-        install_mod(user_dir, args.yes, args.dry_run)
+        install_mod(user_dir, args.yes, args.dry_run, env=env)
+        if not args.dry_run:
+            import cliffstock
+            cliffstock.prepare_enabled(args.game_dir, user_dir, env=env, diagnostic=say)
     except OSError as e:
         fail(f"could not copy the mod: {e}\n  Close BeamNG.drive if it is running and try again.")
     if args.no_venv:

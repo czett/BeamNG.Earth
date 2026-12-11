@@ -38,6 +38,7 @@ ROOT = os.path.dirname(HERE)
 SERVER = os.path.join(ROOT, "server")
 sys.path.insert(0, SERVER)
 sys.path.insert(0, HERE)
+import npyguard  # noqa: E402,F401  (first: numpy's AVX-512 kernels held back before anything imports numpy)
 
 import build_decisions as bd  # noqa: E402
 
@@ -250,7 +251,12 @@ def main():
     import cdn
     import netfetch
     if "BNGE_DEM_CDN" not in os.environ:    # (the DEM packs' release from the switch file, as a player's server)
-        os.environ["BNGE_DEM_CDN"] = cdn.dem_release(netfetch.Fetcher(), a.cache) or "off"
+        rel = cdn.dem_release(netfetch.Fetcher(), a.cache)
+        os.environ["BNGE_DEM_CDN"] = rel or "off"   # (the spawned workers read it at their import of mtrelease)
+        # (this process imported mtrelease above, with no release yet: the same pin here, as earthd does, or this
+        # lkey (dem.source_cache_id) is not the workers' and no place is packed)
+        import mtrelease
+        mtrelease.MT_CDN_RELEASE = rel
     stats = []
     for name, s, w, n, e in places:
         st = build_place(a, re.sub(r"\s+", " ", name), (s, w, n, e), seed)

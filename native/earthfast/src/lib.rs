@@ -241,6 +241,7 @@ mod quality;
 mod aerialcov;
 mod decisions;
 mod lidarz;
+mod jobtrace;  // the opt-in job trace (tq384 stage 0, server/jobtrace.py)
 mod paintlist;
 mod paintpar;
 mod nearcross;
@@ -6845,6 +6846,9 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // (500: enu_rings / enu_bounds, mapgeom's many-ring conversions)
     m.add_function(wrap_pyfunction!(subpoly::sub_polyline, m)?)?;
     m.add_function(wrap_pyfunction!(subpoly::sub_polylines, m)?)?;
+    // 695 (tq259, Codex r259-roadfix #1): pool_stations (subpoly::pool_station, where a mapped range fraction lies on a
+    // projected line, the pool's metric: roadsys._run_lines' stops; RoadsysSegments(ll=) remaps its ranges by it)
+    m.add_function(wrap_pyfunction!(subpoly::pool_stations, m)?)?;
     // (504: roads.sub_polyline and its many-ring batch)
     m.add_function(wrap_pyfunction!(reframe_segs, m)?)?;
     m.add_function(wrap_pyfunction!(bc7_encode, m)?)?;
@@ -8076,6 +8080,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(roofs::add_roof_features, m)?)?;
     facade3d::register(m)?;
     // 684: texdds::encode_bc7_dds (full-mip-chain BC7 DDS encoder for DE signage/atlases)
-    m.add("VERSION", 684)?;
+    jobtrace::register(m)?;   // (the opt-in job trace, tq384 stage 0; JOBTRACE_ABI 1 names its interface)
+    m.add("VERSION", 700)?;  // (700: jobtrace_*, tq384 stage 0; 699: roadtone green_cast, a tone row's 10th column (paved / concrete green-cast margin), tq340 (the integrator renumbers: m1refine-299, pr1528-review, pr1556-review also claim 699); 698: winter's far slot leases above the roads' 697, friday merge; 694: QP_FORMAT 11 landing knot bounds whatever the centre's credit, tq255; roads-worse-fix holds 693: the branch landing second renumbers above the other; 690: QP_FORMAT 10 landing_dig, tq252 (R2's profile_pin_field qtaper and the face-edge holds cut in tq259 r15, Codex r259m); 687: roadsys_end_digs, tq240 S1; 688: square.rs keep, SQ_FORMAT 3: a deck end at a tunnel's mouth keeps its ground; 689: keep_ends pass, dig_w = max(kept base, mouth), roadsys_pins_legacy kw, roadsys_end_digs removed, SQ_FORMAT 4)
     Ok(())
 }

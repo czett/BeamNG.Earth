@@ -73,6 +73,17 @@ class GraphTest(unittest.TestCase):
                 g = graph([[(0, 0), (length, 0)]], ["primary"])
                 self.assertEqual(g["edges"], [])
 
+    def test_distant_copy_does_not_hide_road_inside_window(self):
+        distant = features([[(10000, 0), (10200, 0)]], ["secondary"], ids=["shared"])
+        local = features([[(-100, 0), (100, 0)]], ["secondary"], ids=["shared"])
+        expected = navgraph.build(FRAME, [local], flat, (0., 0.), window=500.)
+        self.assertTrue(expected["edges"])
+        for cells in ([distant, local], [local, distant], [distant, local, local]):
+            with self.subTest(distant_first=cells[0] is distant, copies=len(cells)):
+                actual = navgraph.build(FRAME, cells, flat, (0., 0.), window=500.)
+                self.assertEqual(actual["nodes"], expected["nodes"])
+                self.assertEqual(actual["edges"], expected["edges"])
+
     def test_rumble_heuristic_is_country_and_road_type_scoped(self):
         motorway = SimpleNamespace(kind="paved", cls="motorway", urban=True, link=False)
         rural_primary = SimpleNamespace(kind="paved", cls="primary", urban=False, link=False)
@@ -86,21 +97,6 @@ class GraphTest(unittest.TestCase):
         self.assertFalse(navgraph.rumble_eligible("GB", rural_primary))
         self.assertFalse(navgraph.rumble_eligible("AU", link))
         self.assertFalse(navgraph.rumble_eligible("AU", gravel))
-        # German Autobahn outer edge Rüttelstreifen: motorways only (not links or lower classes)
-        self.assertTrue(navgraph.rumble_eligible("DE", motorway))
-        self.assertFalse(navgraph.rumble_eligible("DE", rural_primary))
-        self.assertFalse(navgraph.rumble_eligible("DE", urban_primary))
-        self.assertFalse(navgraph.rumble_eligible("DE", link))
-        self.assertFalse(navgraph.rumble_eligible("DE", gravel))
-
-    def test_rumble_flag_is_serialized_for_german_autobahn(self):
-        f = features([[(0, 0), (500, 0)]], ["motorway"])
-        f.rules["connectors"] = rules([(0, "A", 0.0, 0.0), (0, "B", 1.0, 1.0)])
-        de = navgraph.build(FRAME, [f], flat, (0.0, 0.0), mph=False, country="DE",
-                            urban_fn=lambda lat, lon: np.zeros_like(lat, dtype=bool))
-        self.assertTrue(de["edges"])
-        self.assertTrue(all(len(e) > 11 and e[11] is True for e in de["edges"]),
-                        "German Autobahn mainline edges carry the rumble flag")
 
     def test_rumble_flag_is_serialized_for_rural_australian_highway(self):
         f = features([[(0, 0), (500, 0)]], ["primary"])
@@ -122,9 +118,7 @@ class GraphTest(unittest.TestCase):
         self.assertAlmostEqual(p["roadDensityKmKm2"], 0.3 / (np.pi * 0.75 ** 2), places=2)
         self.assertEqual(p["roadClass"], "primary")
         self.assertIn("target", p)
-        self.assertTrue(all(len(e) >= 14 and e[13] == navgraph.ROAD_CLASS_CODES["primary"] and e[12] == 0
-                            for e in g["edges"]),
-                        "primary edges carry compact roadClass code and highway flag 0")
+        self.assertTrue(all(len(e) == 8 for e in g["edges"]), "the edges as before")
 
     def test_rough_osm_smoothness_marks_road_without_changing_speed_targets(self):
         """Roughness is metadata for the traffic driver profile, not a fabricated speed limit."""
@@ -445,6 +439,81 @@ class GraphTest(unittest.TestCase):
         for n in on:
             self.assertAlmostEqual(n[2], 10.0 + 4.0 * (n[0] - 50.0) / 100.0, delta=0.05)
         self.assertTrue(all(n[2] == 10.0 for n in off), "the ground (flat 10 m) off the bridge")
+
+    def test_a_lane_section_takes_its_roads_deck(self):
+        """A road's lane section ("<road>~lanes<a>-<b>", lanesections.split) stands on the deck planned under the
+        road's own id, and the road on its sections' decks: the A7's southbound Zillbach viaduct (2026-11-16) was a
+        section in the graphs centred south of its middle and its nodes stood on the valley floor 22-28 m under it."""
+        deck = (np.array([(50.0, 0.0), (150.0, 0.0)]), np.array([10.0, 14.0]))
+        for fid, key in (("id000~lanes000000000-1000000000", "id000"), ("id000", "id000~lanes200000000-800000000")):
+            f = features([[(0, 0), (200, 0)]], ["primary"])
+            f.ids = np.array([fid], dtype=object)
+            f.rules["connectors"] = rules([(0, "A", 0.0, 0.0), (0, "B", 1.0, 1.0)])
+            g = navgraph.build(FRAME, [f], flat, (0.0, 0.0), decks={key: [deck]})
+            on = [n for n in g["nodes"].values() if 55 < n[0] < 145]
+            self.assertTrue(on, fid)
+            for n in on:
+                self.assertAlmostEqual(n[2], 10.0 + 4.0 * (n[0] - 50.0) / 100.0, delta=0.05, msg=(fid, key))
+            self.assertTrue(all(n[2] == 10.0 for n in g["nodes"].values() if n[0] < 40 or n[0] > 160))
+        f = features([[(0, 0), (200, 0)]], ["primary"])
+        f.rules["connectors"] = rules([(0, "A", 0.0, 0.0), (0, "B", 1.0, 1.0)])
+        g = navgraph.build(FRAME, [f], flat, (0.0, 0.0), decks={"id001~lanes000000000-1000000000": [deck]})
+        self.assertTrue(all(n[2] == 10.0 for n in g["nodes"].values()), "another road's deck is never read")
+
+    def test_family_reach_follows_section_placement(self):
+        """A section placed further off its road's line than SECTION_DECK_M (a five-lane motorway's right_of:1: 6 m)
+        still reads its road's deck, as far as its own placement and no further (Codex review of PR #1395)."""
+        deck = (np.array([(0.0, 0.0), (100.0, 0.0)]), np.array([20.0, 20.0]))
+        sec = "r~lanes000000000-500000000"
+        fam = navgraph._Roads({"r": [deck]}, {"r": 6.0})
+        self.assertEqual(navgraph._deck_z(fam, sec, 50.0, 6.5), 20.0)
+        self.assertIsNone(navgraph._deck_z(fam, sec, 50.0, 10.5), "past its placement + SECTION_DECK_M")
+        self.assertIsNone(navgraph._deck_z(navgraph._Roads({"r": [deck]}), sec, 50.0, 6.5), "no placement known: 4 m")
+        self.assertIsNone(navgraph._deck_z(fam, sec, 103.2, 0.0), "the wider reach is sideways: not 3 m past an end")
+        self.assertIsNone(navgraph._deck_z(fam, sec, -3.2, 2.0), "nor before its start")
+        self.assertEqual(navgraph._deck_z(fam, sec, 101.0, 5.0), 20.0, "1.5 m past an end, placed beside it")
+        f = features([[(0, 0), (200, 0)]], ["motorway"])
+        f.ids = np.array([sec], dtype=object)
+        col = np.empty(1, object)
+        col[0] = {"offset": -6.0, "shift": -2.0, "extra": 3.5, "end_off": (-4.0, -6.0)}
+        f.attrs[navgraph.lanesections.PROFILE] = col
+        self.assertEqual(navgraph._section_shifts([f, None]), {"r": 6.0})
+
+    def test_open_floor_family_reach(self):
+        """A lane section placed 6 m beside its road's line still finds the open floor planned under the road's id
+        (all the edge's points within the family's sideways reach), not past the floor's ends."""
+        floor = (np.array([(0.0, 0.0), (100.0, 0.0)]), np.array([5.0, 5.0]))
+        sec = "r~lanes000000000-500000000"
+        fam = navgraph._Roads({"r": [floor]}, {"r": 6.0})
+        self.assertTrue(navgraph._open_floor_of(fam, sec, [(20.0, 6.0), (80.0, 6.0)]))
+        self.assertFalse(navgraph._open_floor_of(fam, sec, [(20.0, 6.0), (104.0, 6.0)]))
+        self.assertFalse(navgraph._open_floor_of(navgraph._Roads({"r": [floor]}), sec, [(20.0, 6.0)]))
+        self.assertTrue(navgraph._open_floor_of(fam, "r", [(20.0, 1.0)]))
+        self.assertFalse(navgraph._open_floor_of(fam, "r", [(20.0, 6.0)]), "the road's own floor: 1.5 m as before")
+
+    def test_deck_keys(self):
+        deck = (np.array([(0.0, 0.0), (100.0, 0.0)]), np.array([20.0, 20.0]))
+        fam = navgraph._Roads({"r": [deck], "q": [deck]})
+        self.assertEqual(navgraph._deck_keys(fam, "r~lanes1-2"), ["r"])
+        self.assertEqual(navgraph._deck_keys(fam, "r"), ["r"])
+        self.assertEqual(navgraph._deck_keys(fam, "x"), [])
+        self.assertEqual(navgraph._deck_keys({"r": [deck]}, "r~lanes1-2"), [])
+
+    def test_deck_z_family_lookup(self):
+        deck = (np.array([(0.0, 0.0), (100.0, 0.0)]), np.array([20.0, 20.0]))
+        plain = {"r": [deck]}
+        self.assertIsNone(navgraph._deck_z(plain, "r~lanes000000000-500000000", 50.0, 0.0), "a plain dict: as before")
+        fam = navgraph._Roads(plain)
+        self.assertEqual(navgraph._deck_z(fam, "r~lanes000000000-500000000", 50.0, 3.0), 20.0,
+                         "a section placed a lane off its road's line still finds the deck")
+        self.assertIsNone(navgraph._deck_z(fam, "r~lanes000000000-500000000", 50.0, 5.0), "SECTION_DECK_M")
+        self.assertIsNone(navgraph._deck_z(fam, "r", 50.0, 3.0), "its own parts keep the 1.5 m reach")
+        self.assertIsNone(navgraph._deck_z(fam, "r~lanes000000000-500000000", 110.0, 0.0), "past the deck's end")
+        self.assertIsNone(navgraph._deck_z(fam, "q", 50.0, 0.0), "no other road's")
+        self.assertTrue(navgraph._has_parts(fam, "r~lanes1-2") and not navgraph._has_parts(fam, "q"))
+        self.assertEqual(navgraph._road_parts(fam, "r~lanes1-2"), [deck])
+        self.assertEqual(navgraph._road_parts(fam, "r"), [deck])
+        self.assertEqual(navgraph._road_parts({"x": [deck]}, "x~lanes1-2"), ())
 
 
 
@@ -892,6 +961,7 @@ class RulesTest(unittest.TestCase):
         self.assertAlmostEqual(navgraph.road_mph(F, 0, res), 25.0)
 
     def test_kmh_defaults_are_limits_a_km_h_country_posts(self):
+        # (the player's report KK25CFD8: an unmapped tertiary through Nuerburg drove and posted 35 mph, a 55 km/h sign)
         import speedsigns
 
         class F:
@@ -1056,70 +1126,3 @@ class PostedLimitTest(unittest.TestCase):
         self.assertEqual(ng.posted_field(24.6, 18.0, True), 24.6)     # (a bend: the limit)
         self.assertEqual(ng.posted_field(24.6, 18.0, False), -24.6)   # (the class's default: negative)
         self.assertIsNone(ng.posted_field(None, 10.0, True))
-
-
-class AutobahnMetadataTest(unittest.TestCase):
-    """Loop 8: Autobahn unlimited vs posted motorway edge metadata (e[12]) and motorway curve comfort."""
-
-    def test_german_autobahn_unlimited_vs_posted_edge_flag(self):
-        f = features([[(0, 0), (400, 0)]], ["motorway"])
-        f.rules["connectors"] = rules([(0, "A", 0.0, 0.0), (0, "B", 1.0, 1.0)])
-        f.rules["oneway"] = rules([(0, 1.0)], "float")
-        g_unlim = navgraph.build(FRAME, [f], flat, (0.0, 0.0), mph=False, country="DE",
-                                 urban_fn=lambda lat, lon: np.zeros_like(lat, dtype=bool))
-        self.assertTrue(g_unlim["edges"])
-        self.assertTrue(all(len(e) >= 13 and e[12] == 2 for e in g_unlim["edges"]),
-                        "untagged rural DE motorway emits unlimited Autobahn flag e[12] == 2")
-        self.assertTrue(all(e[5] >= navgraph.DE_RICHTGESCHWINDIGKEIT_MS - 0.1 for e in g_unlim["edges"]),
-                        "unlimited DE Autobahn keeps >= 130 km/h baseline target")
-
-        f.rules["max_speed_kmh"] = rules([(0, 120.0)], "float")
-        g_posted = navgraph.build(FRAME, [f], flat, (0.0, 0.0), mph=False, country="DE",
-                                  urban_fn=lambda lat, lon: np.zeros_like(lat, dtype=bool))
-        self.assertTrue(all(len(e) >= 13 and e[12] == 1 for e in g_posted["edges"]),
-                        "posted 120 km/h DE motorway emits highway flag e[12] == 1, not unlimited")
-
-    def test_motorway_gentle_curve_uses_higher_lateral_accel(self):
-        # Arc of radius ~500 m: standard CURVE_ACCEL (2.0) caps at ~31.6 m/s (114 km/h),
-        # while MOTORWAY_CURVE_ACCEL (3.2) allows ~40.0 m/s (144 km/h).
-        r = 500.0
-        ang = np.linspace(0.0, 0.4, 9)
-        xy = np.column_stack([r * np.sin(ang), r * (1.0 - np.cos(ang))])
-        v_std = navgraph._speed_profile(xy, 7.4, True, limit=40.0, urban=False, curve_accel=navgraph.CURVE_ACCEL)
-        v_mw = navgraph._speed_profile(xy, 7.4, True, limit=40.0, urban=False, curve_accel=navgraph.MOTORWAY_CURVE_ACCEL)
-        self.assertGreater(float(v_mw.min()), float(v_std.min()) + 5.0,
-                           "banked motorway curve profile avoids unnecessary braking")
-
-    def test_road_class_codes_emitted_and_survive_short_ids(self):
-        expected = [
-            ("motorway", False, "motorway"),
-            ("motorway", True, "motorway_link"),
-            ("trunk", False, "trunk"),
-            ("trunk", True, "trunk_link"),
-            ("primary", False, "primary"),
-            ("primary", True, "primary_link"),
-            ("secondary", False, "secondary"),
-            ("secondary", True, "secondary_link"),
-            ("tertiary", False, "tertiary"),
-            ("tertiary", True, "tertiary_link"),
-            ("residential", False, "residential"),
-            ("living_street", False, "living_street"),
-            ("unclassified", False, "unclassified"),
-            ("service", False, "service"),
-        ]
-        self.assertEqual({name for _, _, name in expected}, set(navgraph.ROAD_CLASS_CODES))
-        for cls, is_link, name in expected:
-            with self.subTest(name=name):
-                f = features([[(0, 0), (120, 0)]], [cls], subclasses=[(0, "link")] if is_link else [])
-                f.rules["connectors"] = rules([(0, "A", 0.0, 0.0), (0, "B", 1.0, 1.0)])
-                g = navgraph.build(FRAME, [f], flat, (0.0, 0.0), mph=False)
-                self.assertTrue(g["edges"])
-                want_code = navgraph.ROAD_CLASS_CODES[name]
-                for e in g["edges"]:
-                    self.assertGreaterEqual(len(e), 14)
-                    self.assertEqual(e[13], want_code)
-                short = navgraph.short_ids(g)
-                self.assertTrue(short["edges"])
-                for e in short["edges"]:
-                    self.assertGreaterEqual(len(e), 14)
-                    self.assertEqual(e[13], want_code)

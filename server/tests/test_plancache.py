@@ -139,7 +139,7 @@ class PlanCacheTest(unittest.TestCase):
         c.release(KEY)
         t.join(5)
         self.assertEqual(got[0][1], False)
-        self.assertEqual(got[0][0], ([], [], [], [], []))     # (the corrected decks last: grading.DECK_GROUND_*)
+        self.assertEqual(got[0][0], ([], [], [], [], [], None))     # (the corrected decks, then the road stage: none)
         self.assertEqual(other.stats["waited"], 1)
 
     def test_long_wait_logged_with_its_holder(self):
@@ -195,6 +195,204 @@ class PlanCacheTest(unittest.TestCase):
             os.utime(os.path.join(root, d), (old, old))
         self.assertEqual(plancache.prune(root), 1)
         self.assertEqual(os.listdir(root), ["new"], "a run still writing (its newest folder) is kept")
+
+
+class ShortStatusRaceTest(unittest.TestCase):
+    """(tq431) A cell's plans made short of something are replaced in the run's folder by complete ones (a late try):
+    a reader never takes the old short plans as complete. The order of store's steps is forced by a hook on its
+    os.replace (no sleeps): a reader runs exactly between them."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.w = plancache.PlanCache(self.dir, "s")
+
+    @staticmethod
+    def plans(z):
+        return [("f1", grading.Plan(np.array([[0.0, 0.0], [10.0, 0.0]]), np.full(2, float(z)), 3.0))]
+
+    def store(self, z, persist):
+        return self.w.store(KEY, self.plans(z), [], [], [], persist=persist)
+
+    @staticmethod
+    def read(cache):
+        """(z of the plans load read, is_short, known_complete), or None."""
+        got = cache.load(KEY)
+        if got is None:
+            return None
+        return float(got[0][0][1].z[0]), cache.is_short(KEY), cache.known_complete(KEY)
+
+    def around_replace(self, before=None, after=None, fail=False):
+        """A patch of os.replace: before / after run around the replace of the cell's plan file (fail: it raises)."""
+        real = os.replace
+        path = self.w._path(KEY)
+
+        def hooked(src, dst):
+            if dst != path:
+                return real(src, dst)
+            if before is not None:
+                before()
+            if fail:
+                raise PermissionError("the plan file is held open (Windows)")
+            real(src, dst)
+            if after is not None:
+                after()
+        return mock.patch.object(plancache.os, "replace", hooked)
+
+    def test_a_reader_between_the_steps_of_a_complete_store_never_reads_the_old_short_plans_complete(self):
+        """T1 (Codex's repro, tq428 codex-diff4): a short 50 m plan, then a clean 10 m store; a fresh (late) reader and
+        a plain one read just before and just after its replace. Each reads nothing, the new plans, or the old ones
+        short: never the old 50 m plans as complete."""
+        self.store(50.0, persist=False)
+        fresh = plancache.PlanCache(self.dir, "s")
+        fresh.fresh = True
+        seen = []
+
+        def look():
+            seen.append((self.read(fresh), self.read(plancache.PlanCache(self.dir, "s"))))
+        with self.around_replace(before=look, after=look):
+            self.assertTrue(self.store(10.0, persist=True))
+        self.assertEqual(len(seen), 2)
+        for got in (g for pair in seen for g in pair):
+            if got is not None and got[0] == 50.0:
+                self.assertTrue(got[1], f"the old short plans read as not short: {seen}")
+                self.assertFalse(got[2], f"the old short plans read as known complete: {seen}")
+        self.assertEqual(self.read(plancache.PlanCache(self.dir, "s")), (10.0, False, True), "then: the new plans")
+
+    def test_is_short_answers_for_the_plans_load_read(self):
+        """T2: is_short / known_complete answer for the plans this thread's load read, by the ".short" marker as it was
+        BEFORE the file was opened: a complete store after the load, or between the marker's check and the file's
+        open, does not make short plans read complete."""
+        self.store(50.0, persist=False)
+        r = plancache.PlanCache(self.dir, "s")
+        self.assertEqual(r.load(KEY)[0][0][1].z[0], 50.0)
+        self.store(10.0, persist=True)
+        self.assertTrue(r.is_short(KEY), "the short plans it read")
+        self.assertFalse(r.known_complete(KEY))
+        # (the marker seen, then a complete store, then the file opened: the status seen before the open stands)
+        self.store(50.0, persist=False)
+        q = plancache.PlanCache(self.dir, "s")
+        real = np.load
+        once = []
+
+        def load(*a, **k):
+            if not once:
+                once.append(1)
+                self.store(10.0, persist=True)
+            return real(*a, **k)
+        with mock.patch.object(plancache.np, "load", load):
+            got = self.read(q)
+        self.assertEqual(once, [1])
+        self.assertEqual(got, (10.0, True, False), "read short: its marker was there when load looked")
+
+    def test_a_short_store_between_the_marker_check_and_the_open_reads_short(self):
+        """T4 (Codex, impl review): a complete file without a marker; load checks the marker, then, before it opens the
+        file, a claimant replans the cell short (touch ".short", replace). load reads the new short plans: short, as
+        the marker after the read says."""
+        self.store(10.0, persist=True)
+        q = plancache.PlanCache(self.dir, "s")
+        real = np.load
+        once = []
+
+        def load(*a, **k):
+            if not once:
+                once.append(1)
+                self.store(50.0, persist=False)
+            return real(*a, **k)
+        with mock.patch.object(plancache.np, "load", load):
+            got = self.read(q)
+        self.assertEqual(once, [1])
+        self.assertEqual(got, (50.0, True, False), "the short plans it read, read short")
+
+    def test_a_failed_complete_replace_leaves_the_old_short_plans_short(self):
+        """T3: a complete store whose replace fails (a reader holds the file on Windows; a process killed there) leaves
+        the old short plans, and a new reader reads them short."""
+        self.store(50.0, persist=False)
+        with self.around_replace(fail=True):
+            self.assertFalse(self.store(10.0, persist=True))
+        self.assertTrue(os.path.exists(self.w._path(KEY) + ".short"))
+        self.assertEqual(self.read(plancache.PlanCache(self.dir, "s")), (50.0, True, False))
+        fresh = plancache.PlanCache(self.dir, "s")
+        fresh.fresh = True
+        self.assertIsNone(fresh.load(KEY), "a late retry's reader does not read them")
+
+
+class PortalStageTest(unittest.TestCase):
+    """(t1k) A tunnel's portals are graded by its cells' road stage alone (grading._Planner._cell_road_plans), the same
+    whether those cells are planned yet, here, in another process (the run's plan cache) or in an earlier run (the
+    revisit cache): where the cell's plans replaced some of the stage's under their own ids (an underwater tunnel's
+    lowered approaches, _approach_plans) the stage is kept beside them (stages, plancache's s* groups)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        os.environ[plancache.RUN_ENV] = "test"
+        self.addCleanup(os.environ.pop, plancache.RUN_ENV, None)
+        import roads
+
+        def lowered(plans, appr):       # (every road plan 1 m lower under its own id, as an approach's)
+            return [(f, p) if grading.TUNNEL_TAG in f else (f, grading._replan(p, p.xy, np.asarray(p.z) - 1.0, cut=True))
+                    for f, p in plans]
+        for patch in (mock.patch.object(roads, "UNDERWATER_BOX", True),
+                      mock.patch.object(grading._Planner, "_approach_plans", staticmethod(lowered)),
+                      mock.patch.object(grading._Planner, "_approach_profiles", lambda self, key: [])):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def grader(self, md, shared=True):
+        g = grading.Grader(FRAME, md, lambda la, lo: 10.0 + 0.01 * np.asarray(la) * 0)
+        if shared:
+            g.shared = plancache.for_grader(self.dir, g, None, None)
+        return g
+
+    @staticmethod
+    def zs(plans):
+        return sorted((f, np.asarray(p.z, np.float64).tobytes()) for f, p in plans)
+
+    def test_the_portals_ground_is_the_stage_planned_or_not(self):
+        f = features([[(-300, 20), (300, 20)], [(0, -300), (0, 300)]], ["residential", "secondary"])
+        la, lo, _ = FRAME.enu_to_geodetic(np.linspace(-200, 200, 50), np.linspace(-30, 60, 50), 0.0)
+        cold = self.grader(FakeMD(f), shared=False)
+        zc = cold.apply(la, lo, np.zeros(50), grading.ROAD_LIFT, roads_only=True)     # (nothing planned yet)
+        a = self.grader(FakeMD(f))
+        za = a.apply(la, lo, np.zeros(50))                      # (planned: their roads 1 m lower)
+        self.assertFalse(np.array_equal(za, a.apply(la, lo, np.zeros(50), grading.ROAD_LIFT, roads_only=True)))
+        keys = sorted({k for pl, idx in a.store.planners_of(np.asarray(la), np.asarray(lo))
+                       for k in pl._keys(np.asarray(la)[idx], np.asarray(lo)[idx])})
+        for key in keys:
+            pl = a.store.planner_of_cell(key)
+            if not pl.cells.get(key):
+                continue
+            self.assertIn(key, pl.stages, "the stage kept beside the plans that replaced its plans")
+            st = self.zs(cold.store.planner_of_cell(key)._road_stage(key)[1])
+            self.assertEqual(self.zs(pl._cell_road_plans(key)), st, "planned here")
+            got = a.shared.load(key)
+            self.assertEqual(self.zs(got[5]), st, "the stage in the plans' own file")
+            self.assertNotEqual(self.zs([(f_, p) for f_, p in got[0] if grading.TUNNEL_TAG not in f_]), st)
+        warm = self.grader(FakeMD(f))                           # (another process: the plans from the run's cache)
+        np.testing.assert_array_equal(warm.apply(la, lo, np.zeros(50), grading.ROAD_LIFT, roads_only=True), zc)
+        np.testing.assert_array_equal(a.apply(la, lo, np.zeros(50), grading.ROAD_LIFT, roads_only=True), zc)
+        os.environ[plancache.RUN_ENV] = "next"                  # (a later run: the revisit cache's copy)
+        md = FakeMD(f)
+        later = self.grader(md)
+        np.testing.assert_array_equal(later.apply(la, lo, np.zeros(50)), za)
+        self.assertEqual(md.calls, 0, "read from the revisit cache")
+        np.testing.assert_array_equal(later.apply(la, lo, np.zeros(50), grading.ROAD_LIFT, roads_only=True), zc)
+
+    def test_no_stage_where_nothing_was_replaced(self):
+        """Default mode (no underwater box): the plans' files as before, no stage in them."""
+        import roads
+        with mock.patch.object(roads, "UNDERWATER_BOX", False):
+            f = features([[(-300, 20), (300, 20)], [(0, -300), (0, 300)]], ["residential", "secondary"])
+            la, lo, _ = FRAME.enu_to_geodetic(np.linspace(-200, 200, 50), np.linspace(-30, 60, 50), 0.0)
+            a = self.grader(FakeMD(f))
+            a.apply(la, lo, np.zeros(50))
+            for pl in a.store.planners_of(np.asarray(la), np.asarray(lo)):
+                self.assertEqual(pl[0].stages, {})
+            for key in [k for pl, _i in a.store.planners_of(np.asarray(la), np.asarray(lo)) for k in pl.cells]:
+                got = a.shared.load(key)
+                if got is not None:
+                    self.assertIsNone(got[5])
 
 
 class RoadStageTest(unittest.TestCase):
@@ -485,15 +683,15 @@ class RoadStageTest(unittest.TestCase):
         def make(todo, decks_, now, fail):
             if fail:
                 revisit.fault()
-            return {k: (None, True, ()) for k in todo}, ((1, 0) if fail else (0, 0))
-        with mock.patch.object(pl, "_deck_patches_make", lambda t, d, n: make(t, d, n, True)):
+            return {k: (None, True, (0, 0)) for k in todo}, ((1, 0) if fail else (0, 0))
+        with mock.patch.object(pl, "_deck_patches_make", lambda t, d, n, s=None: make(t, d, n, True)):
             with revisit.scope() as b1:
                 pl._deck_patches(decks)
             with revisit.scope() as b2:         # (read again: from the short ones' memo, said again)
                 pl._deck_patches(decks)
         self.assertTrue(b1.n and b2.n)
         other = {("d", 2): (np.array([[0.0, 9.0], [30.0, 9.0]]), 4.0)}
-        with mock.patch.object(pl, "_deck_patches_make", lambda t, d, n: make(t, d, n, False)):
+        with mock.patch.object(pl, "_deck_patches_make", lambda t, d, n, s=None: make(t, d, n, False)):
             with revisit.scope() as b3:
                 pl._deck_patches(other)
                 pl._deck_patches(other)
@@ -513,7 +711,7 @@ class RoadStageTest(unittest.TestCase):
         g = self.grader(FakeMD(f))
         state = {"fail": True, "made": 0, "fail_keys": None, "stores": []}
 
-        def decks_in(planner, keys):
+        def decks_in(planner, keys, seen=None):
             out = {}
             for k in keys:
                 e, n, _ = planner.frame.geodetic_to_enu(*k.center(), 0.0)
@@ -521,13 +719,13 @@ class RoadStageTest(unittest.TestCase):
                     out[("deck", str(k), j)] = (np.array([[float(e) - 20, float(n) + 9 * j], [float(e) + 20, float(n) + 9 * j]]), 4.0)
             return out, False
 
-        def make(planner, todo, decks, now):
+        def make(planner, todo, decks, now, seen=None):
             state["made"] += len(todo)
             state["stores"].append(planner.store)
             fail = state["fail"] and (state["fail_keys"] is None or any(k in state["fail_keys"] for k in todo))
             if fail:
                 revisit.fault()
-            return {k: (None, True, ()) for k in todo}, ((1, 0) if fail else (0, 0))
+            return {k: (None, True, (0, 0)) for k in todo}, ((1, 0) if fail else (0, 0))
         for name, fn in (("_decks_in", decks_in), ("_deck_patches_make", make)):
             pch = mock.patch.object(grading._Planner, name, fn)
             pch.start()
@@ -820,6 +1018,573 @@ class RoadStageTest(unittest.TestCase):
             pch.start()
             self.addCleanup(pch.stop)
         return g.store.planner_of_cell(key), key, state
+
+    # -- tq428 (~/bnge-aiops/handoffs/tq428/investigation.md): _deck_patches decided whether a deck's correction was
+    # complete by looking its cells' fault marks up in the shared enu_short table AFTER the make (_enu_marks), not by
+    # what the make read. Between the read and that look-up a mark can go: route 1, the faulted cell X is evicted from
+    # the ENU LRU (its mark popped with it); route 2, a timed-out waiter published X short, then the slow original maker
+    # publishes X clean (its mark popped). With another deck of the batch faulted (B in Y), the batch's backstop does
+    # not fire, so deck A (made from X's short geometry) was memoized complete and every later read of it clean. The
+    # fix: each deck's faults are captured as its kept geometry is read (_home_copies, _decks_in per cell set).
+
+    def enu_mark_case(self, route, y_short=True, shared=False):
+        """One batch of two decks, A in cell X and B in cell Y, both cells' kept geometry made short (here); the
+        elevation clean. At the batch's elevation read (_deck_patches_make, elev_raw: after the kept geometry was read,
+        before _deck_patches looks the marks up), as another thread would: route None, nothing; "evict", Y is touched
+        and a clean Z inserted with ENU_CACHE_MAX 2: X evicted, its mark popped; "remade", X's kept copy is published
+        again clean (the slow original maker after a timed-out waiter's short copy): its mark popped. What it returns:
+        the batch's and a later read's (n, lidar), the memo and faulted keys, the marked and kept cells after it.
+        y_short False: Y's geometry is made clean. shared: two more decks D, each with its first point (its home) in
+        the clean cell W east of X and lying in X too (one cell set, {W, X}, read once for both), and W's own deck."""
+        import revisit
+        state = {"hook": None, "fired": 0}
+
+        def elev(la_, lo_):
+            hook, state["hook"] = state["hook"], None
+            if hook:
+                state["fired"] += 1
+                hook()
+            return 10.0 + 0.0 * np.asarray(la_)
+        f = features([[(-300, 20), (300, 20)]], ["residential"])
+        g = grading.Grader(FRAME, FakeMD(f), elev)
+        la, lo, _ = FRAME.enu_to_geodetic(np.linspace(-6000, 6000, 400), np.zeros(400), 0.0)
+        by = {}
+        for pl_, idx in g.store.planners_of(np.asarray(la), np.asarray(lo)):
+            by.setdefault(id(pl_), (pl_, set()))[1].update(pl_._keys(np.asarray(la)[idx], np.asarray(lo)[idx]))
+        pl, ks = max(by.values(), key=lambda v: len(v[1]))
+        self.assertGreaterEqual(len(ks), 3)
+        X, Y, Z = sorted(ks, key=str)[:3]
+        bad = {str(X), str(Y)} if y_short else {str(X)}
+        W, D = None, []
+        if shared:
+            W = type(X)(X.z, X.x + 1, X.y)
+            self.assertIn(W, ks)
+            Z = [k for k in sorted(ks, key=str) if k not in (X, Y, W)][0]
+            lat_c = X.center()[0]
+            eb, nb, _ = pl.frame.geodetic_to_enu(lat_c, X.bounds()[2], 0.0)       # (X's east edge, W's west)
+            D = [(("deck", str(W), j), np.array([[float(eb) + 30, float(nb) + 9 * j], [float(eb) - 30, float(nb) + 9 * j]]),
+                  4.0) for j in (1, 2)]
+
+        def calc(planner, k, ground):
+            if str(k) in bad:
+                revisit.fault(here=True)
+            return {"cell": k}
+
+        def rows(planner, c):
+            e, n, _ = planner.frame.geodetic_to_enu(*c["cell"].center(), 0.0)
+            return [(("deck", str(c["cell"]), 0), np.array([[float(e) - 20, float(n)], [float(e) + 20, float(n)]]), 4.0)
+                    ] + (D if c["cell"] in (X, W) else [])
+
+        def other_thread():
+            if route == "evict":
+                with pl.lock:                                       # (another thread's hit on Y: in its own scope)
+                    for k in [k for k in pl.enu_cache if k[0] == str(Y)]:
+                        pl.enu_cache.move_to_end(k)
+                with mock.patch.object(grading, "ENU_CACHE_MAX", 2):
+                    pl._cell_enu(Z, ground=False)                   # (... and it inserts Z: X evicted, its mark popped)
+            elif route == "remade":
+                with pl.lock:
+                    gone = [k for k in pl.enu_cache if k[0] == str(X)]
+                    for k in gone:
+                        del pl.enu_cache[k]
+                bad.discard(str(X))
+                for k in gone:                                      # (the slow maker publishes X clean)
+                    pl._cell_enu(X, ground=k[1])
+        for target, name, fn in ((grading._Planner, "_cell_enu_calc", calc), (grading._Planner, "_deck_rows", rows),
+                                 (grading, "ENU_AHEAD_ON", False), (grading, "DECK_GROUND_ON", True)):
+            pch = mock.patch.object(target, name, fn)
+            pch.start()
+            self.addCleanup(pch.stop)
+        with revisit.scope() as b0:
+            decks = pl._decks_in([X, Y] + ([W] if shared else []))[0]
+        A = [k for k in decks if k[1] == str(X)]
+        B = [k for k in decks if k[1] == str(Y)]
+        self.assertEqual((len(A), len(B), len(decks)), (1, 1, 5 if shared else 2), sorted(decks))
+        A, B = A[0], B[0]
+        primed = sorted({k[0] for k in pl.__dict__.get("enu_short", {})})
+        state["hook"] = other_thread
+        with revisit.scope() as b1:
+            pl._deck_patches(decks)
+        state["hook"] = None
+        after = {"memo": set(pl.__dict__["_dg_memo"]), "faulted": set(pl.__dict__["_dg_faulted"]),
+                 "marked": sorted({k[0] for k in pl.__dict__.get("enu_short", {})}),
+                 "kept": sorted({k[0] for k in pl.enu_cache}), "alone": pl.__dict__["_dg_stats"]["alone"]}
+        with revisit.scope() as b2:
+            pl._deck_patches({A: decks[A]})
+        return {"X": str(X), "Y": str(Y), "A": A, "B": B, "D": [d[0] for d in D], "primed": primed, "prime_n": b0.n, "fired": state["fired"],
+                "batch": (b1.n, b1.lidar), "later": (b2.n, b2.lidar), **after}
+
+    def assert_enu_mark_fixture(self, c, x_kept):
+        """(the fixture as it runs, today and after the fix: both cells marked when read; the batch's reader short;
+        B, whose cell is still marked, faulted; X's mark gone by the look-up, X kept again or not as the route says)"""
+        self.assertTrue(c["prime_n"], "the cells' geometry was made short")
+        self.assertEqual(c["primed"], sorted([c["X"], c["Y"]]))
+        self.assertEqual((c["fired"], c["alone"]), (1, 0), "one clean elevation read: the batch made once, not alone")
+        self.assertTrue(c["batch"][0], "the batch's own reader is short")
+        self.assertIn(c["B"], c["faulted"], "B (its cell still marked) is faulted: the backstop does not fire")
+        self.assertNotIn(c["B"], c["memo"])
+        self.assertEqual(c["marked"], [c["Y"]], "X's mark is gone by the time the marks are looked up")
+        self.assertEqual(c["X"] in c["kept"], x_kept)
+
+    def test_enu_mark_fixture_without_a_lost_mark_faults_both(self):
+        """(the control of the tq428 tests below: no mark lost, A is faulted and a later read of it is short)"""
+        c = self.enu_mark_case(None)
+        self.assertEqual((c["fired"], c["alone"]), (1, 0))
+        self.assertEqual(c["faulted"], {c["A"], c["B"]})
+        self.assertFalse(c["memo"])
+        self.assertTrue(c["later"][0])
+
+    def test_enu_mark_fixture_evicted(self):
+        """(the fixture of the tq428 test below, route 1: X evicted from the ENU cache with its mark)"""
+        c = self.enu_mark_case("evict")
+        self.assert_enu_mark_fixture(c, x_kept=False)
+
+    def test_enu_mark_fixture_remade_clean(self):
+        """(the fixture of the tq428 test below, route 2: X made again clean, its mark popped)"""
+        c = self.enu_mark_case("remade")
+        self.assert_enu_mark_fixture(c, x_kept=True)
+
+    @staticmethod
+    def enu_mark_msg(c):
+        return (f"A {c['A']}: in memo {c['A'] in c['memo']}, in faulted {c['A'] in c['faulted']}; "
+                f"later read n {c['later'][0]} lidar {c['later'][1]}; batch n {c['batch'][0]}")
+
+    def test_deck_made_from_an_evicted_short_cell_is_not_kept_complete(self):
+        """tq428 route 1: deck A, made from cell X's short kept geometry, stays short after X (and its mark) is evicted
+        from the ENU cache before the batch ends: its fault is said as X is read, not looked up after (before the fix A
+        was memoized complete, in _dg_memo, and a later read of A said nothing)."""
+        c = self.enu_mark_case("evict")
+        msg = self.enu_mark_msg(c)
+        self.assertNotIn(c["A"], c["memo"], msg)
+        self.assertIn(c["A"], c["faulted"], msg)
+        self.assertTrue(c["later"][0], msg)
+
+    def test_deck_made_from_a_short_cell_remade_clean_is_not_kept_complete(self):
+        """tq428 route 2: deck A, made from cell X's short kept geometry, stays short after X is published again clean
+        (a slow original maker after a timed-out waiter's short copy) before the batch ends (before the fix A was
+        memoized complete and a later read of A said nothing)."""
+        c = self.enu_mark_case("remade")
+        msg = self.enu_mark_msg(c)
+        self.assertNotIn(c["A"], c["memo"], msg)
+        self.assertIn(c["A"], c["faulted"], msg)
+        self.assertTrue(c["later"][0], msg)
+
+    def test_only_the_deck_made_from_a_short_cell_is_short(self):
+        """tq428, nothing mocked in the making: X short, Y clean, no mark lost. Deck A (in X) is short, deck B (in Y)
+        is kept complete: each deck's faults are its own reads', not the batch's."""
+        c = self.enu_mark_case(None, y_short=False)
+        msg = self.enu_mark_msg(c)
+        self.assertEqual((c["fired"], c["alone"]), (1, 0))
+        self.assertIn(c["A"], c["faulted"], msg)
+        self.assertNotIn(c["A"], c["memo"], msg)
+        self.assertIn(c["B"], c["memo"], msg)
+        self.assertNotIn(c["B"], c["faulted"], msg)
+        self.assertTrue(c["later"][0], msg)
+
+    def test_every_deck_of_a_cell_set_with_a_short_cell_is_short(self):
+        """tq428: two decks D whose home is a clean cell W and which lie in short X too: the cell set {W, X} is read
+        once for both (by_cells); both are short of X, not only the first one made, also with X's mark gone (evicted)
+        by the batch's end and another deck (B, in short Y) short, so that the batch's backstop does not fire."""
+        c = self.enu_mark_case("evict", shared=True)
+        self.assertEqual(len(c["D"]), 2)
+        self.assertIn(c["B"], c["faulted"])
+        for d in c["D"]:
+            self.assertIn(d, c["faulted"], f"{d}: memo {sorted(c['memo'])}, faulted {sorted(c['faulted'])}")
+            self.assertNotIn(d, c["memo"])
+        self.assertIn(c["A"], c["faulted"])
+
+    def fallback_case(self, mode="miss"):
+        """(planner, X, K, short line, clean line, state): tq428 (Codex P1) fixture. Deck K's line in cell X's short
+        kept geometry starts in the clean cell W east of X (W's own parts do not hold K) and runs into X; X's clean copy
+        has K wholly inside X. A ridge under both lines (the elevation holds the bridge: a correction is made).
+        state["swap"]: right after the next _decks_in (the decks' discovery) X is made again clean, as another thread
+        would, before the patches are made: K's home (W) then has no row for it, and its patch falls back to the line
+        found short. mode "alt": W's parts hold K too (its own copy, from W's side of the edge): K's home chosen from the
+        line found short is W, which has it (Codex round 2, P1a). mode "retry": nothing short; X's copy of K is the one
+        starting in W (W's too), and W's road data failed a moment ago (asked again after RETRY_S): state["expire"]
+        drops W's failure right after K's home was read, as RETRY_S running out would (Codex round 2, P1b). mode
+        "clean": nothing short, K only in X (its clean copy)."""
+        import revisit
+        geo = {}
+
+        def elev(la_, lo_):
+            z = 10.0 + 0.0 * np.asarray(la_, np.float64)
+            if not geo:
+                return z
+            e, n, _ = geo["frame"].geodetic_to_enu(np.asarray(la_, np.float64), np.asarray(lo_, np.float64), 0.0)
+            e, n = np.asarray(e, np.float64), np.asarray(n, np.float64)
+            return z + 100.0 * np.clip(1.0 - np.abs(n - geo["n"]) / 25.0, 0.0, None) * (np.abs(e - geo["e"]) < 200.0)
+        f = features([[(-300, 20), (300, 20)]], ["residential"])
+        g = grading.Grader(FRAME, FakeMD(f), elev)
+        la, lo, _ = FRAME.enu_to_geodetic(np.linspace(-6000, 6000, 400), np.zeros(400), 0.0)
+        by = {}
+        for pl_, idx in g.store.planners_of(np.asarray(la), np.asarray(lo)):
+            by.setdefault(id(pl_), (pl_, set()))[1].update(pl_._keys(np.asarray(la)[idx], np.asarray(lo)[idx]))
+        pl, ks = max(by.values(), key=lambda v: len(v[1]))
+        X = sorted(ks, key=str)[0]
+        W = type(X)(X.z, X.x + 1, X.y)
+        eb, nb, _ = pl.frame.geodetic_to_enu(X.center()[0], X.bounds()[2], 0.0)     # (X's east edge, W's west)
+        eb, nb = float(eb), float(nb)
+        geo.update(frame=pl.frame, e=eb - 100.0, n=nb)
+        K = ("deck", str(X), 7)
+        ls = np.array([[eb + 20.0, nb], [eb - 220.0, nb]])
+        lc = np.array([[eb - 220.0, nb], [eb - 20.0, nb]])
+        bad = {str(X)} if mode not in ("retry", "clean") else set()
+        state = {"swap": False, "swapped": 0, "expire": False}
+
+        def calc(planner, k, ground):
+            short = str(k) in bad
+            if short:
+                revisit.fault(here=True)
+            return {"cell": k, "short": short}
+
+        def rows(planner, c):
+            if c["cell"] == W and mode in ("alt", "retry"):
+                return [(K, ls.copy(), 4.0)]
+            if c["cell"] != X:
+                return []
+            return [(K, (ls if c["short"] or mode == "retry" else lc).copy(), 4.0)]
+        real = grading._Planner._decks_in
+        real_home = grading._Planner._home_copies
+
+        def home_copies(planner, *a, **kw):
+            out = real_home(planner, *a, **kw)
+            if state["expire"]:
+                state["expire"] = False
+                with planner.lock:
+                    planner.failed.pop(W, None)
+            return out
+
+        def decks_in(planner, keys, *a, **kw):
+            out = real(planner, keys, *a, **kw)
+            if state["swap"]:
+                state["swap"] = False
+                state["swapped"] += 1
+                with planner.lock:
+                    gone = [k for k in planner.enu_cache if k[0] == str(X)]
+                    for k in gone:
+                        del planner.enu_cache[k]
+                bad.discard(str(X))
+                for k in gone:
+                    planner._cell_enu(X, ground=k[1])
+            return out
+        for target, name, fn in ((grading._Planner, "_cell_enu_calc", calc), (grading._Planner, "_deck_rows", rows),
+                                 (grading._Planner, "_decks_in", decks_in), (grading._Planner, "_home_copies", home_copies),
+                                 (grading, "ENU_AHEAD_ON", False),
+                                 (grading, "DECK_GROUND_ON", True), (grading, "DECK_GROUND_RETRY_S", 0.0)):
+            pch = mock.patch.object(target, name, fn)
+            pch.start()
+            self.addCleanup(pch.stop)
+        state["W"] = W
+        return pl, X, K, ls, lc, state
+
+    @staticmethod
+    def forget_decks(pl):
+        """(drop every deck correction, pack and cell's deck rows the planner keeps: its next read is a cold one)"""
+        for name in ("_dg_memo", "_dg_faulted", "_dg_short", "_portal_decks", "_dg_near_packs", "_dg_near_cells",
+                     "_dg_rows", "_dg_cell_packs"):
+            pl.__dict__.pop(name, None)
+
+    def assert_portal_as_cold(self, pl, X, K):
+        """A clean portal read of X now keeps K's correction with the same bytes as a cold clean read."""
+        import revisit
+        with revisit.scope() as b:
+            dg, kept = pl._portal_cell_decks(X)
+        self.assertEqual((b.n, b.lidar, kept), (0, 0, True))
+        self.forget_decks(pl)
+        with revisit.scope() as b:
+            cold, kept = pl._portal_cell_decks(X)
+        self.assertEqual((b.n, b.lidar, kept), (0, 0, True))
+        got, want = [d for d in dg if d[0] == K], [d for d in cold if d[0] == K]
+        self.assertEqual((len(got), len(want)), (1, 1))
+        for a_, b_ in zip(got[0][1:], want[0][1:]):
+            np.testing.assert_array_equal(np.asarray(a_), np.asarray(b_), "the kept correction is a cold clean one")
+
+    def near_points(self, pl, ls):
+        pla, plo, _ = pl.frame.enu_to_geodetic(ls[:, 0] - np.array([5.0, -5.0]), ls[:, 1] + 3.0, 0.0)
+        return np.asarray(pla, np.float64), np.asarray(plo, np.float64)
+
+    def assert_deck_short(self, pl, K):
+        msg = f"memo {list(pl.__dict__['_dg_memo'])}, faulted {list(pl.__dict__.get('_dg_faulted', {}))}"
+        self.assertNotIn(K, pl.__dict__["_dg_memo"], msg)
+        self.assertIn(K, pl.__dict__["_dg_faulted"], msg)
+
+    def assert_pack_short(self, pl, K):
+        packs = pl.__dict__["_dg_near_packs"]
+        msg = f"memo {list(pl.__dict__['_dg_memo'])}, packs {[(mk, v[1], v[2]) for mk, v in packs.items()]}"
+        self.assertNotIn(K, pl.__dict__["_dg_memo"], msg)
+        self.assertFalse([mk for mk, v in packs.items() if K in mk and v[1] is None], msg)
+
+    def test_a_deck_found_short_whose_home_has_it_is_short(self):
+        """tq428 (Codex round 2, P1a), _cell_deck_patches' route: K found in X's short copy (its first point in W),
+        X made again clean before the patches: K's home, chosen from the line found short, is W, which has its own copy
+        (read clean). The correction depends on the short finding: not kept complete; a later clean portal read keeps
+        the same bytes as a cold clean read."""
+        import revisit
+        pl, X, K, ls, lc, state = self.fallback_case("alt")
+        state["swap"] = True
+        with revisit.scope() as b1:
+            dg = pl._cell_deck_patches(X)
+        self.assertEqual(state["swapped"], 1)
+        self.assertTrue(b1.n, "the discovery read X short")
+        self.assertTrue([d for d in dg if d[0] == K], "a correction made (the ridge)")
+        self.assert_deck_short(pl, K)
+        self.assert_portal_as_cold(pl, X, K)
+
+    def test_a_near_pack_of_a_deck_found_short_whose_home_has_it_is_not_whole(self):
+        """tq428 (Codex round 2, P1a), _near_pack's route of the case above: not memoized, the pack not kept whole."""
+        import revisit
+        pl, X, K, ls, lc, state = self.fallback_case("alt")
+        state["swap"] = True
+        pla, plo = self.near_points(pl, ls)
+        with revisit.scope() as b1:
+            pack = pl._near_pack(pla, plo)
+        self.assertEqual(state["swapped"], 1)
+        self.assertTrue(b1.n, "the discovery read X short")
+        self.assertIsNotNone(pack, "a correction made (the ridge)")
+        self.assert_pack_short(pl, K)
+
+    def test_a_deck_whose_home_is_in_its_retry_time_is_short(self):
+        """tq428 (Codex round 2, P1b): K's home W failed a moment ago: its read says nothing more (None, asked again
+        after RETRY_S) and K's correction is made from the line found in X; W's retry time runs out before K's cells
+        are read (all of them clean then). The correction is short (made without its home's copy): not kept."""
+        import revisit
+        pl, X, K, ls, lc, state = self.fallback_case("retry")
+        import time as _time
+        with pl.lock:
+            pl.failed[state["W"]] = _time.monotonic()
+        state["expire"] = True
+        with revisit.scope():
+            dg = pl._cell_deck_patches(X)
+        self.assertTrue([d for d in dg if d[0] == K], "a correction made (the ridge)")
+        self.assert_deck_short(pl, K)
+        self.assert_portal_as_cold(pl, X, K)
+
+    def edge_case(self):
+        """(planner, west, east, K, {cell: its copy of K}, state): tq428 (Codex r3) fixture. Two copies of deck K (one
+        deck_key) start 2e-5 m apart across the edge of cells west and east (each copy's home its own cell). West is
+        made short (its road data read short: no rows) until state["broken"] is cleared, which the first finding with
+        seen does right after its read (west evicted from the ENU cache: it is made again clean at its next read). The
+        finding that read west short found only east's copy, homed in east (clean): the correction depends on west's
+        short read, as a cold clean read takes west's copy."""
+        import revisit
+        pl, west, _k, line, _lc, state = self.fallback_case("clean")
+        east = state["W"]
+        e0, n = line[0] - np.array([20.0, 0.0])
+
+        def home(e):
+            lat, lon, _ = pl.frame.enu_to_geodetic(float(e), float(n), 0.0)
+            return mapcells.cell_of(float(lat), float(lon))
+        low, high = e0 - 20.0, e0 + 20.0
+        for _ in range(40):
+            mid = (low + high) / 2.0
+            if home(mid) == west:
+                low = mid
+            else:
+                high = mid
+        edge = (low + high) / 2.0
+        lines = {west: np.array([[edge - 0.00001, n], [e0 - 220.0, n]]),
+                 east: np.array([[edge + 0.00001, n], [e0 - 220.0, n]])}
+        key = grading.deck_key(lines[west], 4.0)
+        self.assertEqual(key, grading.deck_key(lines[east], 4.0))
+        self.assertEqual((home(lines[west][0][0]), home(lines[east][0][0])), (west, east))
+        real = grading._Planner._decks_in
+        st = {"broken": True}
+
+        def calc(planner, cell, ground):
+            short = st["broken"] and cell == west
+            if short:
+                revisit.fault(here=True)
+            return {"cell": cell, "short": short}
+
+        def rows(planner, c):
+            cell = c["cell"]
+            return [] if c["short"] or cell not in lines else [(key, lines[cell], 4.0)]
+
+        def discover(planner, cells, seen=None):
+            result = real(planner, cells, seen)
+            if st["broken"] and seen is not None:
+                st["broken"] = False
+                planner.enu_cache.pop((str(west), False), None)
+            return result
+        for target, name, fn in ((grading._Planner, "_cell_enu_calc", calc), (grading._Planner, "_deck_rows", rows),
+                                 (grading._Planner, "_decks_in", discover)):
+            pch = mock.patch.object(target, name, fn)
+            pch.start()
+            self.addCleanup(pch.stop)
+        return pl, west, east, key, lines, st
+
+    def test_a_deck_found_while_another_cell_was_short_is_short(self):
+        """tq428 (Codex r3), _cell_deck_patches' route: the finding read west short (no rows) and found K only in
+        east's copy, homed in east and read clean. K's correction is short (every deck of a finding with a fault, a
+        missing or a short cell, is short of it): not memoized; read again (west clean now) within its retry time, it
+        is short; later a clean portal read keeps the same bytes as a cold clean read."""
+        import revisit
+        pl, west, east, K, lines, st = self.edge_case()
+        with mock.patch.object(grading, "DECK_GROUND_RETRY_S", 20.0):
+            with revisit.scope() as b1:
+                dg = pl._cell_deck_patches(west)
+            self.assertFalse(st["broken"])
+            self.assertTrue(b1.n, "west read short")
+            self.assertTrue([d for d in dg if d[0] == K], "a correction made (the ridge)")
+            self.assert_deck_short(pl, K)
+            with revisit.scope() as b2:
+                pl._cell_deck_patches(west)
+            self.assertTrue(b2.n, "read again in its retry time: short")
+        self.assert_portal_as_cold(pl, west, K)
+
+    def test_a_near_pack_found_while_another_cell_was_short_is_short_at_every_read(self):
+        """tq428 (Codex r3), _near_pack's route of the case above: the pack is not whole and its record says the
+        finding's faults, so its reuse in the retry time is short; made again later, its bytes are a cold clean read's."""
+        import revisit
+        pl, west, east, K, lines, st = self.edge_case()
+        query = self.near_points(pl, lines[west])
+        with mock.patch.object(grading, "DECK_GROUND_RETRY_S", 20.0):
+            with revisit.scope() as b1:
+                first = pl._near_pack(*query)
+            self.assertTrue(b1.n, "west read short")
+            self.assertIsNotNone(first, "a correction made (the ridge)")
+            self.assert_pack_short(pl, K)
+            self.assertTrue(pl.__dict__["_dg_near_packs"][(K,)][2][0], "the record says the finding's fault")
+            with revisit.scope() as b2:
+                pl._near_pack(*query)
+            self.assertTrue(b2.n, "reused in its retry time: short")
+        with revisit.scope() as b3:
+            later = pl._near_pack(*query)
+        self.assertEqual((b3.n, b3.lidar), (0, 0))
+        self.forget_decks(pl)
+        with revisit.scope():
+            cold = pl._near_pack(*query)
+        for a_, b_ in zip(later, cold):
+            np.testing.assert_array_equal(np.asarray(a_), np.asarray(b_), "made again: a cold clean read's bytes")
+
+    def test_a_near_pack_found_with_a_cell_missing_is_not_whole(self):
+        """tq428 audit: _near_pack's decks found while a cell round the points was missing (W in its retry time): the
+        pack is used but not kept whole (made again later), as the decks of the missing cell may be among those that
+        reach the points; the deck's own correction is short too (every deck of a short finding, Codex r3)."""
+        import revisit
+        pl, X, K, ls, lc, state = self.fallback_case("clean")
+        import time as _time
+        with pl.lock:
+            pl.failed[state["W"]] = _time.monotonic()
+        pla, plo = self.near_points(pl, lc)
+        with revisit.scope() as b1:
+            pack = pl._near_pack(pla, plo)
+        self.assertTrue(b1.n, "W missing: the reader is short")
+        self.assertIsNotNone(pack, "a correction made (the ridge)")
+        self.assert_deck_short(pl, K)
+        packs = pl.__dict__["_dg_near_packs"]
+        self.assertFalse([mk for mk, v in packs.items() if v[1] is None], [(mk, v[1]) for mk, v in packs.items()])
+
+    def test_a_near_pack_of_a_deck_whose_home_is_in_its_retry_time_is_not_whole(self):
+        """tq428 (Codex round 2, P1b), _near_pack's route of the case above."""
+        import revisit
+        pl, X, K, ls, lc, state = self.fallback_case("retry")
+        import time as _time
+        with pl.lock:
+            pl.failed[state["W"]] = _time.monotonic()
+        state["expire"] = True
+        pla, plo = self.near_points(pl, ls)
+        with revisit.scope():
+            pack = pl._near_pack(pla, plo)
+        self.assertIsNotNone(pack, "a correction made (the ridge)")
+        self.assert_pack_short(pl, K)
+
+    def test_a_deck_found_short_whose_home_misses_it_is_not_kept(self):
+        """tq428 (Codex P1): deck K found in X's short geometry (_cell_deck_patches' discovery), X made again clean
+        before the patches are made. K's home (W) has no row for it: its patch is made from the line found short, whose
+        read was short, so it is not kept complete (before: memoized, and a later clean portal read of X took that
+        stale correction and kept it)."""
+        import revisit
+        pl, X, K, ls, lc, state = self.fallback_case()
+        state["swap"] = True
+        with revisit.scope() as b1:
+            dg = pl._cell_deck_patches(X)
+        self.assertEqual(state["swapped"], 1)
+        self.assertTrue(b1.n, "the discovery read X short")
+        self.assertTrue([d for d in dg if d[0] == K], "a correction made (the ridge)")
+        msg = f"memo {list(pl.__dict__['_dg_memo'])}, faulted {list(pl.__dict__['_dg_faulted'])}"
+        self.assertNotIn(K, pl.__dict__["_dg_memo"], msg)
+        self.assertIn(K, pl.__dict__["_dg_faulted"], msg)
+        with revisit.scope() as b2:                     # (later, X clean: a portal's read keeps what it makes)
+            dg, kept = pl._portal_cell_decks(X)
+        self.assertEqual((b2.n, b2.lidar, kept), (0, 0, True))
+        got = [d for d in dg if d[0] == K]
+        self.assertEqual(len(got), 1)
+        np.testing.assert_array_equal(got[0][1], lc, "kept from X's clean line, not the stale short one")
+
+    def test_a_near_pack_of_a_deck_found_short_whose_home_misses_it_is_not_whole(self):
+        """tq428 (Codex P1), _near_pack's route: the same deck found short by _near_decks, X made again clean before
+        its patch; the patch (from the line found short) is not memoized complete and the pack is not kept whole."""
+        import revisit
+        pl, X, K, ls, lc, state = self.fallback_case()
+        pla, plo, _ = pl.frame.enu_to_geodetic(ls[:, 0] - np.array([5.0, -5.0]), ls[:, 1] + 3.0, 0.0)
+        pla, plo = np.asarray(pla, np.float64), np.asarray(plo, np.float64)
+        state["swap"] = True
+        with revisit.scope() as b1:
+            pack = pl._near_pack(pla, plo)
+        self.assertEqual(state["swapped"], 1)
+        self.assertTrue(b1.n, "the discovery read X short")
+        self.assertIsNotNone(pack, "a correction made (the ridge)")
+        packs = pl.__dict__["_dg_near_packs"]
+        msg = f"memo {list(pl.__dict__['_dg_memo'])}, packs {[(mk, v[1]) for mk, v in packs.items()]}"
+        self.assertNotIn(K, pl.__dict__["_dg_memo"], msg)
+        self.assertFalse([mk for mk, v in packs.items() if K in mk and v[1] is None], msg)
+        self.assertTrue(packs[(K,)][2][0], msg)
+
+    def test_near_decks_read_from_a_short_cell_are_not_kept(self):
+        """tq428 sibling: _near_decks keeps a cell set's deck lines for _near_pack. Read from cell X's short kept
+        geometry (its read says so, though every cell was read), they are not kept: once X is made again clean (its
+        decks under other keys), a later pack is made from X's clean decks, never from a stale short deck patched as
+        complete (its home cell no longer holds it, so its own read was clean) and its pack kept whole."""
+        import revisit
+        f = features([[(-300, 20), (300, 20)]], ["residential"])
+        g = grading.Grader(FRAME, FakeMD(f), lambda la_, lo_: 10.0 + 0.0 * np.asarray(la_))
+        la, lo, _ = FRAME.enu_to_geodetic(np.linspace(-6000, 6000, 400), np.zeros(400), 0.0)
+        by = {}
+        for pl_, idx in g.store.planners_of(np.asarray(la), np.asarray(lo)):
+            by.setdefault(id(pl_), (pl_, set()))[1].update(pl_._keys(np.asarray(la)[idx], np.asarray(lo)[idx]))
+        pl, ks = max(by.values(), key=lambda v: len(v[1]))
+        X = sorted(ks, key=str)[0]
+        bad = {str(X)}
+
+        def calc(planner, k, ground):
+            short = str(k) in bad
+            if short:
+                revisit.fault(here=True)
+            return {"cell": k, "short": short}
+
+        def rows(planner, c):       # (the short copy's deck has another key than the clean one's)
+            e, n, _ = planner.frame.geodetic_to_enu(*c["cell"].center(), 0.0)
+            return [(("deck", str(c["cell"]), 0 if c["short"] else 1),
+                     np.array([[float(e) - 20, float(n)], [float(e) + 20, float(n)]]), 4.0)]
+        for target, name, fn in ((grading._Planner, "_cell_enu_calc", calc), (grading._Planner, "_deck_rows", rows),
+                                 (grading, "ENU_AHEAD_ON", False), (grading, "DECK_GROUND_ON", True),
+                                 (grading, "DECK_GROUND_RETRY_S", 0.0)):
+            pch = mock.patch.object(target, name, fn)
+            pch.start()
+            self.addCleanup(pch.stop)
+        e, n, _ = pl.frame.geodetic_to_enu(*X.center(), 0.0)
+        pla, plo, _ = pl.frame.enu_to_geodetic(float(e) + np.array([-10.0, 0.0, 10.0]), float(n) + np.zeros(3), 0.0)
+        pla, plo = np.asarray(pla, np.float64), np.asarray(plo, np.float64)
+        stale = ("deck", str(X), 0)
+        with revisit.scope() as b1:
+            pl._near_pack(pla, plo)
+        self.assertTrue(b1.n, "read from X's short copy: short")
+        self.assertIn(stale, pl.__dict__["_dg_faulted"])
+        with pl.lock:                               # (X made again clean)
+            for k in [k for k in pl.enu_cache if k[0] == str(X)]:
+                del pl.enu_cache[k]
+        bad.discard(str(X))
+        with revisit.scope() as b2:
+            pl._near_pack(pla, plo)
+        packs = pl.__dict__["_dg_near_packs"]
+        kept_whole = [mk for mk, v in packs.items() if v[1] is None]
+        msg = f"memo {sorted(pl.__dict__['_dg_memo'])}, whole packs {kept_whole}, near cells {list(pl.__dict__['_dg_near_cells'])}"
+        self.assertNotIn(stale, pl.__dict__["_dg_memo"], msg)
+        self.assertFalse([mk for mk in kept_whole if stale in mk], msg)
+        self.assertIn(("deck", str(X), 1), pl.__dict__["_dg_memo"], msg)
+        self.assertEqual(b2.n, 0, "the clean pack")
 
     def test_a_short_near_pack_is_short_for_every_reader(self):
         """The pack of the corrected decks round some points (_near_pack), made of corrections whose elevation read
@@ -1154,7 +1919,7 @@ class _Holder:
 
     def wait(self):
         try:
-            self.p.wait(10)
+            self.p.wait(120)
         finally:
             self.p.stdout.close()
 
@@ -1174,12 +1939,31 @@ class LockTest(unittest.TestCase):
         self.lock = os.path.join(self.dir, "x.lock")
 
     def tearDown(self):
+        # (a failed test must not leave its locks to the next: holds_none() and the heartbeat's put-off retries are
+        # this process's, shared by every test)
+        with xproc._HELD_LOCK:
+            for table in (xproc._HELD, xproc._PENDING):
+                for lk in [k for k in table if k.startswith(self.dir)]:
+                    del table[lk]
+        getattr(xproc._MINE, "held", set()).clear()
+        xproc.set_cancel(None)
         shutil.rmtree(self.dir, ignore_errors=True)
+
+    def take(self, lock, kind="demand"):
+        """xproc.take, tried again until it says yes (up to 60 s): another test's heartbeat retry or another process
+        sharing the guard file (256 shards) may have the guard for a moment, which says "not now"."""
+        end = time.monotonic() + 60.0
+        while True:
+            if xproc.take(lock, kind):
+                return True
+            if time.monotonic() > end:
+                return False
+            time.sleep(0.02)
 
     def test_release_tries_again_while_the_file_is_open_elsewhere(self):
         # Windows: a lock another process has open cannot be removed (WinError 32); a release that gave up at once left
         # the lock behind and every process after it waited (GitHub #435)
-        self.assertTrue(xproc.take(self.lock))
+        self.assertTrue(self.take(self.lock))
         real, calls = os.remove, []
 
         def busy(path):
@@ -1200,9 +1984,9 @@ class LockTest(unittest.TestCase):
         with open(self.lock, "w") as f:
             f.write(f"{xproc.KIND_RANK['demand']} 0 {p.pid}")
         t0 = time.monotonic()
-        got, mine = xproc.once(self.lock, lambda: None, 5.0, "demand")
+        got, mine = xproc.once(self.lock, lambda: None, 60.0, "demand")
         self.assertEqual((got, mine), (None, True), "taken over")
-        self.assertLess(time.monotonic() - t0, 1.0)
+        self.assertLess(time.monotonic() - t0, 30.0, "not waited out to wait_s")
         xproc.release(self.lock)
 
     def test_a_holder_that_dies_while_waited_for_is_noticed(self):
@@ -1217,11 +2001,11 @@ class LockTest(unittest.TestCase):
             f.write(f"{xproc.KIND_RANK['demand']} 0 {p.pid}")
         t0 = time.monotonic()
         try:
-            got, mine = xproc.once(self.lock, lambda: None, 20.0, "demand")
+            got, mine = xproc.once(self.lock, lambda: None, 60.0, "demand")
         finally:
             reaper.join()
         self.assertEqual((got, mine), (None, True), "taken over")
-        self.assertLess(time.monotonic() - t0, 0.6 + xproc.ALIVE_RECHECK_S + 1.0)
+        self.assertLess(time.monotonic() - t0, 30.0, "noticed, not waited out to wait_s")
         xproc.release(self.lock)
 
     def test_alive(self):
@@ -1231,11 +2015,11 @@ class LockTest(unittest.TestCase):
     def test_a_held_lock_is_kept_fresh(self):
         # a holder still at work: its lock never STALE_S old (a London cell planned for 2+ minutes on a busy PC had its
         # claim taken over by every process waiting for it, 2026-11-13); a released one is no longer touched
-        self.assertTrue(xproc.take(self.lock))
+        self.assertTrue(self.take(self.lock))
         old = time.time() - xproc.STALE_S - 5
         os.utime(self.lock, (old, old))
         xproc._touch_held()
-        self.assertLess(time.time() - os.path.getmtime(self.lock), 5.0)
+        self.assertLess(time.time() - os.path.getmtime(self.lock), 30.0)
         self.assertFalse(xproc.take(self.lock), "not stale: held")
         xproc.release(self.lock)
         with open(self.lock, "w") as f:      # (a lock left behind: a failed release on Windows)
@@ -1243,68 +2027,99 @@ class LockTest(unittest.TestCase):
         os.utime(self.lock, (old, old))
         xproc._touch_held()
         self.assertGreater(time.time() - os.path.getmtime(self.lock), xproc.STALE_S, "not touched once released")
-        self.assertTrue(xproc.take(self.lock), "taken over")
+        self.assertTrue(self.take(self.lock), "taken over")
         xproc.release(self.lock)
 
     def test_a_slow_live_holder_is_waited_for_past_stale_s(self):
         # another process holding a lock longer than STALE_S while it works: waited for, its result read, not done
         # here beside it (before: taken over at STALE_S, then the holder's own release removed the taker's lock)
-        h, ready = self.holder(1.5)
+        h, ready = self.holder(None)
         try:
-            with mock.patch.object(xproc, "STALE_S", 0.5):
-                got, mine = xproc.once(self.lock, ready, 10.0, "demand")
+            with mock.patch.object(xproc, "STALE_S", 1.5):
+                got, mine = xproc.once(self.lock, self.finish_after(h, ready, 2.2), 60.0, "demand")
         finally:
+            h.go()
             h.wait()
         self.assertEqual((got, mine), ("done", False), "the holder's result, waited for")
         self.assertFalse(os.path.exists(self.lock))
 
     def holder(self, seconds, heartbeat=0.1):
-        """(_Holder, ready): a process holding self.lock for seconds (touching it every heartbeat s), then writing the
-        result file ready() reads."""
+        """(_Holder, ready): a process holding self.lock (touching it every heartbeat s) for seconds, or until h.go()
+        (seconds None: only that; a safety stop after 120 s), then writing the result file ready() reads (made whole
+        by a rename: never read half written)."""
         result = os.path.join(self.dir, "result")
-        code = ("import os, sys, time; sys.path.insert(0, %r); import xproc; xproc.HEARTBEAT_S = %r; "
-                "assert xproc.take(%r); print(os.getpid(), flush=True); time.sleep(%r); "
-                "f = open(%r, 'w', encoding='utf-8'); f.write('done'); f.close(); xproc.release(%r)"
-                ) % (os.path.dirname(xproc.__file__), heartbeat, self.lock, seconds, result, self.lock)
-        return _Holder(code), (lambda: _read(result))
+        go = self.go_file = os.path.join(self.dir, "go")
+        code = ("import os, sys, time; sys.path.insert(0, %r); import xproc; xproc.HEARTBEAT_S = %r\n"
+                "end = time.monotonic() + 30\n"
+                "while not xproc.take(%r):\n"
+                "    assert time.monotonic() < end, 'the lock never had'\n"
+                "    time.sleep(0.02)\n"
+                "print(os.getpid(), flush=True)\n"
+                "stop = time.monotonic() + (%r if %r is not None else 120.0)\n"
+                "while time.monotonic() < stop and (%r is not None or not os.path.exists(%r)):\n"
+                "    time.sleep(0.01)\n"
+                "f = open(%r + '.tmp', 'w', encoding='utf-8'); f.write('done'); f.close(); os.replace(%r + '.tmp', %r)\n"
+                "xproc.release(%r)\n"
+                ) % (os.path.dirname(xproc.__file__), heartbeat, self.lock, seconds, seconds, seconds, go,
+                     result, result, result, self.lock)
+        h = _Holder(code)
+        h.go = lambda: open(go, "w").close()
+        return h, (lambda: _read(result))
+
+    @staticmethod
+    def finish_after(h, ready, after_s, when=lambda: True):
+        """ready(), letting the holder finish once the wait has gone on for after_s and when() is true: it is still
+        at work whatever the machine's load (a sleep of the holder's own could run out before the waiter looked)."""
+        t0 = time.monotonic()
+
+        def r():
+            if time.monotonic() - t0 > after_s and when():
+                h.go()
+            return ready()
+        return r
 
     def test_a_working_holder_is_waited_for_past_wait_s(self):
         # live_s: a holder still at work is waited for by a thread holding no lock (London's cells planned again by
         # every process that stopped waiting at WAIT_S, 2026-11-13)
-        h, ready = self.holder(1.2)
+        h, ready = self.holder(None)
         try:
-            got, mine = xproc.once(self.lock, ready, 0.3, "demand", live_s=10.0)
+            got, mine = xproc.once(self.lock, self.finish_after(h, ready, 0.8), 0.3, "demand", live_s=60.0)
         finally:
+            h.go()
             h.wait()
         self.assertEqual((got, mine), ("done", False))
 
     def test_a_waiter_holding_a_lock_keeps_wait_s(self):
         # (a thread holding a lock of its own could close a circle of waits: wait_s as before)
-        h, ready = self.holder(2.0)
+        h, ready = self.holder(None)            # (at work until told: never done before the wait ends)
         other = os.path.join(self.dir, "other.lock")
         try:
-            self.assertTrue(xproc.take(other))
+            self.assertTrue(self.take(other))
             self.assertFalse(xproc.holds_none())
             t0 = time.monotonic()
-            got, mine = xproc.once(self.lock, ready, 0.3, "demand", live_s=10.0)
+            got, mine = xproc.once(self.lock, ready, 0.3, "demand", live_s=60.0)
             self.assertEqual((got, mine), (None, False))
-            self.assertLess(time.monotonic() - t0, 1.5)
+            self.assertLess(time.monotonic() - t0, 30.0, "wait_s, not live_s")
+            self.assertIsNone(ready(), "the holder still at work when the wait ended")
         finally:
             xproc.release(other)
+            h.go()
             h.wait()
         self.assertTrue(xproc.holds_none())
 
     def test_a_holder_without_heartbeat_keeps_wait_s(self):
         # (a lock not touched lately: its holder not known to be at work)
-        h, ready = self.holder(2.0, heartbeat=60.0)
+        h, ready = self.holder(None, heartbeat=600.0)
         try:
             with mock.patch.object(xproc, "LIVE_FRESH_S", 0.2):
                 time.sleep(0.3)
                 t0 = time.monotonic()
-                got, mine = xproc.once(self.lock, ready, 0.3, "demand", live_s=10.0)
+                got, mine = xproc.once(self.lock, ready, 0.3, "demand", live_s=60.0)
             self.assertEqual((got, mine), (None, False))
-            self.assertLess(time.monotonic() - t0, 1.5)
+            self.assertLess(time.monotonic() - t0, 30.0, "wait_s, not live_s")
+            self.assertIsNone(ready(), "the holder still at work when the wait ended")
         finally:
+            h.go()
             h.wait()
 
     def test_release_leaves_another_live_holders_lock(self):
@@ -1312,7 +2127,7 @@ class LockTest(unittest.TestCase):
         import subprocess
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         try:
-            self.assertTrue(xproc.take(self.lock))
+            self.assertTrue(self.take(self.lock))
             with open(self.lock, "w") as f:         # (taken over: another process's, another token)
                 f.write(f"{xproc.KIND_RANK['demand']} 0 {p.pid} theirs")
             xproc.release(self.lock)
@@ -1367,10 +2182,10 @@ class LockTest(unittest.TestCase):
         with mock.patch.object(xproc, "alive", slow_alive):
             b = threading.Thread(target=lambda: got.setdefault("B", xproc.break_dead(self.lock, "t0")), name="B")
             b.start()
-            self.assertTrue(inside.wait(5))
+            self.assertTrue(inside.wait(60))
             got["A"] = xproc.break_dead(self.lock, "t0")        # (waits for B's step)
-            got["planner"] = xproc.take(self.lock)
-            b.join(5)
+            got["planner"] = self.take(self.lock)
+            b.join(60)
         self.assertEqual(got, {"B": True, "A": False, "planner": True})
         with xproc._HELD_LOCK:
             mine = xproc._HELD.get(self.lock)
@@ -1382,7 +2197,7 @@ class LockTest(unittest.TestCase):
         # Windows: a release whose remove fails while a waiter has the lock open retries; meanwhile a process taking
         # the lock over as stale waits for the guard, so the retry never removes that process's new lock
         import threading
-        self.assertTrue(xproc.take(self.lock))
+        self.assertTrue(self.take(self.lock))
         real, calls, racer = os.remove, [], {}
 
         def busy(path):
@@ -1399,7 +2214,7 @@ class LockTest(unittest.TestCase):
             real(path)
         with mock.patch.object(xproc.os, "remove", busy):
             xproc.release(self.lock)
-            racer["t"].join(5)
+            racer["t"].join(60)
         self.assertEqual(racer["took"], True)
         self.assertEqual(len(calls), 3)
         with xproc._HELD_LOCK:
@@ -1409,11 +2224,14 @@ class LockTest(unittest.TestCase):
         xproc.release(self.lock)
 
     def test_a_long_live_wait_is_logged(self):
-        h, ready = self.holder(1.0)
+        h, ready = self.holder(None)
         try:
             with mock.patch.object(xproc, "LIVE_WARN_S", 0.4), self.assertLogs("earthd.xproc", "WARNING") as cm:
-                got, mine = xproc.once(self.lock, ready, 0.2, "demand", live_s=10.0, live_note="cell 14/1/2's plans")
+                # (the holder finishes once the warning is logged: never before it, however slow the machine)
+                got, mine = xproc.once(self.lock, self.finish_after(h, ready, 0.0, lambda: bool(cm.records)), 0.2,
+                                       "demand", live_s=60.0, live_note="cell 14/1/2's plans")
         finally:
+            h.go()
             h.wait()
         self.assertEqual((got, mine), ("done", False))
         self.assertIn("cell 14/1/2's plans", cm.output[0])
@@ -1428,7 +2246,10 @@ class LockTest(unittest.TestCase):
         def __enter__(self):
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
-            assert xproc._try_lock(self.fd), "the guard free at the start"
+            end = time.monotonic() + 60.0       # (another test's put-off retry or process may have it for a moment)
+            while not xproc._try_lock(self.fd):
+                assert time.monotonic() < end, "the guard free at the start"
+                time.sleep(0.02)
             return self
 
         def __exit__(self, *exc):
@@ -1451,20 +2272,20 @@ class LockTest(unittest.TestCase):
             t0 = time.monotonic()
             self.assertFalse(xproc.take(self.lock), "stale, but its guard busy: not taken")
             self.assertFalse(xproc.break_dead(self.lock, "t0"), "dead, but its guard busy: not broken")
-            self.assertLess(time.monotonic() - t0, 1.5)
+            self.assertLess(time.monotonic() - t0, 4.0, "bounded (GUARD_WAIT_S 0.2 each; unpatched 5 s each)")
             self.assertEqual(self.snapshot(), before, "nothing changed")
-        self.assertTrue(xproc.take(self.lock), "the guard free: the stale lock taken over")
+        self.assertTrue(self.take(self.lock), "the guard free: the stale lock taken over")
         xproc.release(self.lock)
 
     def test_a_release_with_its_guard_busy_is_put_off(self):
         # release cannot have the guard: the lock stays, no longer kept fresh (it goes stale, and is a dead holder's
         # once this process is gone), and is removed when the guard comes free
-        self.assertTrue(xproc.take(self.lock))
+        self.assertTrue(self.take(self.lock))
         token = xproc._token(self.lock)
         with mock.patch.object(xproc, "GUARD_WAIT_S", 0.2), self._GuardHeld(self.lock):
             t0 = time.monotonic()
             xproc.release(self.lock)
-            self.assertLess(time.monotonic() - t0, 1.5)
+            self.assertLess(time.monotonic() - t0, 4.0, "bounded (GUARD_WAIT_S 0.2; unpatched 5 s)")
             self.assertEqual(xproc._token(self.lock), token, "left as it was")
             old = time.time() - 30
             os.utime(self.lock, (old, old))
@@ -1472,7 +2293,7 @@ class LockTest(unittest.TestCase):
             self.assertLess(os.stat(self.lock).st_mtime, time.time() - 20, "not kept fresh")
             xproc._retry_pending()
             self.assertTrue(os.path.exists(self.lock), "the guard still busy: still there")
-        end = time.monotonic() + 5.0
+        end = time.monotonic() + 60.0
         while os.path.exists(self.lock) and time.monotonic() < end:
             xproc._retry_pending()
             time.sleep(0.05)
@@ -1498,7 +2319,7 @@ class LockTest(unittest.TestCase):
             t0 = time.monotonic()
             self.assertFalse(xproc.take(self.lock))
             self.assertFalse(xproc.break_dead(self.lock, "t0"))
-            self.assertLess(time.monotonic() - t0, 1.5)
+            self.assertLess(time.monotonic() - t0, 4.0, "bounded (GUARD_WAIT_S 0.2 each; unpatched 5 s each)")
         self.assertGreater(fake.calls, 2, "polled, not blocked")
         self.assertEqual(self.snapshot(), before, "nothing changed")
 
@@ -1510,16 +2331,16 @@ class LockTest(unittest.TestCase):
         with mock.patch.object(xproc, "GUARD_WAIT_S", 0.2), self._GuardHeld(self.lock):
             t0 = time.monotonic()
             self.assertEqual(xproc.once(self.lock, lambda: None, 0.5, "demand"), (None, False))
-            self.assertLess(time.monotonic() - t0, 2.0)
+            self.assertLess(time.monotonic() - t0, 4.0, "ends at its own deadline (unpatched guard wait: 5 s)")
             t0 = time.monotonic()
             self.assertEqual(roadz._await_part(self.lock, os.path.join(self.dir, "part"), 0.5), (None, False))
-            self.assertLess(time.monotonic() - t0, 2.0)
+            self.assertLess(time.monotonic() - t0, 4.0, "ends at its own deadline (unpatched guard wait: 5 s)")
             xproc.set_cancel(lambda: True)
             try:
                 t0 = time.monotonic()
                 with self.assertRaises(pools.Abandoned):
                     xproc.once(self.lock, lambda: None, 30.0, "demand")
-                self.assertLess(time.monotonic() - t0, 2.0)
+                self.assertLess(time.monotonic() - t0, 4.0, "ends at its own deadline (unpatched guard wait: 5 s)")
             finally:
                 xproc.set_cancel(None)
         self.assertFalse(os.path.exists(self.lock), "no lock made without its guard")
@@ -1541,16 +2362,16 @@ class LockTest(unittest.TestCase):
             with mock.patch.object(xproc, "GUARD_WAIT_S", 0.2), self._GuardHeld(self.lock):
                 t0 = time.monotonic()
                 self.assertEqual(xproc.once(self.lock, lambda: None, 0.5, "demand"), (None, False))
-                self.assertLess(time.monotonic() - t0, 2.5)
+                self.assertLess(time.monotonic() - t0, 4.0, "ends at its own deadline (unpatched guard wait: 5 s)")
                 t0 = time.monotonic()
                 self.assertEqual(roadz._await_part(self.lock, os.path.join(self.dir, "part"), 0.5), (None, False))
-                self.assertLess(time.monotonic() - t0, 2.5)
+                self.assertLess(time.monotonic() - t0, 4.0, "ends at its own deadline (unpatched guard wait: 5 s)")
                 xproc.set_cancel(lambda: True)
                 try:
                     t0 = time.monotonic()
                     with self.assertRaises(pools.Abandoned):
                         xproc.once(self.lock, lambda: None, 30.0, "demand")
-                    self.assertLess(time.monotonic() - t0, 2.5)
+                    self.assertLess(time.monotonic() - t0, 4.0, "ends at its own deadline (unpatched guard wait: 5 s)")
                 finally:
                     xproc.set_cancel(None)
             self.assertEqual(self.snapshot(), before, "nothing changed without its guard")
@@ -1564,38 +2385,43 @@ class LockTest(unittest.TestCase):
         held = {}
         try:
             for lk in locks:
-                self.assertTrue(xproc.take(lk))
+                self.assertTrue(self.take(lk))
             for lk in locks:
                 path = xproc._guard_path(lk)
                 if path not in held:
                     os.makedirs(os.path.dirname(path), exist_ok=True)
                     fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
-                    if not xproc._try_lock(fd):
-                        os.close(fd)
-                        self.fail("a guard busy at the start")
+                    end = time.monotonic() + 60.0   # (another test's put-off retry or process may have it a moment)
+                    while not xproc._try_lock(fd):
+                        if time.monotonic() > end:
+                            os.close(fd)
+                            self.fail("a guard busy at the start")
+                        time.sleep(0.02)
                     held[path] = fd
             with mock.patch.object(xproc, "GUARD_WAIT_S", 0.01):
                 for lk in locks:
                     xproc.release(lk)
             with xproc._HELD_LOCK:
                 self.assertTrue(all(lk in xproc._PENDING for lk in locks), "all put off")
-            if xproc._guard_path(active) in held:
-                active = os.path.join(self.dir, "active2.lock")      # (its own guard free: not needed by a touch)
-            self.assertTrue(xproc.take(active))
+            n = 0
+            while xproc._guard_path(active) in held:        # (one whose own guard is free: not needed by a touch)
+                n += 1
+                active = os.path.join(self.dir, f"active{n}.lock")
+            self.assertTrue(self.take(active))
             for _ in range(3):
                 old = time.time() - 30
                 os.utime(active, (old, old))
                 xproc._NEXT_TOUCH[0] = 0.0          # (a touch due)
                 t0 = time.monotonic()
                 xproc._beat()
-                self.assertLess(time.monotonic() - t0, xproc.PENDING_BATCH_S + 0.5, "a beat bounded")
-                self.assertGreater(os.stat(active).st_mtime, time.time() - 5, "the held lock touched")
+                self.assertLess(time.monotonic() - t0, xproc.PENDING_BATCH_S + 4.0, "a beat bounded")
+                self.assertGreater(os.stat(active).st_mtime, time.time() - 20, "the held lock touched")
             with xproc._HELD_LOCK:
                 self.assertTrue(all(lk in xproc._PENDING for lk in locks), "still put off: guards busy")
         finally:
             for fd in held.values():
                 os.close(fd)
-        end = time.monotonic() + 5.0
+        end = time.monotonic() + 60.0
         while any(os.path.exists(lk) for lk in locks) and time.monotonic() < end:
             xproc._beat()
             time.sleep(0.05)

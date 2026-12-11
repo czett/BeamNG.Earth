@@ -42,7 +42,9 @@ URBAN_MPH_CAP = {"primary": 35, "secondary": 35, "tertiary": 30}   # in town (sp
 # driven at the US 65 mph, 2026-10-15)
 KMH_DEFAULT = {"motorway": 120, "trunk": 100, "primary": 80, "secondary": 70}
 # The other classes' defaults where km/h are posted: the mph default in km/h to the nearest 10 (kmh_default), and in town
-# URBAN_KMH_CAP (the 50 km/h most km/h countries' towns have by law).
+# URBAN_KMH_CAP (the 50 km/h most km/h countries' towns have by law). The mph defaults themselves read in km/h were limits
+# no country posts: a tertiary's 35 mph a 55 km/h sign by Nuerburg's Hauptstrasse where its mapped 50 ended, an urban
+# primary's 35 mph cap 55 too (the player's report KK25CFD8, 2026-11-18: "there is no 55 in Germany")
 URBAN_KMH_CAP = {"primary": 50, "secondary": 50, "tertiary": 50}
 KMH_STEP = 10
 # Sweden's limits by law where no sign says otherwise, whatever the class: 50 km/h in a built-up area, 70 outside it
@@ -54,25 +56,6 @@ SIMPLIFY_M = 0.6            # a shape point is kept where the chord would be off
 MAX_EDGE_M = 80.0           # long straight edges are split (the AI and the spawner like shorter ones)
 WINDOW_M = 1100.0           # half size of the square around the player the graph covers
 CURVE_ACCEL = 2.0           # m/s^2: comfortable lateral acceleration, a driving target rather than a posted limit
-MOTORWAY_CURVE_ACCEL = 3.2  # m/s^2: banked motorway/trunk sweeps (avoids AI braking on gentle Autobahn curves)
-HIGHWAY_CLASSES = {"motorway", "trunk"}
-ROAD_CLASS_CODES = {
-    "motorway": 1,
-    "motorway_link": 2,
-    "trunk": 3,
-    "trunk_link": 4,
-    "primary": 5,
-    "primary_link": 6,
-    "secondary": 7,
-    "secondary_link": 8,
-    "tertiary": 9,
-    "residential": 10,
-    "living_street": 11,
-    "unclassified": 12,
-    "service": 13,
-    "tertiary_link": 14,
-}
-DE_RICHTGESCHWINDIGKEIT_MS = 130.0 / 3.6
 BRAKE_ACCEL = 2.5           # m/s^2: spread a tight bend's target back along its approaches
 NARROW_M = 5.5              # narrower two-way town streets need slower encounters with oncoming traffic (parked cars,
 NARROW_MS = 30.0 / 3.6      # doors); a narrow rural road keeps its limit (the Netherlands' 60 km/h country roads, ~5 m
@@ -221,80 +204,23 @@ def rough_road(feats, i):
 
 
 # Corridor-specific longitudinal rumble strip inventories are not available in OSM. This deliberately narrow
-# country/road heuristic uses the road agency guidance documented in docs/RUMBLE_STRIPS.md, plus German
-# Autobahn outer-edge Rüttelstreifen (motorways only).
+# country/road heuristic uses the road agency guidance documented in docs/RUMBLE_STRIPS.md.
 RUMBLE_COUNTRIES = {"AU", "NZ", "US"}
-RUMBLE_MOTORWAY_ONLY_COUNTRIES = {"DE"}
 RUMBLE_RURAL_CLASSES = {"trunk", "primary", "secondary"}
 
 
 def rumble_eligible(country, spec):
     """Whether this carriageway gets the lane-departure rumble heuristic, not which painted lines exist."""
-    cc = str(country or "").upper()
-    if getattr(spec, "kind", None) != "paved" or getattr(spec, "link", False):
+    if str(country or "").upper() not in RUMBLE_COUNTRIES or getattr(spec, "kind", None) != "paved":
         return False
-    if cc in RUMBLE_MOTORWAY_ONLY_COUNTRIES:
-        return getattr(spec, "cls", None) == "motorway"
-    if cc not in RUMBLE_COUNTRIES:
+    if getattr(spec, "link", False):
         return False
     if getattr(spec, "cls", None) == "motorway":
         return True
     return getattr(spec, "cls", None) in RUMBLE_RURAL_CLASSES and not getattr(spec, "urban", True)
 
 
-def is_unlimited_autobahn(feats, i, spec, at=0.5, country=None):
-    """Whether road feature i at fraction at is an unlimited German Autobahn mainline segment."""
-    if str(country or "").upper() != "DE":
-        return False
-    if spec is None or getattr(spec, "cls", None) != "motorway" or getattr(spec, "link", False):
-        return False
-    speed = getattr(feats, "rules", {}).get("max_speed_kmh")
-    if speed is not None:
-        for r in speed.rows(i):
-            if speed.start[r] <= at <= speed.end[r]:
-                v = float(speed.value[r])
-                if math.isfinite(v) and v > 0:
-                    return False
-    osm_ms = getattr(feats, "attrs", {}).get("osm_maxspeed")
-    if osm_ms is not None and 0 <= i < len(osm_ms) and osm_ms[i] is not None:
-        raw = str(osm_ms[i]).strip().lower()
-        if raw in ("none", "de:motorway", "0", "0.0"):
-            return True
-        if raw not in ("", "nan", "null", "unknown", "signals", "variable", "implicit"):
-            return False
-    return True
-
-
-def highway_flag(feats, i, spec, at=0.5, country=None):
-    """Optional edge[12] highway metadata: 2 = unlimited German Autobahn, 1 = posted motorway/trunk mainline, 0 = other."""
-    if spec is None or getattr(spec, "link", False) or getattr(spec, "cls", None) not in HIGHWAY_CLASSES:
-        return 0
-    if is_unlimited_autobahn(feats, i, spec, at=at, country=country):
-        return 2
-    return 1
-
-
-def road_class_name(spec):
-    """Canonical road-class name for navgraph edge metadata (e[13]), or None."""
-    if spec is None:
-        return None
-    cls = getattr(spec, "cls", None)
-    if getattr(spec, "link", False):
-        link_name = f"{cls}_link"
-        if link_name in ROAD_CLASS_CODES:
-            return link_name
-    if cls in ROAD_CLASS_CODES:
-        return cls
-    return None
-
-
-def road_class_code(spec):
-    """Compact integer road-class code (ROAD_CLASS_CODES) for navgraph edge[13], or 0."""
-    name = road_class_name(spec)
-    return ROAD_CLASS_CODES.get(name, 0) if name else 0
-
-
-def road_mph(feats, i, spec, mph=True, at=0.5, country=None, de_on=False, propagated=None):
+def road_mph(feats, i, spec, mph=True, at=0.5, country=None, de_on=False):
     """The speed limit (mph) of road feature i at fraction at (default: its middle), else the class default
     (capped in town for arterials), or None for a class the AI does not drive. Shared by the graph and the speed-limit
     signs (speedsigns.py), so a sign shows what the traffic drives. de_on (the German junction signs, the graph's):
@@ -308,14 +234,6 @@ def road_mph(feats, i, spec, mph=True, at=0.5, country=None, de_on=False, propag
                 value = float(speed.value[r])
                 if math.isfinite(value) and value > 0:
                     return value / 1.609344
-    import de_enhancer
-    if country == "DE" and de_enhancer.enabled():
-        from de_street_enhancer import speed_limits as _de_sl
-        lim_kph = _de_sl.resolve_feature_limit_kph(feats, i, spec, at=at, country="DE", propagated=propagated)
-        if lim_kph is not None:
-            if lim_kph <= 0.0:
-                return _de_sl.DE_RICHTGESCHWINDIGKEIT_KMH / 1.609344
-            return lim_kph / 1.609344
     if de_on:
         zone = feats.attrs.get("osm_zone_maxspeed")
         if zone is not None and isinstance(zone[i], str):
@@ -373,7 +291,7 @@ def _rdp(p, tol):
     return np.flatnonzero(keep)
 
 
-def _speed_profile(xy, width, oneway, limit=math.inf, urban=True, curve_accel=CURVE_ACCEL):
+def _speed_profile(xy, width, oneway, limit=math.inf, urban=True):
     """Advisory speeds at graph points. Both directions can brake before a bend; legal limits stay in road_mph.
     No curve is invented between separate roads, and straight wide roads keep their original target."""
     target = min(limit, NARROW_MS) if urban and not oneway and width < NARROW_M else limit
@@ -389,7 +307,7 @@ def _speed_profile(xy, width, oneway, limit=math.inf, urban=True, curve_accel=CU
         radius[bend] = la[bend] * lb[bend] * chord[bend] / (2 * cross[bend])
         reversal = (~bend) & ((a * b).sum(1) < 0)
         radius[reversal] = 0.0
-        v2[1:-1] = np.minimum(v2[1:-1], np.maximum(dnp.sq(10 / 3.6), curve_accel * radius))
+        v2[1:-1] = np.minimum(v2[1:-1], np.maximum(dnp.sq(10 / 3.6), CURVE_ACCEL * radius))
     for j in range(1, len(xy)):
         v2[j] = min(v2[j], v2[j - 1] + 2 * BRAKE_ACCEL * lengths[j - 1])
     for j in range(len(xy) - 2, -1, -1):
@@ -428,27 +346,138 @@ def _lanes(width, oneway, known=None):
     return k, k
 
 
+SECTION_SEP = "~lanes"      # lanesections.split: a road's lane section is the feature "<road id>~lanes<a>-<b>"
+SECTION_DECK_M = 4.0        # m a node may stand off its road family's deck line (a section's lanes are placed, its
+                            # line shifted from the road's by up to a lane and its taper)
+
+
+class _Roads(dict):
+    """fid -> [parts] (decks, tunnel floors) that also answers for the other ids of a road's family: a lane section
+    ("<road>~lanes<a>-<b>", lanesections.replaced_roads) asked for its road's parts, or a road for its sections'. The
+    graph takes a road's sections in place of the road where its cells hold every one of them, but the bridge and
+    tunnel profiles keep the id they were planned under: the A7's southbound Zillbach viaduct (2026-11-16) was a lane
+    section in the graphs centred south of its middle, found no deck and put its nodes on the valley floor 22-28 m
+    under the deck: the AI drove its path into the drop, stopped on the viaduct and turned round against the barrier."""
+
+    def __init__(self, own, shifts=None):
+        super().__init__(own or {})
+        self.family = {}
+        for k in self:
+            self.family.setdefault(_road_id(k), []).append(k)
+        self.shifts = shifts or {}      # road id -> m its sections' lanes stand off its line at most (_section_shifts)
+
+    def reach(self, fid):
+        """m a node of fid's family may stand off its family's other deck lines: SECTION_DECK_M past the furthest its
+        sections are placed (a four-lane motorway's section placed right_of:1 stands 4 m off, five lanes 6 m: Codex
+        review of PR #1395)."""
+        return SECTION_DECK_M + self.shifts.get(_road_id(fid), 0.0)
+
+    def related(self, fid):
+        """The parts of the other ids of fid's family (not its own), [] when none."""
+        if fid is None:
+            return []
+        return [part for k in self.family.get(_road_id(fid), ()) if k != fid for part in self[k]]
+
+
+def _road_id(fid):
+    return str(fid).split(SECTION_SEP, 1)[0]
+
+
+def _has_parts(store, fid):
+    """store has parts for fid or (a _Roads) for its road's family."""
+    return bool(store) and (fid in store or bool(isinstance(store, _Roads) and store.related(fid)))
+
+
+def _deck_keys(store, fid):
+    """The ids store keeps fid's parts under: fid's own, else (a _Roads) its road family's others'."""
+    if store and store.get(fid):
+        return [fid]
+    if isinstance(store, _Roads):
+        return [k for k in store.family.get(_road_id(fid), ()) if k != fid and store[k]]
+    return []
+
+
+def _road_parts(store, fid):
+    """store's parts of fid, else of its road's family (_Roads)."""
+    own = store.get(fid) if store else None
+    if own:
+        return own
+    return store.related(fid) if isinstance(store, _Roads) else ()
+
+
 def _deck_z(decks, fid, x, y):
     """The height at (x, y) of feature fid's bridge parts (decks: fid -> [(xy, z, depth)]), or None when the
-    point is not on one (more than 1.5 m off its line). Existing (xy, z) parts are accepted when depth is unknown."""
+    point is not on one (more than 1.5 m off its line). Existing (xy, z) parts are accepted when depth is unknown.
+    decks a _Roads: a point on none of fid's own parts reads its road family's others' within SECTION_DECK_M."""
+    got = _part_z(decks.get(fid, ()), x, y, 1.5)
+    if got is None and isinstance(decks, _Roads):
+        got = _part_z(decks.related(fid), x, y, decks.reach(fid), end_tol=1.5)
+    return got
+
+
+def _section_shifts(feats_list):
+    """road id -> m the lanes of its sections (lanesections.split) stand off its line at most: a section's placement
+    runs from offset - shift to offset along it (lanesections.unplaced)."""
+    out = {}
+    for f in feats_list:
+        if f is None or lanesections.PROFILE not in f.attrs:
+            continue
+        for i, fid in enumerate(f.ids):
+            prof = lanesections.profile(f, i)
+            if not prof:
+                continue
+            off = abs(float(prof.get("offset") or 0.0))
+            if prof.get("extra"):
+                off = max(off, abs(float(prof.get("offset") or 0.0) - float(prof.get("shift") or 0.0)))
+            for e in prof.get("end_off") or ():
+                off = max(off, abs(float(e)))
+            rid = _road_id(fid)
+            out[rid] = max(out.get(rid, 0.0), off)
+    return out
+
+
+def _part_z(parts, x, y, reach, end_tol=None):
+    """_deck_z on these parts within reach m of their lines; end_tol: and no more than end_tol m past a part's ends
+    along it (a family's wider reach is sideways only, for a section's placement: a ground node 3 m past a deck's end
+    took the deck's height, Codex review of PR #1395)."""
     best = None
-    for part in decks.get(fid, ()):
+    for part in parts:
         xy, z = part[:2]
         a, b = xy[:-1], xy[1:]
         d = b - a
         L2 = np.maximum((d * d).sum(1), 1e-12)
-        t = np.clip(((np.array([x, y]) - a) * d).sum(1) / L2, 0, 1)
+        raw = ((np.array([x, y]) - a) * d).sum(1) / L2
+        t = np.clip(raw, 0, 1)
         q = a + t[:, None] * d
         dist = dnp.hypot(q[:, 0] - x, q[:, 1] - y)
         k = int(dist.argmin())
-        if dist[k] < 1.5 and (best is None or dist[k] < best[0]):
+        if end_tol is not None:
+            past = 0.0
+            if k == 0 and raw[0] < 0.0:
+                past = float(-raw[0] * np.sqrt(L2[0]))
+            if k == len(raw) - 1 and raw[k] > 1.0:
+                past = max(past, float((raw[k] - 1.0) * np.sqrt(L2[k])))
+            if past > end_tol:
+                continue
+        if dist[k] < reach and (best is None or dist[k] < best[0]):
             best = (float(dist[k]), float(z[k] + t[k] * (z[k + 1] - z[k])))
     return None if best is None else best[1]
 
 
-def _open_floor(parts, points):
-    """One contiguous open section must cover the whole mapped-tunnel stretch of an edge."""
-    return bool(points) and any(all(_deck_z({None: [part]}, None, *p) is not None for p in points) for part in parts)
+def _open_floor(parts, points, reach=1.5, end_tol=None):
+    """One contiguous open section must cover the whole mapped-tunnel stretch of an edge (reach, end_tol: _part_z's)."""
+    return bool(points) and any(all(_part_z([part], *p, reach, end_tol) is not None for p in points) for part in parts)
+
+
+def _open_floor_of(store, fid, points):
+    """_open_floor on fid's own open floors, else on its road family's within the family's sideways reach (a lane
+    section placed beside the line its road's floor was planned on, Codex review of PR #1395)."""
+    own = store.get(fid) if store else None
+    if own:
+        return _open_floor(own, points)
+    if isinstance(store, _Roads):
+        return _open_floor(store.related(fid), points, store.reach(fid), 1.5)
+    return False
 
 
 def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks=None, tunnels=None, widths=None, left_hand=False,
@@ -471,14 +500,17 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
     road_routes de_routes, priority: the map's stop and give-way points, secrossings.nodes'; _signals, _give_way).
     The graph's "trafficProfile": the adaptive traffic amount's profile of its centre (_traffic_profile)."""
     cx, cy = centre
+    # (a lane section's nodes read its road's deck / tunnel floor and the other way round: _Roads)
+    shifts = _section_shifts(feats_list) if (decks or tunnels or open_tunnels) else {}
+    decks = _Roads(decks, shifts) if decks else decks
+    tunnels = _Roads(tunnels, shifts) if tunnels else tunnels
+    open_tunnels = _Roads(open_tunnels, shifts) if open_tunnels else open_tunnels
     nodes, edges, edge_fids, seen = {}, [], [], lanesections.replaced_roads(feats_list)
     posted = {}                 # id(edge) -> its posted limit where the AI's target is not it (posted_field)
     rough_edges = set()          # id(edge) -> OSM smoothness class says traffic should not overspeed
     rumble_edges = set()         # id(edge) -> likely ATLM/rural rumble strip corridor
-    highway_edges = {}           # id(edge) -> 1 (posted motorway/trunk) | 2 (unlimited DE Autobahn)
-    road_class_edges = {}        # id(edge) -> ROAD_CLASS_CODES int
     carriage, carriage_ll = [], []     # sampled ground carriageways, with heights batched below
-    signal_parts, signal_walks, signal_depths = [], {}, {}
+    signal_parts, signal_walks, signal_depths, signal_seen = [], {}, {}, set()
     copies = roads.copies_of(feats_list)
     placement = roads.placement_context(feats_list, urban_fn, widths, left_hand)    # (as the road tiles draw them)
     prop_arms = {}          # connector name -> [(fid, spec, unit vector away, point, end, length)] (the props' view)
@@ -509,11 +541,6 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
         bspecs = roads.bridge_specs(feats)
         tspecs = roads.tunnel_specs(feats)
         specs = [sp if sp is not None else bs if bs is not None else ts for sp, bs, ts in zip(rspecs, bspecs, tspecs)]
-        import de_enhancer
-        de_propagated = None
-        if country == "DE" and de_enhancer.enabled():
-            from de_street_enhancer import speed_limits as _de_sl
-            de_propagated = _de_sl.propagate_urban_limits(feats, specs, country="DE")
         rules = feats.rules
         sub = rules.get("subclass")
         con = rules.get("connectors")
@@ -523,7 +550,6 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
             fid = str(feats.ids[i])
             if spec is None or fid in seen:
                 continue
-            seen.add(fid)
             parts = feats.parts(i)
             if not parts or not parts[0]:
                 continue
@@ -536,6 +562,8 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
             if (pmax[0] < cx - window - 200 or pmin[0] > cx + window + 200 or
                     pmax[1] < cy - window - 200 or pmin[1] > cy + window + 200):
                 continue
+            # A distant copy can share the ID of a longer road through this window.
+            seen.add(fid)
             if rspecs[i] is not None:
                 ring_cands.append((fid, rspecs[i], np.column_stack([p, np.zeros(len(p))]), None))
             seg = dnp.hypot(*np.diff(p, axis=0).T)
@@ -556,12 +584,18 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                     carriage.append((half, np.column_stack([ge, gn])))
                     carriage_ll.append(ring_ll)
                     pieces.setdefault(fid, []).append(carriage[-1][1])
-            if bspecs[i] is not None and decks and fid in decks:
-                for part in decks[fid]:
-                    dxy, dz = part[:2]
-                    depth = float(part[2]) if len(part) > 2 else roads.DECK_FULL_DEPTH
-                    signal_depths[fid] = max(signal_depths.get(fid, 0.0), depth)
-                    signal_parts.append((fid, bspecs[i], np.column_stack([dxy, dz]), float(np.mean(ll[:, 0]))))
+            if bspecs[i] is not None and _has_parts(decks, fid):
+                # (a lane section's road's deck too, under the id it was planned under, as the road tiles' clearance
+                # sees it, and once: _deck_keys; Codex review of PR #1395)
+                for key in _deck_keys(decks, fid):
+                    if key in signal_seen:
+                        continue
+                    signal_seen.add(key)
+                    for part in decks[key]:
+                        dxy, dz = part[:2]
+                        depth = float(part[2]) if len(part) > 2 else roads.DECK_FULL_DEPTH
+                        signal_depths[key] = max(signal_depths.get(key, 0.0), depth)
+                        signal_parts.append((key, bspecs[i], np.column_stack([dxy, dz]), float(np.mean(ll[:, 0]))))
                 walk = roads.deck_walks(feats, i, rspecs, left_hand)
                 if walk:
                     signal_walks[fid] = walk
@@ -625,7 +659,7 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                         marks[sj] = f"s{fid}_{int(round(sj * 10))}d"
                         full.append(sj)
             full.append(order[-1])
-            xy = np.stack([np.interp(full, s, p[:, 0]), np.interp(full, s, p[:, 1])], 1)
+            xy = np.stack([dnp.interp(full, s, p[:, 0]), dnp.interp(full, s, p[:, 1])], 1)
             deck_xy = xy.copy()
             if placement.on:            # (the AI's lanes where the road tiles draw a placed carriageway's)
                 la_, lo_, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)
@@ -661,11 +695,10 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                           if spec.lanes or tags else _lanes(w, False, n))
             else:
                 lo, li = _lanes(w, direction != 0, spec.lanes)
-            curve_a = MOTORWAY_CURVE_ACCEL if (spec.cls in HIGHWAY_CLASSES and not getattr(spec, "link", False)) else CURVE_ACCEL
-            profile = _speed_profile(xy, w, direction != 0, urban=bool(getattr(spec, "urban", True)), curve_accel=curve_a)
+            profile = _speed_profile(xy, w, direction != 0, urban=bool(getattr(spec, "urban", True)))
             # (a pass road's widened hairpins: its half width there, roads.hairpin_extra on its whole line)
             hx = roads.hairpin_extra(frame, spec, np.asarray(p, np.float64)[:, :2])
-            hxm = np.zeros(len(full)) if hx is None else np.interp(full, s, hx)
+            hxm = np.zeros(len(full)) if hx is None else dnp.interp(full, s, hx)
             # this road's approaches at its two ends (the graph node next to the junction, whether traffic comes in)
             for end in (0, -1):
                 j, nb = (0, 1) if end == 0 else (len(names) - 1, len(names) - 2)
@@ -674,16 +707,12 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                 incoming = direction == 0 or (direction > 0) == (end == -1)   # unless one-way out of it
                 approaches[(names[j], fid, end)] = (names[nb], incoming)
             rough = rough_road(feats, i)
-            rc = road_class_code(spec)
             for j in range(len(names) - 1):
                 a, b = names[j], names[j + 1]
                 if a == b:
                     continue
                 at = (full[j] + full[j + 1]) / (2 * L)
-                hwy_flag = highway_flag(feats, i, spec, at=at, country=country)
-                legal = road_mph(feats, i, spec, mph, at=at, country=country, de_on=de_on, propagated=de_propagated) * MPH
-                if hwy_flag == 2:
-                    legal = max(legal, DE_RICHTGESCHWINDIGKEIT_MS)
+                legal = road_mph(feats, i, spec, mph, at=at, country=country, de_on=de_on) * MPH
                 in_tunnel = False
                 if tunnel_ranges and any(t0 <= at <= t1 for t0, t1 in tunnel_ranges):
                     # each end inside the tunnel on its built floor (an end past a portal is on the ground)
@@ -694,11 +723,11 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                         lo_, hi_ = max(full[j], t0 * L), min(full[j + 1], t1 * L)
                         if hi_ > lo_:
                             arc = [lo_, (lo_ + hi_) / 2, hi_]
-                            checks.extend(zip(np.interp(arc, s, p[:, 0]), np.interp(arc, s, p[:, 1])))
-                    if open_tunnels and _open_floor(open_tunnels.get(fid, ()), checks):
+                            checks.extend(zip(dnp.interp(arc, s, p[:, 0]), dnp.interp(arc, s, p[:, 1])))
+                    if open_tunnels and _open_floor_of(open_tunnels, fid, checks):
                         for nm_, _q in ends_in:
                             open_node[nm_] = fid
-                    elif AI_TUNNELS and tunnels and fid in tunnels and w >= TUNNEL_AI_MIN_W and all(
+                    elif AI_TUNNELS and _has_parts(tunnels, fid) and w >= TUNNEL_AI_MIN_W and all(
                             _deck_z(tunnels, fid, float(q_[0]), float(q_[1])) is not None for _, q_ in ends_in):
                         for nm_, _q in ends_in:
                             tunnel_node[nm_] = fid      # (the AI's too: through the built tunnel)
@@ -741,10 +770,6 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                     rough_edges.add(id(edges[-1]))
                 if rumble_eligible(country, spec):
                     rumble_edges.add(id(edges[-1]))
-                if hwy_flag:
-                    highway_edges[id(edges[-1])] = hwy_flag
-                if rc:
-                    road_class_edges[id(edges[-1])] = rc
                 if in_tunnel:
                     tube_edges.add(id(edges[-1]))
     # The static props use 3D solved roads/decks. A 2D graph clearance line would falsely block every level below
@@ -839,24 +864,18 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
             uniq.append(e)
     if tube_edges:
         portal_taper(nodes, uniq, tube_edges, set(tunnel_node))
-    for e in uniq:              # (posted e[9], rough e[10], rumble e[11], highway/unlimited e[12], roadClass e[13], after optional portal radius e[8])
+    for e in uniq:              # (posted limit e[10], rough flag e[11], rumble candidate e[12], after optional portal radius e[9])
         pf = posted.get(id(e))
         rough = id(e) in rough_edges
         rumble = id(e) in rumble_edges
-        hwy = highway_edges.get(id(e), 0)
-        rc = road_class_edges.get(id(e), 0)
-        if pf is not None or rough or rumble or hwy or rc:
+        if pf is not None or rough or rumble:
             if len(e) == 8:
                 e.append(None)
             e.append(pf)
-            if rough or rumble or hwy or rc:
-                e.append(bool(rough))      # (false, not null: no hole before rumble/highway/roadClass in the mod's array)
-            if rumble or hwy or rc:
-                e.append(bool(rumble))
-            if hwy or rc:
-                e.append(int(hwy))
-            if rc:
-                e.append(int(rc))
+            if rough or rumble:
+                e.append(bool(rough))      # (false, not null: no hole before the rumble flag in the mod's array)
+            if rumble:
+                e.append(True)
     lines = [ln for ln in lines if max(abs(ln[0] - cx), abs(ln[1] - cy), abs(ln[2] - cx), abs(ln[3] - cy)) <= window]
     return {"nodes": nodes, "edges": uniq, "signals": signals, "lines": lines,
             "trafficProfile": _traffic_profile(frame, density_lines, cx, cy), "mph": bool(mph)}
@@ -1453,7 +1472,7 @@ class Tracker:
             res = fut.result()
         except Exception as e:      # map data not at hand: the next pose asks again
             import logging
-            logging.getLogger("earthd.navgraph").warning("navgraph %s: %s: %s", centre, type(e).__name__, e)
+            logging.getLogger("earthd.navgraph").debug("navgraph %s: %s: %s", centre, type(e).__name__, e)
             return
         if res is None:
             return

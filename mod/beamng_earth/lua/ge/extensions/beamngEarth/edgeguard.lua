@@ -8,7 +8,10 @@
 --          the banner says so
 --   hold   the game's own pause (simTimeAuthority) when the car would reach STOP_M inside an edge within
 --          PAUSE_LEAD_S, heading towards it; it resumes once the block followed (the car well inside again).
---          The player may resume by hand to drive back inwards: no new pause for RESUME_GRACE_S. (It was a
+--          The player may resume by hand to drive on: no new pause until the car has driven RESUME_GRACE_M, the
+--          block changed or a rescue (5 s was ~60 m at 44 km/h: paused again and again along a late first visit's
+--          edge, tq187); never past the edge itself (EDGE_STOP_M pauses it in a grace too, a creep as well), unless braking
+--          or turning inwards after the resume (RESUME_REACT_S, BRAKE_DECEL: the rescue below). (It was a
 --          soft wall setting the car's velocity every frame; the user, 2026-10-18: "use this [the pause] for the
 --          edge system instead of doing whatever it was doing before when it tried to stop the car".)
 --   rescue the car left the block anyway (faster than the wall could brake it, or it was already
@@ -51,13 +54,19 @@ M.PAUSE_MIN_SPEED = 0.3 -- m/s towards the edge below which it is not moving the
 M.RESUME_INSIDE_M = 60  -- m past the stop line before a guard pause resumes by itself
 M.RESUME_GRACE_M = 128  -- m driven after the player resumed by hand: no new pause meanwhile (lattice.GRID: a block step)
 -- ... except at the collidable edge itself: the grace lets the car drive on inside the loaded ground, never past it. A car
--- that would reach EDGE_STOP_M inside the edge within PAUSE_LEAD_S, heading out, is paused in a grace too.
+-- that would reach EDGE_STOP_M inside the edge within PAUSE_LEAD_S, heading out, is paused in a grace too (resumed by hand
+-- pointing outwards, it crossed the edge ~20 m later with most of its 128 m left: the rescue acts only after a drop).
 M.EDGE_STOP_M = 5       -- m inside the edge (about a car length: the body stays over the ground)
--- Within EDGE_STOP_M of the edge even a creep outwards pauses (faster than CREEP_MIN), in a grace or not.
+-- Within EDGE_STOP_M of the edge even a creep outwards pauses (faster than CREEP_MIN), in a grace or not: below
+-- PAUSE_MIN_SPEED nothing paused, and a car under light throttle crept over the edge (Codex stallfix #6).
 M.CREEP_MIN = 0.05      -- m/s
--- A resume by hand is not paused again on the velocity the pause kept (RESUME_REACT_S), and in its grace a car
--- braking at BRAKE_DECEL or more that stops EDGE_STOP_M inside the edge at that rate, or heading inwards, is never
--- paused by the edge rule.
+-- A resume by hand is not paused again on the velocity the pause kept (the player could neither brake nor turn: paused
+-- again the first frame, every time, Autodrive held for good, Codex stallfix #6): for RESUME_REACT_S nothing pauses, and
+-- in its grace a car braking at BRAKE_DECEL or more that stops EDGE_STOP_M inside the edge at that rate, or heading
+-- inwards, is never paused by the edge rule (the rescue sets down one that still leaves the block). Coasting or
+-- accelerating outwards is paused again inside the edge, and so is a car slowing too little to stop in time (lifting off
+-- in gear, or the air drag above ~110 mph, slows a car by more than BRAKE_DECEL: it left the block, tq187 review #4).
+-- The deceleration is the change over the last 3 steps (one frame's velocity difference is noisy).
 M.RESUME_REACT_S = 0.3  -- s
 M.BRAKE_DECEL = 1.5     -- m/s^2 less speed towards the edge: braking
 -- The speed acted on is the vehicle's velocity, but no faster than it moved since the last frame plus SPEED_SLACK: a car

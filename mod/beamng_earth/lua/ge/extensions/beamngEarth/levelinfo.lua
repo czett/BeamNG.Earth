@@ -53,6 +53,14 @@ local function copy(t)
   return o
 end
 
+-- The region the player is in, as the game's traffic reads a level's (2026-11-27 mod-compatibility study): its
+-- vehicle selection (gameplay/traffic/trafficUtils getLevelInfo) takes info.json's region (northAmerica, europe,
+-- asiaPacific: the Region filter with Options > Gameplay > Traffic's smart selections) and the last word of its country
+-- (usa, germany, italy, france, japan: the police's Country filter). Ours spans the Earth: the region of the road
+-- graph's country (navgraph.syncLevelRegion), kept in the text as 'Every country (USA)' so the level select still
+-- says what the level is. nil: none (outside the three regions). Until the session's first graph says (syncRegion)
+-- the file's own region is kept (M.diskRegion): the level start's write does not take it out only for the graph to
+-- put it back seconds later (two rebuilt level lists a session).
 M.COUNTRY_WORDS = { US = 'USA', DE = 'Germany', IT = 'Italy', FR = 'France', JP = 'Japan' }
 M.region = nil          -- { region = 'europe', cc = 'DE' }
 M.diskRegion = nil      -- { region, country } of the file before this session's syncRegion; false: none; nil: unread
@@ -122,11 +130,15 @@ function M.write(placeList)
   return true
 end
 
+-- The level's police vehicles (police.vehGroup.json, as the stock levels have one: the game's police role reads it
+-- with smart selections on, gameplay/police.lua -> trafficUtils.getTrafficGroupFromFile, and so does any mod that asks
+-- for the level's group by name), of the region the player is in. Ours: its "bngEarth" field is the stamp it was made
+-- for (region | country | mods); a file without it (some other mod's) is left alone.
 M.POLICE_PATH = '/levels/beamng_earth/police.vehGroup.json'
-local policeStamp = nil
+local policeStamp = nil   -- the police file's stamp on disk: a string, false (none of ours), nil (not read yet)
 local foreignPolice = false
-local regionStamp = nil
-M.regionWrites = 0
+local regionStamp = nil   -- the region / country / mods syncRegion last saw
+M.regionWrites = 0        -- (probes: the region changes written)
 
 local function readPolice()
   local read = rawget(_G, 'jsonReadFile')
@@ -138,6 +150,12 @@ local function readPolice()
   return false
 end
 
+-- The player's region changed (navgraph: the road graph's rules): region ('northAmerica', 'europe', 'asiaPacific' or
+-- nil), cc (ISO country code), makePolice() -> the group's { { model, config }... } (only called when the file is
+-- written; nil: no police file), allMods (the traffic's mods setting: a group with or without mods' vehicles). Writes
+-- info.json's region / country and the police file only when their region, country or mods changed (each write is a
+-- file event under /levels/: the game rebuilds its level list, so both go in the same frame); outside the regions the
+-- file goes (the game's own police group then). Returns true when it wrote or removed something.
 local function stampOf(region, cc, allMods)
   cc = type(cc) == 'string' and string.upper(cc) or nil
   return region and (region .. '|' .. tostring(M.COUNTRY_WORDS[cc or ''] or '') .. (allMods and '|mods' or '')) or false, cc
@@ -155,15 +173,17 @@ function M.syncRegion(region, cc, makePolice, allMods)
   if stamp == regionStamp then return false end
   regionStamp, regionKnown = stamp, true
   local did = false
+  -- info.json: the region and the country word (written only when its text changes)
   M.region = region and { region = region, cc = cc } or nil
   local w0 = M.writes
-  if lastList == nil then
+  if lastList == nil then          -- (no write this session yet: places.lua's, with the places list)
     local okP, places = pcall(require, 'beamngEarth/places')
     if okP and places and places.syncLevel then pcall(places.syncLevel) end
   else
     pcall(M.write, lastList)
   end
   did = M.writes ~= w0
+  -- the police file
   if policeStamp == nil then policeStamp = readPolice() end
   if not foreignPolice and policeStamp ~= stamp then
     local write, enc = rawget(_G, 'writeFile'), rawget(_G, 'jsonEncodePretty') or rawget(_G, 'jsonEncode')
@@ -180,7 +200,7 @@ function M.syncRegion(region, cc, makePolice, allMods)
       if okE and type(text) == 'string' then okF, res = pcall(write, M.POLICE_PATH, text) end
       if okF and res ~= false then policeStamp, did = stamp, true
       else log('W', 'beamngEarth', 'level info: police group write failed: ' .. tostring(res)) end
-    elseif policeStamp and FS and FS.removeFile then
+    elseif policeStamp and FS and FS.removeFile then   -- (no region, or no group made: the game's own)
       pcall(FS.removeFile, FS, M.POLICE_PATH)
       policeStamp, did = false, true
     end
@@ -266,7 +286,7 @@ function M.unhookSpawnPois()
   poiOrig, poiWrap = nil, nil
 end
 
-function M._reset()
+function M._reset()      -- tests
   last, asked, lastList, policeStamp, foreignPolice, regionStamp, M.region, M.regionWrites = nil, {}, nil, nil, false,
     nil, nil, 0
   M.diskRegion, regionKnown = nil, false

@@ -17,8 +17,8 @@
 -- Robustness (docs/ROADMAP.md "Robustness: no server, lost server, lost internet" 1-3): the
 -- connection banner (banner.lua) says what is wrong with the world server, the edge guard
 -- (edgeguard.lua) holds the car on the last physics block while the server cannot move it (never
--- while the server is healthy), and hello / pose name the session folders whose files the far
--- tiles still use (roads.allHeldSessions), so a restarted server keeps them (server/README.md).
+-- while the server is healthy), and hello / pose name the session folders still in use by terrain,
+-- roads and far tiles so a restarted server keeps their files (server/README.md).
 --
 -- World logic is active in our level (levels/beamng_earth) from the start, and in any other
 -- level once the player teleports (for testing). Console helpers:
@@ -155,10 +155,12 @@ local DEFAULT_LAT, DEFAULT_LON = 36.596718, -118.169991 -- Whitney Portal Road u
 local STUCK_S = 5
 local ERROR_HOLD_S = 10
 local ATTRIBUTION = 'Elevation: Mapterhorn (https://mapterhorn.com/attribution), AWS Terrain Tiles / Mapzen'
--- shown once satellite-textured tiles arrive (docs/V1_3_SPEC.md C; EOX's required wording)
+-- shown once satellite-textured tiles arrive (docs/V1_3_SPEC.md C; EOX's required wording; the server's hello.attribution
+-- replaces it with the sources it uses. EOX's 2023 mosaic, CC BY-NC-SA, left the chain 2026-11-23)
 local IMAGERY_ATTRIBUTION = 'Imagery: USGS The National Map; Map services and data available from U.S. Geological Survey, National Geospatial Program (public domain); '
+  .. 'Contains modified Copernicus Sentinel data 2021 (ESA WorldCover Sentinel-2 composite, CC BY 4.0); '
   .. 'EOxCloudless https://cloudless.eox.at by '
-  .. 'EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2023 / 2016 & 2017; CC BY-NC-SA 4.0 / CC BY 4.0)'
+  .. 'EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017; CC BY 4.0)'
 local FULL_ATTRIBUTION = IMAGERY_ATTRIBUTION .. '\n' .. ATTRIBUTION
 
 local st -- all runtime state, see resetState()
@@ -313,6 +315,10 @@ local function requestAnchor(lat, lon, purpose, cx, cy, place)
     setStatus('Companion server not connected (127.0.0.1:' .. net.PORT .. ')')
     return false
   end
+  if st.releaseHold then      -- (a server of other map data than this level's world: nothing is asked of it)
+    setStatus(M._releaseHoldText())
+    return false
+  end
   local id = nextId()
   if purpose == 'teleport' then st.loadingFault = nil end
   st.pending = { requestId = id, purpose = purpose, lat = lat, lon = lon, sentAt = st.clock, cx = cx, cy = cy,
@@ -391,7 +397,7 @@ end
 -- The server's .ter (terrain.swap) is taken whenever the block exists: ~12 ms, no collision rebuild
 -- (the third result is then true; teleports and rebases rebuild it anyway), and it carries the edge
 -- holes (heightmap.write_ter). The first import of a session takes the .ter right after it too.
-local function loadBlock(tr)
+local function loadBlock(tr, aid)
   local x, y = follow.blockOrigin(tr.cx, tr.cy)
   local sq = tonumber(tr.squareSize) or follow.SQUARE_SIZE
   if math.abs(sq - follow.SQUARE_SIZE) > 1e-9 then
@@ -403,20 +409,24 @@ local function loadBlock(tr)
   local layers = (type(tr.layers) == 'table' and type(tr.materials) == 'table')
     and { masks = tr.layers, materials = tr.materials } or nil -- server --surface on (surface.py)
   if layers then groundcover.ensure() end
-  -- detail mode: the block's aerial photo or its stand-in (far_standin / write_quick_base), else false
-  -- (nil kept the previous block's photo across moves)
+  -- Detail mode: the block's photo (server write_base; or its stand-in, write_quick_base: the far tiles' textures of
+  -- its ground), else the level's flat base (false). nil (left as it was) kept the block before's photo on the
+  -- materials, drawn on this block where it had moved: the ground of 128 m or more away, its painted roads beside the
+  -- real ones, since photo-less blocks are drawn again (PHOTOLESS_FAR_GROUND).
   local base = nil
   if nearVisual == 'detail' then
     base = false
     if type(tr.base) == 'string' and FS:fileExists(tr.base) then
       base = tr.base
-    elseif st.block and st.block.cx == tr.cx and st.block.cy == tr.cy and not st.photoMissing then
-      base = terrain.base() or false
+    elseif aid == st.anchorId and st.anchorSession == st.sessionId and st.block and
+        st.block.cx == tr.cx and st.block.cy == tr.cy and not st.photoMissing then
+      base = terrain.base() or false  -- a same-place regrade can keep the correctly aligned photograph
       if base and not FS:fileExists(base) then base = false end
     end
   end
   local ter = M.TER_SWAP and type(tr.ter) == 'string'
   if ter and terrain.swap(tr.ter, sq, maxH, x, y, tr.zBase, layers, base, tonumber(tr.baseSize)) then
+    M._rewetDrop(tr.ter)
     st.blockLoads = (st.blockLoads or 0) + 1      -- (M.groundSerial)
     roads.terrainSwapped()      -- its collision follows by itself next frame: no other rebuild meanwhile
     groundcover.afterBlockChange()
@@ -436,6 +446,51 @@ local function loadBlock(tr)
     st.blockMsg = tr
   end
   return ok, err
+end
+
+-- Wet city streets at once (the 2026-11-26 playtest: "ground dosnt look super wet"): wetlook.lua's step reaches the
+-- terrain's paved layers at a block swap (terrain.applyWet: their wet maps ride on the swap's own rebind; a terrain
+-- material change of its own, updateMaterial, costs ~1 s), and a car standing in the rain saw no swap. So the block in
+-- use is swapped in again from a second name of its .ter (a copy beside it: the engine skips a terrainFile it already
+-- has; the next re-wet goes back to the first name): one swap's cost per wet step, a few per rain. Only while the car
+-- stands still (REWET_STILL_MS): a moving car's next block swap brings the step anyway within a few hundred metres, and
+-- a swap's next frame can be slow (RenderShadows). The copy goes when the next block comes (_rewetDrop).
+M.REWET_STILL_MS = 2
+M._rewetAlt = nil       -- the copy made (its path), until the next block
+function M._rewetDrop(ter)
+  local alt = M._rewetAlt
+  if alt and alt ~= ter then
+    M._rewetAlt = nil
+    pcall(function() if FS:fileExists(alt) then FS:removeFile(alt) end end)
+  end
+end
+-- Called every frame (a flag test while nothing waits); force: also while moving (probes). -> what it did.
+function M._rewetBlock(force)
+  if not terrain.wetDirty then return 'clean' end
+  local tr = st.blockMsg
+  if not (st.inOurLevel and M.TER_SWAP and type(tr) == 'table' and type(tr.ter) == 'string' and st.block
+      and tr.cx == st.block.cx and tr.cy == st.block.cy) then return 'no block' end
+  if st.swap or M._loadCover() then return 'busy' end
+  if not terrain.wetPending() then terrain.wetDirty = false; return 'on step' end
+  local p = st.player
+  if not force and p and math.sqrt((p.vx or 0) ^ 2 + (p.vy or 0) ^ 2) > M.REWET_STILL_MS then return 'moving' end
+  local orig = tr.ter         -- (the block as sent; the copy is ours, never in blockMsg)
+  local alt = orig:gsub('%.ter$', '') .. '_wet.ter'
+  local tb = terrain.get()
+  local want = (tb and tb:getField('terrainFile', 0) == alt) and orig or alt
+  if want == alt and not FS:fileExists(alt) then
+    local okc, res = pcall(function() return FS:copyFile(orig, alt) end)
+    if not (okc and (res == true or res == 0) and FS:fileExists(alt)) then
+      terrain.wetDirty = false          -- (no copy possible: the next block swap brings the step)
+      return 'no copy'
+    end
+  end
+  if not terrain.reswap(want) then terrain.wetDirty = false; return 'failed' end
+  if want == alt then M._rewetAlt = alt end
+  roads.terrainSwapped()      -- (its collision follows by itself next frame, the same heights)
+  groundcover.afterBlockChange()
+  terrain.wetDirty = false
+  return 'rewet'
 end
 
 -- M1h: in horizon mode LevelInfo.visibleDistance follows the server's radius (+10 %, with
@@ -565,6 +620,7 @@ end
 -- The modding API's rebased event (api.lua, 1.7): the world's origin moved from the anchor `old` (nil: the first one)
 -- to st.anchor, so an add-on's own game coordinates are stale and it converts them again (api.toGame). Said right
 -- after st.anchor changed, in the frame that moved the world.
+-- (1.13: the two frames kept for api.fromOldFrame, and the distance between the origins: the ECEF chord, m)
 function M._apiRebased(old, purpose)
   local api = rawget(_G, 'beamngEarth_api')
   if not (api and api._event and st.anchor) then return end
@@ -581,7 +637,7 @@ local function commitTeleport(msg)
   if st.viewFrame then M._leaveViewFrame() end   -- (the 3D map's Drive here: the car is placed in the new frame)
   local sw = stopwatch.new()
   local ok
-  if tr then ok, err = loadBlock(tr) end
+  if tr then ok, err = loadBlock(tr, msg.anchorId) end
   -- a new place: grass made fresh (with tools/gcpatch the engine keeps it across block moves)
   if ok then groundcover.rebuild() end
   if not ok then
@@ -601,7 +657,8 @@ local function commitTeleport(msg)
     pcall(M._mod('globe').transform, xf, msg.anchorId)
     keepOld = true
   end
-  farfield.switchAnchor(msg.anchorId, keepOld, { cx = tr.cx, cy = tr.cy }, st.sessionId, newA)
+  farfield.switchAnchor(msg.anchorId, keepOld, { cx = tr.cx, cy = tr.cy, zBase = tr.zBase, cover = tr.cover }, st.sessionId,
+    newA)
   st.loadingUntil = st.clock + LOADING_AFTER_TELEPORT_S
   st.teleportAt = st.clock         -- (the loading cover past loadingUntil: M._loadCover)
   st.placeFrames = PLACE_DELAY_FRAMES
@@ -632,8 +689,13 @@ local function commitTeleport(msg)
 
   local oldAnchor = st.anchor
   st.anchor, st.anchorId, st.anchorKey = geodesy.newAnchor(msg.lat, msg.lon), msg.anchorId, msg.anchorKey
+  st.koppen = tonumber(msg.koppen)  -- (anchor_ready.koppen: the place's Koppen-Geiger class, server climate.py; nil when not
+                                    -- sent: the full leaf cycle; seasonlook.climateFactor, baretrees.lua)
+  st.leaf = type(msg.leaf) == 'table' and msg.leaf or nil  -- (anchor_ready.leaf: the place's leaf calendar, server
+                                    -- leafcycle.py, only with BNE_LEAF_CYCLE; baretrees.lua's trees by their own dates)
   trees.reanchor(st.anchor)       -- (the geotiles it has: placed into the new world; the server drops the far ones)
   M._mod('turbinestream').reanchor(st.anchor)
+  M._plantstream().reanchor(st.anchor)
   roads.replace(st.anchor, msg.anchorId)     -- (road geotiles too: roads.lua)
   st.anchorSession, st.resync = st.sessionId, false
   mpanchor.announceOwn(msg.lat, msg.lon)
@@ -662,7 +724,7 @@ local function finishRebase()
   st.recouple = rebase.recoupleStart(rb.couplings, st.clock)   -- (trailers hitched again: rebase.lua)
   local ok, err = true, nil
   if tr then
-    ok, err = loadBlock(tr)
+    ok, err = loadBlock(tr, msg.anchorId)
     -- the world shifts under the grass: made fresh (with tools/gcpatch the engine would keep it)
     groundcover.rebuild()
   end
@@ -676,6 +738,10 @@ local function finishRebase()
   pumpjacks.transform(xf)
   M._mod('windturbines').transform(xf)
   M._mod('turbinestream').reanchor(rb.newAnchor)
+  -- (the plumes moved with the world first, billows and all; then the plants and their sources placed again from
+  -- their geotiles' frames: the same places, so the plumes keep their state)
+  do local pl = package.loaded['beamngEarth/plumes']; if pl then pl.transform(xf) end end
+  M._plantstream().reanchor(rb.newAnchor)
   nightlights.transform(xf)
   gasstations.transform(xf)
   -- road geotiles: their content placed exactly into the new anchor (its rows' modules after their transforms above),
@@ -685,7 +751,8 @@ local function finishRebase()
   navgraph.transform(xf, msg.anchorId)    -- (the AI's road graph too: applied again at once, the AI planning afresh)
   -- a resync with a restarted server keeps the previous session's tiles the same way (st.sessionId
   -- is the new session's): they go once the new session's tiles cover them
-  farfield.switchAnchor(msg.anchorId, true, tr and { cx = tr.cx, cy = tr.cy } or false, st.sessionId, rb.newAnchor)
+  farfield.switchAnchor(msg.anchorId, true, tr and { cx = tr.cx, cy = tr.cy, zBase = tr.zBase, cover = tr.cover } or false,
+    st.sessionId, rb.newAnchor)
   -- (the 3D map's own camera is placed by latitude / longitude: nothing of it to shift)
   local cs = viewMove and { points = 0, triples = 0, viaDebug = true }
     or camshift.shift(xf, rb.playerOld[1], rb.playerOld[2], rb.playerOld[3])
@@ -696,6 +763,10 @@ local function finishRebase()
 
   local oldAnchor = st.anchor
   st.anchor, st.anchorId, st.anchorKey = rb.newAnchor, msg.anchorId, msg.anchorKey
+  st.koppen = tonumber(msg.koppen) or st.koppen    -- (a rebase nearby: the same climate when not sent)
+  -- the leaf calendar: every anchor_ready carries it while the server's BNE_LEAF_CYCLE is on; a rebase that lacks it (its
+  -- lookup failed) keeps the one taken, a resync (a new server session, perhaps restarted with Leaf cycle off) does not
+  if type(msg.leaf) == 'table' then st.leaf = msg.leaf elseif rb.purpose == 'resync' then st.leaf = nil end
   st.anchorSession, st.resync = st.sessionId, false
   mpanchor.announceOwn(st.anchor.lat, st.anchor.lon)
   M._apiRebased(oldAnchor, rb.purpose)
@@ -895,7 +966,7 @@ local frameTimer = hptimer and hptimer() or nil
 
 local function commitTerrain(msg, quiet)
   local sw = stopwatch.new()
-  local ok, err, swapped = loadBlock(msg)
+  local ok, err, swapped = loadBlock(msg, msg.anchorId)
   if not ok then
     setStatus('Terrain-follow import failed: ' .. tostring(err))
     if not quiet then st.terrainRetryAt = st.clock + follow.RETRY_S end
@@ -907,7 +978,7 @@ local function commitTerrain(msg, quiet)
     roads.collisionRebuilt()      -- the sidewalks made so far collide now too
   end
   local tColl = sw()
-  farfield.onBlockCommit(msg.cx, msg.cy)
+  farfield.onBlockCommit(msg.cx, msg.cy, msg)   -- (each far tile against this block: its zBase, cover)
   local ls = swapped and terrain.lastSwap or nil
   local c = { load = tLoad, coll = tColl - tLoad, cover = sw() - tColl, f = {}, swap = swapped or nil,
     ter = ls and ls.apply or nil,   -- the .ter load alone (ms)
@@ -1184,7 +1255,11 @@ M._netq = { q = {}, head = 1, rq = {}, rhead = 1, urq = {}, uhead = 1, cost = {}
     block_base = true, terrain_patch = true, ground_ahead = true, deck_spans = true, status = true, load_progress = true, where_result = true, geocode_result = true, stations_result = true,
     route_result = true, random_place_result = true, runtime_profiler_pong = true, transport_job_result = true,
     radio_stations_result = true, fuel_stations_result = true } }
--- In detail mode, hold taking a photoless block while the block in use shows one (until hard commit).
+-- Pure: may a ready block (its terrain message msg) be taken now as far as its photo goes? Detail mode: not one that came
+-- without its photo (the level's flat brown base until its block_base, which fills msg.base) while the block in use
+-- shows one (shown: terrain.base()). It is follow.decide's gate, so only until the hard commit distance: past it the
+-- block is taken anyway. The ground went brown for seconds at a time on every lap of Daytona (2026-11-19): blocks built
+-- again came without their photo and were taken at once; the block in use still had its own under the car.
 function M.photoGateOpen(msg, shown, mode)
   if mode ~= 'detail' or shown == nil or type(msg) ~= 'table' then return true end
   return type(msg.base) == 'string'
@@ -1240,12 +1315,38 @@ if net.setUrgent then
   net.setUrgent(u)
 end  -- (net.lua decodes urgent + roadPrio ahead of far_tile/veg_tile decode backlogs)
 
+M._terrainFiles = require('beamngEarth/terrainfiles')
+
+function M._stopRoadState()
+  if M._roadsUpdate then roads.update, M._roadsUpdate = M._roadsUpdate, nil end
+  M._roadstate = nil
+end
+
+function M._startRoadState()
+  if M._roadstate then return end
+  local rs, update = require('beamngEarth/roadstate'), roads.update
+  M._roadstate, M._roadsUpdate = rs, update
+  roads.update = function(gov, anchorId, player, view, anchor, dtSim, dtReal)
+    update(gov, anchorId, player, view, anchor, dtSim, dtReal)
+    local ok, pending = pcall(rs.update, dtReal)
+    if not ok then log('E', 'beamngEarth', 'road state: ' .. tostring(pending))
+    elseif not pending then M._stopRoadState() end
+  end
+end
+
+function M._setCloudCtl(on)
+  M._cloudsEnabled = on
+  local w = rawget(_G, 'beamngEarth_weather')
+  if w and w.setCloudCtl then w.setCloudCtl(on) end
+end
+
 local function onMessage(msg)
   local t = msg.type
   if type(t) == 'string' and t:byte(1) ~= 95 then   -- (from the server: not our own '_connected' and kin)
     st.serverHeardAt = st.clock                       -- (it answers: updateBanner's silence)
     -- The pending terrain request's own progress (terrainStuck: late, not stuck, while it comes): a load_progress of its
-    -- anchor with downloads in flight (what a first visit's block waits on).
+    -- anchor with downloads in flight (what a first visit's block waits on). Not any message: far tiles, roads, other
+    -- blocks' terrain_* kept a hung request looking healthy for good (Codex stallfix #9); TERRAIN_LATE_MAX_S caps it.
     if t == 'load_progress' then
       local tp, n = st.terrainPending, type(msg.net) == 'table' and tonumber(msg.net[1]) or 0
       if tp and not tp.ready and msg.anchorId == tp.anchorId and n > 0 then tp.progressAt = st.clock end
@@ -1253,7 +1354,7 @@ local function onMessage(msg)
   end
   if t == '_connected' then
     if not net.isCurrent(msg) then return end -- a queued event of an already-replaced transport cannot start a snapshot
-    -- sessions: the session folders our far tiles still use (a restarted server keeps them)
+    -- A restarted server keeps the session folders our terrain, roads and far tiles still use.
     -- slotsHeld: the pooled shape slots our objects hold, if the server is the one that sent them (a reconnect)
     local leaseSession, leaseId = net.lease()
     local snapshotSession = leaseSession or farfield.session() or roads.session()
@@ -1269,19 +1370,25 @@ local function onMessage(msg)
     -- the release this copy of the mod came with (release.lua, written by the packaging: a BeamMP server's copy names
     -- its version, and the app tells the player when it is not its own; none in the dev tree)
     release = M.releaseVersion(),
+      cloudCtl = 1,
       waterguard = sea.GUARD_VERSION,
+      terrainFiles = 1, terrainHeld = M._terrainFiles.snapshot(st, M._netq, leaseSession, terrain),
       streamLease = 1, leaseSession = leaseSession, leaseId = leaseId,
-      sessions = roads.allHeldSessions(), slotSession = snapshotSession, slotsHeld = held,
+      sessions = M._terrainFiles.sessions(roads.allHeldSessions()), slotSession = snapshotSession, slotsHeld = held,
       deSlotsHeld = snapshotSession and roads.deSlotsHeld(snapshotSession) or nil,
       held = anchors, vegFlat = true,
       geoTiles = M._mod('geotile').Z,
       -- (geotiles: vegetation in the global tiles' frames: trees.lua)
+      roadPatch = 1,
+      deckPieces = 1,                  -- can hold and retire individually leased bridge colliders
       roadGeo = roads.ROAD_GEO,        -- (road tiles as geotiles too: roads.lua)
       swapGen = 1,                     -- (a generation swap's commit barrier: 'swap_begin', roads.swapCommit)
       farGeo = roads.FAR_GEO,          -- (and the far buildings, skyline and far bridges: roads.lua)
       farPack = roads.FAR_PACK,        -- (and the far buildings past the road geotiles' as a pack a square: roads.lua)
       farHz = roads.FAR_HZ,            -- (and the horizon ring's tall buildings past the skyline: roads.lua 'H')
       turbineGeo = M._mod('turbinestream').PROTOCOL,
+      -- (the power plants' geotiles: plantstream.lua / plumes.lua, only with the "Power plants" setting on)
+      plantGeo = M.powerPlantsOn() and M._plantstream().PROTOCOL or nil,
       globalFar = farfield.GLOBAL_FAR,    -- (and the far field from level 3 up as global tiles: farfield.lua)
       trafficVisuals = M._trafficvisuals.PROTO,
       -- (the game's own user folder: the server checks it writes its files there, GitHub #770)
@@ -1290,6 +1397,9 @@ local function onMessage(msg)
       readySet = 1 })      -- (it takes a built block near its target: follow.preferReady, 'terrain_ready_set')
     setStatus('Connected to companion server')
   elseif t == '_disconnected' then
+    M._setCloudCtl(false)
+    st.roadPatch = nil
+    if M._roadstate and not M._roadstate.reset(true) then M._stopRoadState() end
     -- (a generation swap: before its commit it is dropped at the next frame's step; from its commit on it is stepped
     -- to its end, committed or rolled back, and only then is the car let go: the new terrain was left under the old
     -- skins when the connection went in between)
@@ -1301,8 +1411,10 @@ local function onMessage(msg)
     M._memoryInfo = nil
     -- (the settings page's "Restart world server": the server's start-time values went with it; a restart under way
     -- now waits for the new server, srvrestart.lua)
-    st.startSettings, st.startFixed, st.restartable = nil, nil, false
+    -- (a user-folder mismatch is the connection's: the next server may use the game's folder, Codex r279-flip3 #4)
+    st.startSettings, st.startFixed, st.restartable, st.userDirMismatch = nil, nil, false, nil
     M._srvrestart.disconnected(M._restart, st.clock)
+    M._relpin.disconnected(M._relpinState)     -- (a level started from now on is pinned by the next server's hello)
     st.serverNote, st.serverNoteDetail, st.terrainErrorAt = nil, nil, nil
     -- an auto-teleport lost with the connection is retried on the next hello
     if not st.anchor then st.autoTeleportDone = false end
@@ -1317,6 +1429,14 @@ local function onMessage(msg)
   elseif t == 'runtime_profiler' then
     M._mod('profiler').receive(msg.profile)
   elseif t == 'hello' then
+    st.roadPatch = msg.roadPatch == 1
+    if not st.roadPatch and M._roadstate and not M._roadstate.reset(true) then M._stopRoadState() end
+    M._cliffsAvailable = msg.cliffs and msg.cliffs.available == true or false
+    M._cliffsDebug = msg.cliffs and msg.cliffs.debug == true or false     -- (server BNE_CLIFFS_DEBUG)
+    require('beamngEarth/clifftalus').configure(msg.cliffs)
+    require('beamngEarth/cliffmaterials').configure(msg.cliffs)
+    require('beamngEarth/cliffcontact').configure(msg.cliffs)
+    roads.configureCliffs(msg.cliffs)     -- (the cliff parts in the tile loops: only when on)
     if msg.streamLease == 1 and type(msg.leaseId) == 'string' then
       net.serverHello(msg.sessionId, msg.leaseId, msg)
     else
@@ -1328,12 +1448,18 @@ local function onMessage(msg)
       pcall(beamngEarth_settings.serverPrivacy, msg.privacyRegion, msg.telemetryConsent)
     end
     st.sessionId = msg.sessionId
+    terrain.setWetReady(msg.wetPacks)     -- (the wet terrain packs the server has: dry until they are there)
     -- the start-time values of the settings the server reads only at its start, and whether its launcher starts it
     -- again (the settings page's "Restart world server": srvrestart.lua); a restart under way: the new server
     st.startSettings = type(msg.startSettings) == 'table' and msg.startSettings or nil
     st.startFixed = type(msg.startFixed) == 'table' and msg.startFixed or nil     -- (set by hand: never pending)
     st.restartable = msg.restartable == true
     M._srvrestart.hello(M._restart, st.clock, msg.sessionId)
+    -- the map data's release (releasepin.lua): this level's world is of the release it was pinned to; a server of
+    -- another one (or of none after a known one) streams nothing into it (st.releaseHold, below)
+    st.releaseHold = M._relpin.hello(M._relpinState, msg.overtureRelease, st.inOurLevel, msg.sessionId) == 'mismatch'
+      or nil
+    pcall(mpsession.setRelease, M._relpin.pinned(M._relpinState))     -- (the level's: BeamMP poses carry it)
     M._trafficvisuals.session(msg.sessionId, msg.trafficVisuals == M._trafficvisuals.PROTO)
     st.refreshLater = nil       -- (a restarted server numbers its anchors from 1 again)
     roads.setSession(msg.sessionId)   -- the road / building tiles' pooled shape files belong to this server
@@ -1348,6 +1474,7 @@ local function onMessage(msg)
       -- (road geotiles stay: the new session's content with the same hash keeps them, the rest go once far or old)
       roads.newSession()
       require('beamngEarth/turbinestream').reset() -- the new server does not own the previous far tile keys
+      require('beamngEarth/plantstream').reset()
       roadsSession = msg.sessionId
     end
     roads.prewarm(msg.prewarm)  -- the materials of the server's shapes set up now, not at their first tile
@@ -1366,9 +1493,12 @@ local function onMessage(msg)
     -- a new server session: its own gravity message follows the first pose (none with --gravity off)
     local w = rawget(_G, 'beamngEarth_weather')
     if w and w.clearGravity then w.clearGravity() end
+    M._setCloudCtl(msg.clouds == true)
+    if M._winter then M._winter.onHello() end   -- (a server without winter: stock grip again after a while)
     st.deshadow = msg.deshadow -- server-side imagery de-shadowing ('lambert' / 'full'; nil = off), shown on the settings page
     st.colormatch = msg.colormatch -- server-side imagery colour-seam removal ('s2'; nil = off), likewise
     seasonlook.setMode(msg.season) -- the imagery's season (server --season): the leaves follow it
+    seasonlook.setSnow(msg.snow) -- winter's snow (server BNE_WINTER; nil: off): the snow layer's look, the grass
     st.mapPort = msg.mapPort -- the world map's tile endpoint on 127.0.0.1 (server/maptiles.py; nil = an older server)
     -- the download cache: the new server's usage follows its hello; it gets the page's size cap (the
     -- server keeps it for its next start too)
@@ -1378,6 +1508,8 @@ local function onMessage(msg)
     if settings and settings.cacheCapGb then net.send({ type = 'cache', capGb = settings.cacheCapGb() }) end
     -- gas stations on, after every hello (a server started without them too; this comes before any tile request)
     net.send({ type = 'gas_stations', on = true })
+    -- the live air traffic: a test server's switch (BNE_AIRTRAFFIC_TEST, the person who started it: airtraffic.onHello)
+    if rawget(_G, 'beamngEarth_airtraffic') then beamngEarth_airtraffic.onHello(msg) end
     -- the highway signs' switch (settings highwaySigns): no sign tiles built while it is off
     net.send({ type = 'highway_signs', on = roads.signsEnabled })
     -- the direction signs' switch (settings directionSigns, on by default): sign tiles with boards only while it is on
@@ -1459,7 +1591,10 @@ local function onMessage(msg)
     serverCreditsByArea = type(msg.imageryCredits) == 'table' and msg.imageryCredits or nil
     serverOtherCredits = type(msg.otherCredits) == 'string' and msg.otherCredits or nil
     pcall(places.syncLevel)     -- the level select's place pictures (the server makes the missing ones)
-    if st.anchor then
+    if st.releaseHold then
+      st.resync = st.anchor ~= nil    -- (the block does not follow, no anchor is asked: nothing of the other release)
+      M._releaseMismatch(msg.overtureRelease)
+    elseif st.anchor then
       -- A (re)started server knows nothing of our anchor: re-register the SAME geodetic origin under
       -- a new anchorId. The transform is then the identity, so nothing in the world moves (a shift
       -- here could happen close to the origin, where camshift cannot tell positions from offsets).
@@ -1512,6 +1647,7 @@ local function onMessage(msg)
     local p = st.pending
     if p and msg.requestId == p.requestId and not p.ready then p.stage, p.progressAt = msg.stage, st.clock end
   elseif t == 'anchor_ready' then
+    M._terrainFiles.received(msg)
     local p = st.pending
     if not p or msg.requestId ~= p.requestId then return end -- stale answer
     if p.importAt then return end       -- duplicate ready while retrying the same files
@@ -1544,6 +1680,7 @@ local function onMessage(msg)
   elseif t == 'terrain_ready_set' then   -- blocks built already (follow.preferReady): this anchor's only
     follow.setReady(msg.anchorId == st.anchorId and msg.centres or {})
   elseif t == 'terrain_ready' then
+    M._terrainFiles.received(msg)
     local p = st.terrainPending
     if not p or (msg.requestId ~= p.requestId and (p.prevId == nil or msg.requestId ~= p.prevId))
         or msg.anchorId ~= st.anchorId then return end -- stale (prevId: the answer to it before its re-send came)
@@ -1552,11 +1689,13 @@ local function onMessage(msg)
       setStatus('Unexpected terrain_ready (size ' .. tostring(msg.size) .. ')')
       return
     end
-    -- A refresh of the block that came while it was unanswered is at least as new as this answer.
-    p.ready, p.msg, p.refresh = true, p.refresh or msg, nil
+    local r = p.refresh
+    if r and r.terrainTicket and msg.terrainTicket and r.terrainTicket <= msg.terrainTicket then r = nil end
+    p.ready, p.msg, p.refresh = true, r or msg, nil
     if p.sentAt then st.terrainLatency = st.clock - p.sentAt; pcall(M._psum.mod.block, st.terrainLatency) end
     st.terrainErrorAt = nil
   elseif t == 'terrain_refresh' then
+    M._terrainFiles.received(msg)
     -- the graded block in place of a teleport's provisional one (server make_provisional; the user, 2026-10-22:
     -- "place the car as soon as possible"): swapped in while that block is still ours, else dropped (the block
     -- moved on: its replacements are built graded anyway)
@@ -1573,7 +1712,8 @@ local function onMessage(msg)
     elseif msg.anchorId ~= st.anchorId then
       st.refreshLater = msg
     elseif st.block and msg.cx == st.block.cx and msg.cy == st.block.cy and msg.size == terrain.SIZE then
-      -- (not the block loaded already, its .ter a revision's own path: avoid extra reloadCollision hitch)
+      -- (not the block loaded already, its .ter a revision's own path: a refresh repeated after its answer took it imported
+      -- it again, an extra reloadCollision hitch, tq187 final review #6)
       if not (type(msg.ter) == 'string' and st.blockMsg and st.blockMsg.ter == msg.ter) then
         if windowMinimized() then st.deferredRefresh = msg else commitTerrain(msg) end
       end
@@ -1610,6 +1750,8 @@ local function onMessage(msg)
     if st.swap and st.swap.gen == msg.gen and not M._swapLive() then
       st.swap.cancel = 'given up by the server'
     end
+  elseif t == 'roads_stage_deck' then
+    roads.onStageDeck(msg, st.anchorId)
   elseif t == 'roads_exact' then          -- ... its tall parts' exact variants for this anchor
     roads.onExact(msg, st.anchorId)
   elseif t == 'roads_drop' then
@@ -1626,10 +1768,25 @@ local function onMessage(msg)
     farfield.onRetex(msg) -- a shown tile's re-rendered texture (--colormatch / --deshadow)
   elseif t == 'catchup' then            -- the server's catch-up boost (a slow frame's context: perfsummary.lua)
     st.catchupOn = msg.on == true
+  elseif t == 'cdn_clouds' then
+    M._setCloudCtl(msg.on == true)
   elseif t == 'weather' then
     -- real weather (server weather.py): applied by the separate beamngEarth_weather extension
     local w = rawget(_G, 'beamngEarth_weather')
     if w and w.onWeather then w.onWeather(msg) end
+  elseif t == 'wet_packs' then
+    terrain.setWetReady(msg.ready)        -- (the wet terrain packs now on disk: the wanted wet step from the next swap)
+  elseif t == 'roadpatch' then
+    -- the local road state (server roadstate.py, BNE_ROAD_STATE=local only): loaded with the first one
+    if st.roadPatch and msg.v == 1 then
+      M._startRoadState()
+      M._roadstate.onPatch(msg)
+    end
+  elseif t == 'snowstate' then
+    -- winter grip (server snow.py, BNE_WINTER only): winter.lua loads with the first one (nothing of it runs before)
+    M._winter = M._winter or require('beamngEarth/winter')
+    M._winter.onState(msg)
+    seasonlook.setSnowState(msg) -- (the bare trees' frost, baretrees.lua)
   elseif t == 'gravity' then
     -- real gravity at the player (server gravity.py): applied by beamngEarth_weather's setGravity path
     local w = rawget(_G, 'beamngEarth_weather')
@@ -1638,6 +1795,8 @@ local function onMessage(msg)
     -- the BeamNG.Earth servers for the tab in BeamMP's server browser (serverlist.lua)
     local sl = rawget(_G, 'beamngEarth_serverlist')
     if sl and sl.onList then sl.onList(msg) end
+  elseif t == 'snow' then
+    seasonlook.setSnow(msg.snow) -- another snow state live (server snow_mode)
   elseif t == 'block_base' then
     -- detail mode: a block's base photo rendered again with its NAIP tiles (server base_refresh): the block
     -- in use takes it now, a ready one not committed yet takes it at its commit
@@ -1650,6 +1809,7 @@ local function onMessage(msg)
         -- (only a photo replacing another: a block taken without one (the level's flat brown base, its photo not
         -- ready at speed) takes its first at once; deferred, the ground stayed brown until the car slowed down)
         local pl, shown = st.player, terrain.base()
+        -- A cold teleport can have a slope-coloured ground stand-in before its first aerial.
         if pl and (pl.speed or 0) > M.BASE_LATER_MS and not st.photoMissing and shown and not shown:match('_base_g%d+%.') then
           M._baseLater = { anchorId = msg.anchorId, cx = msg.cx, cy = msg.cy, base = msg.base, size = tonumber(msg.baseSize) }
         else
@@ -1660,7 +1820,7 @@ local function onMessage(msg)
           end
         end
       end
-      if tp and tp.msg and tp.msg.cx == msg.cx and tp.msg.cy == msg.cy then tp.msg.base = msg.base end
+      if tp and tp.msg and tp.msg.cx == msg.cx and tp.msg.cy == msg.cy then tp.msg.base, tp.msg.baseSize = msg.base, msg.baseSize end
     end
   elseif t == 'deck_spans' then
     -- the bridges round the car (server deckspans.py): the deck guard slows the car before one whose tile is late
@@ -1680,6 +1840,15 @@ local function onMessage(msg)
     M._mod('turbinestream').onTile(msg, st.anchor, st.sessionId)
   elseif t == 'turbines_drop' then
     M._mod('turbinestream').onDrop(msg)
+  elseif t == 'plants_tile' then             -- power plants (plantstream.lua; server powerplants.py)
+    if M.powerPlantsOn() then M._plantstream().onTile(msg, st.anchor, st.sessionId) end
+  elseif t == 'plants_drop' then
+    M._plantstream().onDrop(msg)
+  elseif t == 'plants_result' then           -- the map's power plant layer (settings.uiPlants)
+    if msg.id then
+      M._plantResults = M._plantResults or {}
+      M._plantResults[msg.id] = { items = msg.items or {}, error = msg.error }
+    end
   elseif t == 'bldfar_tile' then
     -- far buildings (server buildings.far_tile, --buildings on): render-only, roads.lua
     roads.onFarTile(msg, st.anchorId)
@@ -1732,7 +1901,7 @@ local function onMessage(msg)
   elseif t == 'route_result' then
     -- (legs and steps too: gps.lua reads them for the API's gpsRoute().legs / .steps; GitHub #1259)
     if msg.id then routeResults[msg.id] = { points = msg.points or {}, dist = msg.dist, dur = msg.dur, error = msg.error,
-      elev = msg.elev, legs = msg.legs, steps = msg.steps } end
+      elev = msg.elev, legs = msg.legs, steps = msg.steps, avoided = msg.avoided } end
   elseif t == 'route_download' then
     -- the planned route's corridor prefetch (server routeahead.py): total/done tile+cell count, shown on the map
     gps.onRouteDownload(msg)
@@ -1748,6 +1917,9 @@ local function onMessage(msg)
   elseif t == 'fuel_stations_result' then    -- Transport Modes nearby fuel stations (transportModes.lua)
     local tm = rawget(_G, 'beamngEarth_transportModes')
     if tm and tm.onFuelStationsResult then tm.onFuelStationsResult(msg) end
+  elseif t == 'air_traffic_result' then      -- the live air traffic's aircraft (airtraffic.lua; server airtraffic.py)
+    local at = rawget(_G, 'beamngEarth_airtraffic')
+    if at and at.onResult then at.onResult(msg) end
   elseif t == 'geocode_result' then
     if msg.id then geocodeResults[msg.id] = { results = msg.results or {}, error = msg.error, text = msg.text } end
   elseif t == 'areas' then
@@ -1757,6 +1929,8 @@ local function onMessage(msg)
     if type(msg.result) == 'table' and msg.result.id then M._areaResults = { [msg.result.id] = msg.result } end
   elseif t == 'area_plan_result' then
     if msg.id then M._areaPlans = { [msg.id] = msg } end
+  elseif t == 'debug_map_result' then
+    if msg.id then M._debugMapResults = { [msg.id] = msg } end
   elseif t == 'cache_map_result' then
     -- the map's cache view: a grid of levels for the asked box (EarthMap.vue polls takeCacheMap)
     if msg.id then M._cacheMapResults = { [msg.id] = msg } end
@@ -1922,6 +2096,8 @@ M.dropHoldState = function() return dropHold end      -- (tests, tools)
 -- before allowing teleport. gray out the button"). Never for good: a teleport whose ground failed and waits to be
 -- asked again (teleportRetry) lets another place be asked, and one the server has not answered in GO_WAIT_MAX_S too.
 M.GO_WAIT_MAX_S = 120
+-- Changes whenever the collidable ground may have: a block installed or a collision rebuild (new road tiles, decks,
+-- buildings). gps.lua sets its route line's heights again then.
 function M.groundSerial() return (st.blockLoads or 0) + roads.reloads() end
 
 function M.groundReady()
@@ -2121,7 +2297,9 @@ function M._syncRoute(pl)
 end
 
 -- Bounded recovery of a request unanswered for TERRAIN_LATE_MAX_S: sent again once (a new id; an answer or error to
--- either is taken), at most one such re-send per TERRAIN_RESEND_GAP_S.
+-- either is taken), at most one such re-send per TERRAIN_RESEND_GAP_S. The server joins the same build, or answers a
+-- provisional block at once; a request lost on the way gets built. (A per-request heartbeat would tell a hang from a
+-- CPU-bound build: a protocol change, not made here.)
 M.TERRAIN_RESEND_GAP_S = 60
 function M._resendLateTerrain()   -- (a field: the main chunk is at LuaJIT's 200 locals)
   local tp = st.terrainPending
@@ -2181,6 +2359,7 @@ local function updateWorld(dt)
   if st.poseTimer >= poseInterval and net.isReady() and anchorKnown() and not st.rebasing then
     st.poseTimer = 0
     local c = st.cam
+    local fMean, fMax = gov:frameWindow()     -- (the frames since the last pose: the server's CPU share follows them)
     -- held: previous anchors of this server's session only (the far field's older sessions' anchor
     -- ids are another server's); sessions: every session folder in use
     net.send({ type = 'pose', anchorId = st.anchorId, x = pl.x, y = pl.y, z = pl.z, vx = pl.vx, vy = pl.vy,
@@ -2188,7 +2367,7 @@ local function updateWorld(dt)
       view = st.viewFrame and true or nil,       -- (the 3D map's view frame: server Conn.map_view)
       map = (rawget(_G, 'beamngEarth_map3d') and beamngEarth_map3d.isActive()) and true or nil,   -- (Conn.map_open)
       held = (farfield.session() == st.sessionId) and farfield.heldAnchors() or {},
-      sessions = roads.allHeldSessions(),
+      sessions = M._terrainFiles.sessions(roads.allHeldSessions()),
       slotsGone = slotsGoneNow(), -- pooled shape slots let go (server/matslots.py)
       deSlotsGone = roads.takeDeSlotsGone(st.sessionId), -- pooled DE material slots let go
       foci = poseFoci(),          -- other vehicles' collision islands (collisionfoci.lua; earthd parse_foci)
@@ -2198,12 +2377,19 @@ local function updateWorld(dt)
       guardHold = (st.guard.mode == 'hold' or M._deckguard.waiting(st.deck)) or nil,
       deckWait = M._deckguard.waitKeys(st.deck),
       routeS = gps.progressS and gps.progressS() or nil,
+      frameMs = fMean and math.floor(fMean * 10 + 0.5) / 10 or nil,
+      frameMaxMs = fMax and math.floor(fMax * 10 + 0.5) / 10 or nil,
       cam = c and { x = c.x, y = c.y, z = c.z, fx = c.fx, fy = c.fy, fz = c.fz, fovDeg = c.fovDeg, h = c.h } or nil })
     M._syncRoute(pl)
+    -- far tiles a swap named that never came: asked for again (farfield.groupReady; earthd Connection.far_missing)
+    if farfield.takeMissing and farfield.session() == st.sessionId then
+      local miss = farfield.takeMissing()
+      if miss then net.send({ type = 'far_missing', anchorId = farfield.anchorId(), keys = miss }) end
+    end
   end
 
   -- a resync the server could not build (anchor_error: offline, never visited) is asked again
-  if st.resync and not st.pending and st.sessionId and st.clock >= st.retryAt then
+  if st.resync and not st.pending and st.sessionId and st.clock >= st.retryAt and not st.releaseHold then
     requestAnchor(st.anchor.lat, st.anchor.lon, 'resync', resyncHint())
   end
 
@@ -2266,7 +2452,8 @@ local function updateWorld(dt)
   if mapOpen and action == 'prefetch' then action = nil end
   if (action == 'commit' or action == 'resync') and st.paused and not mapOpen then
     -- vehicles move only with physics running. A guard pause gives way to it: updateGuard lets go this frame, the commit
-    -- runs in the first unpaused frame (urgent) and the guard pauses nothing before it (Codex stallfix #12).
+    -- runs in the first unpaused frame (urgent) and the guard pauses nothing before it (Codex stallfix #12: let go, the
+    -- edge rule paused the car again the next frame while the commit waited for a heavy slot, declined while paused...)
     if st.guard.pausedByUs then st.guard.yieldWanted = p end
     action = nil
   end
@@ -2278,6 +2465,7 @@ local function updateWorld(dt)
   elseif action == 'commit' or action == 'resync' then
     -- a heavy op: it runs once the governor has ramped streaming down (asked again every frame);
     -- terrain-follow waits meanwhile, its state belongs to the frame that is about to change
+    -- (urgent when the guard let go of its pause for it, or holds our car in BeamMP: the car waits at the edge for it)
     local g = st.guard
     if gov:requestHeavy(g.yieldTo == p or g.pausedByUs == true) then
       st.pending = nil
@@ -2307,7 +2495,7 @@ local function updateWorld(dt)
   local b = st.block
   -- commit gating: the far tiles of the strip the move uncovers must be live, and no coarse tile
   -- may straddle the new block (design 2.3, farfield.uncoverReady)
-  -- detail mode: and a block without its photo is held while the active block has one (M.photoGateOpen)
+  -- detail mode: and a block that came without its photo is not taken while the one in use shows one (M.photoGateOpen)
   local gate = b and function(ncx, ncy)
     local tp = st.terrainPending
     return farfield.uncoverReady(b.cx, b.cy, ncx, ncy) and M.photoGateOpen(tp and tp.msg, not st.photoMissing and terrain.base() or nil, nearVisual)
@@ -2346,9 +2534,16 @@ end
 ------------------------------------------------------------------------------------------
 -- robustness: the edge guard and the connection banner (docs/ROADMAP.md "Robustness" 1, 2)
 
+-- A terrain request is stuck: a terrain_error within ERROR_HOLD_S, or since it while the retry is unanswered (the hold
+-- lasts until usable terrain arrives: terrain_ready clears terrainErrorAt; the retry outlasting ERROR_HOLD_S let Autodrive
+-- go, Codex stallfix #9), or (not allowPending) one unanswered for STUCK_S with no progress of its own (tp.progressAt,
+-- onMessage) in that time either: a first visit's 70 s block on a server that reports its downloads all along is late,
+-- not stuck (tq187, Brezice). One unanswered for TERRAIN_LATE_MAX_S is stuck whatever comes.
+-- allowPending true: an unanswered request never counts (Autodrive's base health); 'late': only once TERRAIN_LATE_MAX_S
+-- old (the warning distance Autodrive and the banner go by: the STUCK_S guess is the guard's own, a CPU-bound build sends
+-- no progress at all, Codex stallfix #9).
 M.TERRAIN_LATE_MAX_S = 120
 M.TERRAIN_SILENT_S = 120
-
 local function terrainStuck(allowPending)
   local tp = st.terrainPending
   local waiting = tp ~= nil and not tp.ready and tp.sentAt ~= nil
@@ -2358,6 +2553,12 @@ local function terrainStuck(allowPending)
   if allowPending == 'late' then return age > M.TERRAIN_LATE_MAX_S end
   return age > M.TERRAIN_LATE_MAX_S or st.clock - math.max(tp.sentAt, tp.progressAt or tp.sentAt) > STUCK_S
 end
+-- updateBanner: a request pending this long with nothing at all from the server since (nor since it was sent) gets the
+-- red "does not answer" line in place of "still building". Long, and the wording only (Autodrive and the guard do not
+-- use it): load_progress comes only when its counts change and a terrain build holds the background loops
+-- (pacer.foreground_begin), so a working server can be silent for 30 s+ on a CPU-bound block once its downloads are
+-- done. (A server-side terrain_progress heartbeat, like anchor_progress, would make this exact.)
+M.TERRAIN_SILENT_S = 120
 
 -- Can the server move the physics block? Connected, its hello arrived, an anchor block committed
 -- (terrain-follow never moves the level-start flat block), no resync pending (a server that came
@@ -2368,12 +2569,19 @@ local function serverHealthy(allowPending)
 end
 
 M.serverHealthy = function() return serverHealthy() end
+-- A late prefetch does not remove the ground already loaded. Let the AI keep
+-- using it; the edge guard still uses normal health and protects its boundary.
+-- Connection loss, resync and actual terrain errors continue to hold Autodrive.
+-- The next block is late where the car is: the server not answering (lost, resync, a terrain_error, a request
+-- TERRAIN_LATE_MAX_S old), or a request still unanswered. Never the STUCK_S guess (g.healthy, the guard's own).
 function M._blockLate()   -- (a field: the main chunk is at LuaJIT's 200 locals)
   local tp = st.terrainPending
   return not serverHealthy('late') or (tp ~= nil and not tp.ready and tp.sentAt ~= nil)
 end
 M.autodriveReady = function()
   local g = st.guard
+  -- An overdue prefetch may wait while usable ground remains. Brake before
+  -- its warning becomes a whole-game edge pause; a healthy moving block keeps following normally.
   return serverHealthy(true) and not (g.pausedByUs or g.mode == 'hold' or (g.mode == 'warn' and M._blockLate()))
 end
 M.mpStatus = function() return mpanchor.status() end -- console: beamngEarth_core.mpStatus()
@@ -2399,10 +2607,12 @@ local function updateGuard()
   local g = st.guard
   -- a rebase / resync updateWorld would commit but for the pause (yieldWanted): it moves the car with physics running, so
   -- a guard pause gives way to it (it re-centres the block on the car) and the guard pauses nothing before it (g.yieldTo,
-  -- edgeguard.update): the commit runs in the first unpaused frame.
+  -- edgeguard.update): the commit runs in the first unpaused frame. Bounded: YIELD_FRAMES unpaused frames without the
+  -- commit (a frame that skips it: minimized, the 3D map) and the guard protects the edge again; the same commit is let
+  -- through again YIELD_AGAIN_S later at the soonest (never a pause / let-go flicker)
   local p = st.pending
   if g.yieldTo then
-    if g.yieldTo ~= p then g.yieldTo = nil
+    if g.yieldTo ~= p then g.yieldTo = nil                   -- committed (or replaced, discarded)
     elseif not st.paused then
       g.yieldFrames = g.yieldFrames + 1
       if g.yieldFrames > M.YIELD_FRAMES then g.yieldTo = nil end
@@ -2506,8 +2716,11 @@ local function updateBanner(dt)
   if M._restart.phase then i.restart, i.restartLevel = M.restartBanner() else i.restart, i.restartLevel = nil, nil end
   local g = st.guard
   local m = g.mode
-  -- The red edge line only while the server does not answer; one that answers while the next block is late gets the
-  -- calm "still building" line (tq187 C1, stallfix #9).
+  -- The red edge line only while the server does not answer: lost, no hello, a resync, a terrain_error (serverHealthy
+  -- with the pending request allowed). One that answers while the next block is late (a first visit, a busy server)
+  -- gets the calm "still building" line: the edge line's "until the server answers terrain requests again" came on
+  -- every late block of a slow first visit (tq187, Brezice: 70 s blocks on a server answering all along).
+  -- (healthy: no warning, the block follows; a pause there waits for the late block)
   local tp = st.terrainPending
   local answering = serverHealthy(true) and not (tp and not tp.ready and tp.sentAt
     and st.clock - math.max(tp.sentAt, st.serverHeardAt or tp.sentAt) > M.TERRAIN_SILENT_S)
@@ -2517,7 +2730,7 @@ local function updateBanner(dt)
   i.dropHold = dropHold.active or nil
   local dm = st.deck.mode       -- (the deck guard slowing the car for, or holding it before, a bridge not loaded yet)
   i.deck = (dm == 'slow' or dm == 'wait' or dm == 'hold') and dm or nil
-  -- connected and said hello, yet the guard runs: the server does not answer terrain requests
+  -- connected and said hello, yet the server does not answer terrain requests (not merely late: answering above)
   i.stuck = (i.session and net.isConnected() and not answering) and true or false
   local lp = st.loadProgress
   i.download = (lp and lp.anchorId == st.anchorId) and loadprogress.downloadText(lp.net) or nil
@@ -2982,9 +3195,9 @@ function M._psum.sample()
   if okS and sc then s.buildings = sc.buildings; loaded.roadTiles = sc.tiles; loaded.buildings = sc.buildings end
   local okR, rs = pcall(roads.status)
   if okR and rs then s.roadsQueued = (rs.queued or 0) + (rs.walksQueued or 0); loaded.farBuildings = rs.farBuildings end
-  local okT, ts = pcall(trees.status)
-  if okT and ts then loaded.trees = ts.items end
-  local okF, fs = pcall(farfield.stats)
+  local okT, items = pcall(trees.itemCount)
+  if okT then loaded.trees = items end
+  local okF, fs = pcall(farfield.brief, true)
   if okF and fs then loaded.farTiles = fs.live end
   local P = rawget(_G, 'beamngEarth_parking') or package.loaded['beamngEarth/parking']
   local okP, ps = pcall(function() return P and P.status() end)
@@ -3063,6 +3276,13 @@ function M.heldReason()
 end
 function M._psum.frame(ms, hrec)
   local ps = M._psum
+  -- the engine patches' status files, read once a few seconds after our level started (enginepatches.lua: a warning
+  -- when one is not applied, and the setup's enginePatches); nothing once read
+  if not ps.epDone and st.clock >= (ps.epAt or 0) then
+    ps.epAt = st.clock + 1
+    local okE, d = pcall(M._enginepatches.tick, os.time(), M._epWarn)
+    ps.epDone = not okE or d
+  end
   local kb = collectgarbage('count')
   local gc = ps.kb ~= nil and kb < ps.kb - 1024          -- (the heap fell a MB or more since the last frame: a sweep)
   ps.kb = kb
@@ -3085,12 +3305,12 @@ function M._psum.frame(ms, hrec)
   ps.sampleAt = st.clock + 1
   local okS, smp = pcall(ps.sample)
   if okS then ps.mod.sample(st.clock, smp) end
-  if not ps.setupSent then
+  if not ps.setupSent and not M._enginepatches.pending() then
     local rep = rawget(_G, 'beamngEarth_report')
     local okH, hw = pcall(function() return rep and rep.collectHardware and rep.collectHardware() end)
     local S = rawget(_G, 'beamngEarth_settings')
     if okH and hw then
-      local okU, setup = pcall(ps.mod.setup, hw, S and S.get)
+      local okU, setup = pcall(ps.mod.setup, hw, S and S.get, M._enginepatches.states())
       if okU then net.send({ type = 'perf_setup', setup = setup }); ps.setupSent = true end
     end
   end
@@ -3147,7 +3367,37 @@ function M.checkMapView()
   applyHorizon()
 end
 
+-- One server message handled, timed and its garbage counted (onUpdate's net queue). A field made once, not a closure
+-- a frame (tq263; a field: the 200-local limit). M._netq is only ever the table made above.
+function M._netHandle(msg)
+  local nq = M._netq
+  local m0, kb0 = hitchClock(), collectgarbage('count')
+  require('beamngEarth/texdbg').log('msg', msg.type, msg.key or msg.ter or msg.base or msg.texture)
+  local ok, err = pcall(onMessage, msg)
+  if not ok then log('E', 'beamngEarth', 'message ' .. tostring(msg.type) .. ' failed: ' .. tostring(err)) end
+  local dkb = collectgarbage('count') - kb0
+  if dkb > 0 then
+    local k, types = tostring(msg.type), M._alloc.cur.types
+    types[k] = (types[k] or 0) + dkb
+  end
+  local ms = hitchClock() - m0
+  local c = nq.cost[tostring(msg.type)]
+  if not c then c = { n = 0, ms = 0, max = 0 }; nq.cost[tostring(msg.type)] = c end
+  c.n, c.ms, c.max = c.n + 1, c.ms + ms, math.max(c.max, ms)
+  if ms >= 20 then          -- (a hitch's context: perfContext names the message that made a "net" frame)
+    local s = nq.lastSlow or {}
+    s.type, s.ms, s.at = tostring(msg.type), ms, os.clock()
+    nq.lastSlow = s
+  end
+end
+
 local function onUpdate(dtReal, dtSim)
+  -- The previous frame has finished using its messages and applying the TerrainBlock.
+  M._terrainReleaseIn = (M._terrainReleaseIn or 0) - (dtReal or 0)
+  if M._terrainReleaseIn <= 0 then
+    M._terrainReleaseIn = 0.5
+    M._terrainFiles.release(st, net, terrain)
+  end
   M.checkMapView()
   dtReal = dtReal or 0
   local frameMs0 = frameTimer and frameTimer:stopAndReset() or dtReal * 1000
@@ -3191,7 +3441,8 @@ local function onUpdate(dtReal, dtSim)
   M._mod('enginepref').update(st.inOurLevel)      -- (the settings' object detail: our level only)
   local stg = rawget(_G, 'beamngEarth_settings')
   if stg and stg.redirectBigMap then stg.redirectBigMap(st.inOurLevel) end
-  seasonlook.update(st.inOurLevel, st.anchor and st.anchor.lat)
+  seasonlook.update(st.inOurLevel, st.anchor and st.anchor.lat, st.koppen, st.leaf)
+  if terrain.wetDirty then pcall(M._rewetBlock) end        -- (the wet streets' step: a flag test otherwise)
   t = mark('ui', t)
   local frameMs = frameMs0
   statusbar.frame(frameMs0)
@@ -3265,26 +3516,7 @@ local function onUpdate(dtReal, dtSim)
   -- 2026-11-03. The rest waits for the next frames. Each type's cost is kept (M.netCosts).
   do
     local nq = M._netq
-    local function handle(msg)
-      local m0, kb0 = hitchClock(), collectgarbage('count')
-      M._mod('texdbg').log('msg', msg.type, msg.key or msg.ter or msg.base or msg.texture)
-      local ok, err = pcall(onMessage, msg)
-      if not ok then log('E', 'beamngEarth', 'message ' .. tostring(msg.type) .. ' failed: ' .. tostring(err)) end
-      local dkb = collectgarbage('count') - kb0
-      if dkb > 0 then
-        local k, types = tostring(msg.type), M._alloc.cur.types
-        types[k] = (types[k] or 0) + dkb
-      end
-      local ms = hitchClock() - m0
-      local c = nq.cost[tostring(msg.type)]
-      if not c then c = { n = 0, ms = 0, max = 0 }; nq.cost[tostring(msg.type)] = c end
-      c.n, c.ms, c.max = c.n + 1, c.ms + ms, math.max(c.max, ms)
-      if ms >= 20 then          -- (a hitch's context: perfContext names the message that made a "net" frame)
-        local s = nq.lastSlow or {}
-        s.type, s.ms, s.at = tostring(msg.type), ms, os.clock()
-        nq.lastSlow = s
-      end
-    end
+    local handle = M._netHandle
     M._alloc.roll(st.clock)
     M._alloc.frame()
     local kbD = collectgarbage('count')
@@ -3363,7 +3595,7 @@ local function onUpdate(dtReal, dtSim)
       if done >= minN and hitchClock() - n0 >= budget then break end
     end
     if nq.head > #nq.q then
-      nq.q, nq.head = {}, 1
+      if nq.head > 1 then nq.q, nq.head = {}, 1 end     -- (head 1 over an empty queue: already that, no new table)
     elseif nq.head > 256 then     -- (a lasting backlog: the handled ones dropped, the rest moved to the front)
       local rest = {}
       for k = nq.head, #nq.q do rest[#rest + 1] = nq.q[k] end
@@ -3446,6 +3678,12 @@ local function onUpdate(dtReal, dtSim)
     gov.farWait = farfield.importWaiting()
     roads.update(gov, st.anchorId, st.player, M.viewAway(), st.anchor, dtSim or dtReal, dtReal)
     gasstations.update(gov)
+    do      -- power plants: nothing while none is held / the plumes have no source (plantstream.lua, plumes.lua)
+      local ps, pl = package.loaded['beamngEarth/plantstream'], package.loaded['beamngEarth/plumes']
+      local c = st.cam
+      if c and ps and ps.active() then ps.update(os.clockhp(), c.x, c.y) end
+      if c and pl and pl.active() then pl.update(dtReal, c.x, c.y, c.z) end
+    end
     t = mark('roads', t)
     local roadDue = (not cover) and roads.hasDueForward and roads.hasDueForward() or false
     if roadDue then
@@ -3470,6 +3708,7 @@ local function onUpdate(dtReal, dtSim)
     -- (trees.lua NEW_SHAPES_PER_FRAME; PR #1128); with the far cap off, a stop fills as before
     do
       local m0, r0 = trees.made, trees.removed
+      -- (within what the governor's frame cap leaves, TREES_MIN_MS at least: governor.lua roomLeft)
       -- (12 ms only in a real cover; a plain stop gets the middle STOP_FRAME_MS, FRAME_MS after a frame over 16 ms)
       local treeMs = trees.FRAME_MS
       if cover then treeMs = trees.LOADING_FRAME_MS
@@ -3495,7 +3734,11 @@ local function onUpdate(dtReal, dtSim)
       pb[1], pb[2], pb[3], pb[4] = lattice.groundBox(st.block.cx, st.block.cy)
     end
     if not fociBroken then
-      local ok, err = pcall(collisionfoci.update, dtReal, { roads.setFoci, trees.setFoci }, extraFoci)
+      local sinks = M._fociSinks        -- (made again only if a module's function changed: no table a frame)
+      if not sinks or sinks[1] ~= roads.setFoci or sinks[2] ~= trees.setFoci then
+        sinks = { roads.setFoci, trees.setFoci }; M._fociSinks = sinks
+      end
+      local ok, err = pcall(collisionfoci.update, dtReal, sinks, extraFoci)
       if not ok then fociBroken = true; log('E', 'beamngEarth', 'collision foci: ' .. tostring(err)) end
       t = mark('foci', t)
       ok, err = pcall(terrainpatch.update, dtReal, st.anchorId, collisionfoci.last, st.player, pb, net.send)
@@ -3535,6 +3778,13 @@ local function onUpdate(dtReal, dtSim)
       if not ok then log('E', 'beamngEarth', 'speeding: ' .. tostring(err)) end
     end
     t = mark('speeding', t)
+    do                               -- (road grip: its once-a-second check; loaded by a snowstate or a wet road shown)
+      local wm = M._winter or package.loaded['beamngEarth/winter']
+      if wm then
+        local ok, err = pcall(wm.update, dtReal)
+        if not ok then log('E', 'beamngEarth', 'winter: ' .. tostring(err)) end
+      end
+    end
     M._mod('minimaproads').update(navgraph.currentGraph())
     t = mark('minimaproads', t)
     do
@@ -3567,6 +3817,13 @@ end
 -- visible. Hook order relative to core_camera does not matter here; this only measures.
 M._devbuild = require('beamngEarth/devbuild')    -- the development build's notice (a field: the 200-local limit)
 M._pacer = require('beamngEarth/framepacer')    -- even frame pacing (fields: the main chunk's 200-local limit)
+M._enginepatches = require('beamngEarth/enginepatches')   -- the engine patches' states (warned once when not applied)
+function M._epWarn(title, text)
+  local gh = rawget(_G, 'guihooks')
+  if gh and gh.trigger then
+    pcall(gh.trigger, 'toastrMsg', { type = 'warning', title = title, msg = text, config = { timeOut = 30000 } })
+  end
+end
 M._gcpace = require('beamngEarth/gcpace')       -- Lua garbage collection pacing (onUpdate)
 M._paceClock = stopwatch.clock()
 local function onPreRender(dtReal, dtSim)
@@ -3621,7 +3878,10 @@ end
 -- The state the connection holds, kept over a level's start / end (resetState): the hello comes at the main menu, so
 -- the server's start-time settings and its restart capability (the settings page's "Restart world server") must
 -- outlive the level that starts after it, or the page never offers the button (the user, 2026-11-15).
-M._CONN_KEYS = { 'sessionId', 'nextRequestId', 'mapPort', 'startSettings', 'startFixed', 'restartable' }
+-- (userDirMismatch: the server's profile mismatch is the connection's, as its restart capability: a level start on the
+-- same socket keeps it; a disconnect clears it, core's onDisconnect. Codex r279-round2 P2)
+M._CONN_KEYS = { 'sessionId', 'nextRequestId', 'mapPort', 'startSettings', 'startFixed', 'restartable',
+  'userDirMismatch' }
 function M._resetKeepingConnection()
   local keep = {}
   for _, k in ipairs(M._CONN_KEYS) do keep[k] = st[k] end
@@ -3632,15 +3892,22 @@ end
 local function onLevelStart()
   -- the connection outlives levels: keep its session, the request id sequence and the rest of its hello
   M._resetKeepingConnection()
+  -- (this level's world is of the LIVE connection's map data release, or of the next hello's: releasepin.lua)
+  M._relpin.levelStart(M._relpinState)
+  pcall(mpsession.setRelease, M._relpin.pinned(M._relpinState))
   farfield.forget()
   terrain.onLevelChanged()
   st.inOurLevel = getCurrentLevelIdentifier() == LEVEL_ID
+  -- (the stock terrain query answers the drawn ground past the block on our level, for other mods: ground.lua)
   pcall(require('beamngEarth/ground').setLevel, st.inOurLevel)
   -- the window opens by itself only in our level; elsewhere use beamngEarth_core.toggleUI(). With
   -- the pause-menu settings page it is a compact HUD, hidden unless the settings show it.
   ui.visible = st.inOurLevel and not settings.hudHiddenAtStart()
   groundcover.enginePatch(st.inOurLevel)
+  if st.inOurLevel then M._enginepatches.levelStart(os.time()) else M._enginepatches.levelEnd() end
+  M._psum.epDone, M._psum.epAt = false, 0
   M._gcpace.reset()               -- (the level's load ran full collections of its own: estimate afresh)
+  if M._roadstate then M._roadstate.reset(); M._stopRoadState() end
   if not st.inOurLevel then return end
   -- the player's traffic / parked cars choice, before freeroam spawns them on a map without our roads yet
   navgraph.takeChoice(rawget(_G, 'freeroam_freeroam') and freeroam_freeroam.spawningOptionsHelper)
@@ -3683,6 +3950,7 @@ end
 M.APP_LAYOUT = 'beamngEarth'
 local function onClientPostStartMission(levelPath)
   if type(levelPath) ~= 'string' or not levelPath:find('/' .. LEVEL_ID .. '/', 1, true) then return end
+  require('beamngEarth/cliffcontact').onMissionStart()
   local gs = rawget(_G, 'core_gamestate')
   if gs and gs.setGameState then pcall(gs.setGameState, 'freeroam', M.APP_LAYOUT, 'freeroam') end
 end
@@ -3708,6 +3976,7 @@ end
 
 local function onClientEndMission()
   notePlayerPos(true)
+  pcall(require('beamngEarth/ground').setLevel, false)
   hudapps.unhookCityZone()
   hudapps.unhookMinimapNorth()
   M._mod('minimaproads').unhook()
@@ -3743,6 +4012,8 @@ local function onClientEndMission()
   pumpjacks.reset()
   M._mod('windturbines').reset()
   M._mod('turbinestream').reset()
+  M._plantstream().reset()
+  do local pl = package.loaded['beamngEarth/plumes']; if pl then pl.reset() end end
   nightlights.reset()
   parking.reset()
   navgraph.reset()
@@ -3753,6 +4024,11 @@ end
 local function onExtensionLoaded()
   log('I', 'beamngEarth', 'beamngEarth_core loaded')
   groundcover.enginePatch(false)    -- a flag a crashed game left: stock until our level starts
+  M._setCloudCtl(false)
+  pcall(function()
+    local ctl = '/temp/beamngearth_clouds_ctl'
+    if FS and FS:fileExists(ctl) then FS:removeFile(ctl) end
+  end)
   -- the level select's spawn points: the saved places (levelinfo.lua), from the main menu on
   pcall(places.list)
   pcall(places.syncLevel)
@@ -3776,6 +4052,7 @@ end
 M.onFilesChanged = onFilesChanged
 
 local function onExtensionUnloaded()
+  pcall(require('beamngEarth/ground').setLevel, false)     -- (the stock terrain query back)
   M._trafficvisuals.reset()
   hudapps.unhookCityZone()
   hudapps.unhookMinimapNorth()
@@ -3785,7 +4062,6 @@ local function onExtensionUnloaded()
   do local lr = rawget(_G, 'beamngEarth_locationRadio') if lr and lr.reset then pcall(lr.reset) end end
   do local nav = rawget(_G, 'beamngEarth_turnByTurn') if nav and nav.reset then pcall(nav.reset) end end
   groundcover.enginePatch(false)
-  net.close()
   farfield.clear()
   M._swapTeardown()     -- (a generation swap under way: its hold released, nothing of it left)
   M._restartTeardown()  -- (a world server restart's hold released)
@@ -3795,6 +4071,8 @@ local function onExtensionUnloaded()
   ambience.clear()
   M._bridgeAudio.clear()
   terrain.delete()
+  if lastHello and lastHello.terrainFiles == 1 then net.send({ type = 'terrain_release', unloaded = true }) end
+  net.close()
   -- M1h: the level stays loaded; give it back its sky and view distance
   horizon.restoreSky()
   if st.visibleDistance and horizon.setVisibleDistance(VISIBLE_DISTANCE) then st.visibleDistance = nil end
@@ -3847,6 +4125,9 @@ teleportTo = function(lat, lon, name, kind, heading)
     M._trafficvisuals.onTeleport()
     do local ok, err = pcall(farcars.onTeleport) if not ok then log('W', 'beamngEarth', 'far cars: ' .. tostring(err)) end end
     pcall(mpsession.onTeleport)      -- (BeamMP: the camera is ours to put at the target, commitTeleport)
+    do local w = rawget(_G, 'beamngEarth_weather') if w and w.onTeleport then pcall(w.onTeleport) end end   -- (wet roads stay behind)
+    do local wm = package.loaded['beamngEarth/winter'] if wm and wm.onTeleport then pcall(wm.onTeleport) end end   -- (the origin's road state too)
+    do local rsm = package.loaded['beamngEarth/roadstate'] if rsm then pcall(rsm.onTeleport) end end
     if kind ~= 'tool' then
       statusbar.reset()
       local ok, err = pcall(places.noteTeleport, lat, lon, name, kind)
@@ -3905,6 +4186,12 @@ end
 -- 'detail' (the mesh layout with the block drawn: aerial photo base, surface textures; 2026-10-12) or
 -- 'terrain' (v1.2; anything else). Set by the server's hello; callable from the console to test.
 local rawView = false
+-- Detail mode, a block without its photo (a provisional block at speed, its photo later: block_base): true showed the
+-- far tiles at their own height as the ground instead of the block's flat base (7fd80cff, "far-field ground instead of
+-- brown"), but they are not the ground the car drives on: L-1 tiles 4 m apart, graded where a provisional block is not,
+-- coarse ones not split yet; the car drove through them (the user, 2026-11-21: "im driving through the old lod terrain
+-- sometimes with the solid ground being under it"). false: the block is drawn (its flat base until the photo comes) and
+-- the far tiles under it covered as with a photo.
 M.PHOTOLESS_FAR_GROUND = false
 function M._groundRender()
   local tiles = rawView or (nearVisual == 'detail' and st.photoMissing == true and M.PHOTOLESS_FAR_GROUND)
@@ -3983,6 +4270,14 @@ function M.serverHello()
   return c
 end
 
+-- The once-per-second drive sample needs only these fields. Full snapshots stay at the profile endpoints.
+function M.profileSample()
+  local p, far = st.player, farfield.brief(true)
+  far.done = nil
+  return { lat = p and p.lat, lon = p and p.lon, far = far, trees = trees.itemCount(),
+    sea = sea.status().tiles, pacerWait = M._pacer.stats().wait }
+end
+
 function M.status()
   return dumps({ net = net.state(), lastError = net.lastError, session = st.sessionId, active = st.active,
     inOurLevel = st.inOurLevel, nearVisual = nearVisual, rawView = rawView, terrainRendered = terrain.isRenderEnabled(),
@@ -3997,7 +4292,7 @@ function M.status()
     cells = crossover.cells(), blockSize = blockSize, anchorLatency = st.anchorLatency,
     terrainLatency = st.terrainLatency, horizon = horizonOn, farRadius = farRadius,
     visibleDistance = st.visibleDistance or VISIBLE_DISTANCE, banner = banner.current().id, guard = st.guard.mode,
-    sessions = roads.allHeldSessions(), tileSession = farfield.session(), sea = sea.status(), trees = trees.status(), ambience = ambience.status(),
+    sessions = M._terrainFiles.sessions(roads.allHeldSessions()), tileSession = farfield.session(), sea = sea.status(), trees = trees.status(), ambience = ambience.status(),
     trafficAdaptive = navgraph.trafficStatus(), pacer = M._pacer.stats() })
 end
 
@@ -4032,6 +4327,11 @@ function M.updateInfo() return updateInfo end
 -- in GB (0 = unlimited), a clear (answered with clearedBytes), fresh usage numbers. Each returns
 -- whether it went out (false without a server session; a clear also needs the server's numbers, and
 -- says why it did not go out).
+-- Only the server's explicit startup opt-in can expose Dynamic cliffs controls.
+function M.cliffsAvailable() return M._cliffsAvailable == true end
+-- The world map's "Cliff placement" overlay: only with cliffs available (BNE_CLIFFS) or the server's BNE_CLIFFS_DEBUG.
+function M.cliffDebugAvailable() return M._cliffsAvailable == true or M._cliffsDebug == true end
+
 function M.cacheState() return cacheInfo end
 local function cacheReady() return net.isConnected() and st.sessionId ~= nil end
 function M.cacheSetCap(gb)
@@ -4097,6 +4397,47 @@ function M.requestGeocode(id, q, lat, lon, full)
   net.send({ type = 'geocode', id = id, q = q, lat = lat, lon = lon, full = full and true or nil })
   return true
 end
+-- Power plants (plantstream.lua, plumes.lua; the "Power plants" setting): the stream's module, set up once (its
+-- collision through the roads' rebuild, the plumes it feeds); whether the setting is on.
+function M._plantstream()
+  local ps = require('beamngEarth/plantstream')
+  if not ps.onCollide then
+    ps.onCollide = roads.markCollisionDirty
+    local ok, pl = pcall(require, 'beamngEarth/plumes')
+    ps.plumes = ok and pl or nil
+    if ps.plumes and ps.plumes.setEnabled then ps.plumes.setEnabled(M.powerPlantsOn()) end
+  end
+  return ps
+end
+function M.powerPlantsOn()
+  return settings and settings.get and settings.get('powerPlants') == true or false
+end
+-- The setting turned on / off in play: the server told (it sends the plants' geotiles or stops), the plants and the
+-- plumes dropped at once when off.
+function M.setPowerPlants(on)
+  local ps = M._plantstream()
+  if ps.plumes and ps.plumes.setEnabled then ps.plumes.setEnabled(on) end
+  if not on then ps.reset() end
+  if net.isConnected() then net.send({ type = 'plant_geo', on = on and true or false }) end
+end
+-- The world map's power plant layer: the largest plants within rKm of lat, lon (server powerplants.map_items); the
+-- answer is plants_result.
+function M.requestPlants(id, lat, lon, rKm)
+  if not net.isConnected() then return false end
+  net.send({ type = 'plants', id = id, lat = lat, lon = lon, r_km = rKm })
+  return true
+end
+function M.takePlants(id)
+  local r = M._plantResults and M._plantResults[id]
+  if r then M._plantResults[id] = nil end
+  return r
+end
+-- Console: the plants held nearest the camera.
+function M.plants(n)
+  local c = st.cam
+  return M._plantstream().nearest(c and c.x or 0, c and c.y or 0, n or 10), M._plantstream().status()
+end
+
 -- The station finder (finder.lua, the world map's layers): the nearest gas stations / EV chargers (kinds: 'fuel', 'ev')
 -- within rKm of lat, lon; mode 'map' (cached cells only) or 'near' (rings outward); the answer is stations_result.
 function M.requestStations(id, lat, lon, rKm, kinds, mode)
@@ -4124,7 +4465,7 @@ end
 function M.requestRoute(id, lat0, lon0, lat1, lon1, bearing, via)
   if not net.isConnected() then return false end
   net.send({ type = 'route', id = id, lat0 = lat0, lon0 = lon0, lat1 = lat1, lon1 = lon1, bearing = bearing,
-    via = via, download = settings.get('routeDownload') })
+    via = via, download = settings.get('routeDownload'), avoid = settings.get('routeAvoidHighways') and true or nil })
   return true
 end
 function M.takeRoute(id)
@@ -4141,6 +4482,20 @@ end
 -- The world map's cache view (server covermap.py): what is cached in the zoom-z tiles x0..x1, y0..y1 (mode: summary,
 -- elevation, imagery, mapdata); the answer is cache_map_result. Only the newest answer is kept (M._cacheMapResults:
 -- a field, not a local: the main chunk is at Lua's 200-local limit).
+-- Regional placement debug requests share the existing companion connection.
+function M.requestDebugMap(id, layer, s, w, n, e)
+  if not net.isConnected() then return false end
+  M._debugMapResults = {}
+  net.send({ type = 'debug_map', id = id, layer = layer, s = s, w = w, n = n, e = e })
+  return true
+end
+function M.takeDebugMap(id)
+  local results = M._debugMapResults or {}
+  local result = results[id]
+  results[id] = nil
+  return result
+end
+
 function M.requestCacheMap(id, z, x0, y0, x1, y1, mode)
   if not net.isConnected() then return false end
   M._cacheMapResults = {}
@@ -4163,10 +4518,11 @@ function M.requestRoutePlan(id, half, mode)
   net.send({ type = 'area_plan', id = id, route = 'current', half = half, mode = mode })
   return true
 end
-function M.routeAdd(id, half, name, mode, fastOn)
+-- routeVer: the estimate's (area_plan_result.routeVer): the server refuses it for another route (stale)
+function M.routeAdd(id, half, name, mode, fastOn, routeVer)
   if not net.isConnected() then return false end
   net.send({ type = 'area_add', id = id, route = 'current', half = half, name = name, mode = mode,
-             fast = fastOn == true })
+             fast = fastOn == true, routeVer = tonumber(routeVer) })
   return true
 end
 function M.takeAreaPlan(id)
@@ -4210,6 +4566,27 @@ end
 -- player let go themselves (resumed the game) is theirs from then on. Nothing runs per frame without a restart.
 M._srvrestart = require('beamngEarth/srvrestart')
 M._restart = M._srvrestart.new()
+M._relpin = require('beamngEarth/releasepin')
+M._relpinState = M._relpin.new()
+function M._releaseHoldText()
+  return 'The world server uses other map data than this level was built with: load the level again'
+end
+-- A server of another map data release than this level's world (releasepin.lua, st.releaseHold): the world stays as it
+-- is (no anchor, no resync, the block does not follow: old roads never meet new terrain) and the player is told to
+-- load the level again. Nothing restarts by itself (no loops); a later hello of the level's release lifts the hold.
+function M._releaseMismatch(serverRelease)
+  local pin = M._relpin.pinned(M._relpinState)
+  log('W', 'beamngEarth', string.format("the world server reads map data %s, this level's world %s: held (load the "
+    .. 'level again)', tostring(serverRelease or M._relpin.NONE), tostring(pin)))
+  setStatus(M._releaseHoldText())
+  local gh = rawget(_G, 'guihooks')
+  if gh and gh.trigger and M._releaseToasted ~= st.sessionId then
+    M._releaseToasted = st.sessionId
+    pcall(gh.trigger, 'toastrMsg', { type = 'warning', title = 'BeamNG.Earth: map data changed',
+      msg = 'The world server now uses other map data than this level was built with. Load the level again to '
+        .. 'continue building the world.', config = { timeOut = 30000 } })
+  end
+end
 M._restartCtx = {}
 M.RESTART_KEY_FILE = '/temp/beamngEarth/restart.key'     -- (server srvrestart.KEY_FILE in its session root)
 function M.restartKey()
@@ -4227,6 +4604,9 @@ function M.restartServer()
   if not st.restartable then
     return false, 'this world server was not started by the BeamNG.Earth app: restart it by hand'
   end
+  -- (the server reads a different user folder's settings file: a restart would start it with that file again, so a
+  -- choice made here stays pending; close the game and BeamNG.Earth and start again, Codex r277 #6)
+  if st.userDirMismatch then return false, M.RELAUNCH_TEXT end
   -- (the key the server wrote in our own folder: only the game can ask, server srvrestart.write_key)
   local key = M.restartKey()
   if not key then
@@ -4237,13 +4617,29 @@ function M.restartServer()
   log('I', 'beamngEarth', 'world server restart asked (the settings page)')
   return true
 end
--- For the settings page (settings.uiState): the settings waiting for a restart (values: the player's; order: theirs),
--- whether the button can be offered, and a restart under way.
-function M.restartState(values, order)
+M.RELAUNCH_TEXT = 'The world server uses a different BeamNG user folder: close the game and BeamNG.Earth and start BeamNG.Earth again.'
+-- For the settings page (settings.uiState): the settings waiting for a restart (values: the player's, as in effect;
+-- order: theirs; needs: settings.NEEDS),
+-- whether the button can be offered (never while this connection's server reads another user folder's settings file:
+-- the page shows relaunch, the full relaunch it needs; restartServer refuses too, Codex r279-flip3 #4), and a restart
+-- under way.
+function M.restartState(values, order, needs)
   local r, sr = M._restart, M._srvrestart
   local mem = M._memoryInfo
-  return { pending = sr.pending(values, st.startSettings, mem and mem.restart, order, st.startFixed),
-    restartable = st.restartable == true and net.isConnected() and st.sessionId ~= nil,
+  -- (fixedParents: each needed switch the page cannot change (hello.startFixed) -> its running value: the page shows a
+  -- dependent row by it, not by the saved choice; srvrestart.pending compares alike, Codex r279-round2 P2)
+  local fp = {}
+  for _, k in pairs(type(st.startFixed) == 'table' and st.startFixed or {}) do
+    for _, need in pairs(needs or {}) do
+      if need == k and type(st.startSettings) == 'table' and type(st.startSettings[k]) == 'boolean' then
+        fp[k] = st.startSettings[k]
+      end
+    end
+  end
+  return { pending = sr.pending(values, st.startSettings, mem and mem.restart, order, st.startFixed, needs),
+    fixedParents = fp,
+    restartable = st.restartable == true and net.isConnected() and st.sessionId ~= nil and not st.userDirMismatch,
+    relaunch = st.userDirMismatch and M.RELAUNCH_TEXT or nil,
     phase = r.phase, busy = sr.BUSY[r.phase] == true, text = sr.text(r, r.ours),
     mp = M._mod('simhold').mpSession() }
 end

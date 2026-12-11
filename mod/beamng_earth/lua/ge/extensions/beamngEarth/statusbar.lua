@@ -33,6 +33,8 @@ M.SHOW_FPS = false     -- (the user, 2026-10-15: Steam has an fps overlay, we do
 local textU32, backU32, vecs = nil, nil, nil
 M.draws, M.measures, M.requests = 0, 0, 0
 
+local PLACE_KEYS = { 'place', 'region', 'country' }
+
 -- Pure: format a speed limit ({ kph, ms, unit } or numeric kph) into a crisp HUD badge, or nil.
 function M.formatSpeedLimit(info)
   if info == nil then return nil end
@@ -75,7 +77,7 @@ function M.compose(l, loading, f, limitText)
   local parts = {}
   if l and l.street ~= nil and l.street ~= '' then parts[#parts + 1] = l.street end
   local where = {}
-  for _, k in ipairs({ 'place', 'region', 'country' }) do
+  for _, k in ipairs(PLACE_KEYS) do
     local v = l and l[k]
     if v ~= nil and v ~= '' and v ~= where[#where] then where[#where + 1] = v end
   end
@@ -143,7 +145,12 @@ function M.onResult(msg)
     loc.speedLimitKph = nil
   end
   if msg.place ~= nil or msg.country ~= nil then
+    local was = loc.place
     loc.place, loc.region, loc.country = msg.place or '', msg.region or '', msg.country or ''
+    if loc.place ~= was and loc.place ~= '' then         -- (add-ons: api contentChanged's 'town')
+      local api = rawget(_G, 'beamngEarth_api')
+      if api and api._contentChanged then pcall(api._contentChanged, 'town', nil) end
+    end
   end
 end
 
@@ -252,14 +259,34 @@ local function loadingPart(status, line)
 end
 
 -- The bar's location line now (the UI app's too: hudapps.lua), '' when there is nothing to say.
+M.extra = nil      -- a function giving one more part ('' for none): winter.lua's road condition, set when it loads
+-- (compose is pure: its text kept while the location's four values, the separator and compose itself are the same and
+-- no fps is shown: no tables or strings made a frame, tq263)
+local textMemo = { compose = nil }
 function M.text(status, line)
   local limText = M.formatSpeedLimit(liveLimit ~= nil and liveLimit or loc.speedLimitKph)
-  local text = M.compose(loc, nil, M.SHOW_FPS and fps or nil, limText)
+  local f, c, text = M.SHOW_FPS and fps or nil, textMemo, nil
+  if f == nil and limText == nil and c.compose == M.compose and c.sep == M.SEP and c.street == loc.street
+      and c.place == loc.place and c.region == loc.region and c.country == loc.country then
+    text = c.text
+  else
+    text = M.compose(loc, nil, f, limText)
+    if f == nil and limText == nil then
+      c.compose, c.sep, c.text = M.compose, M.SEP, text
+      c.street, c.place, c.region, c.country = loc.street, loc.place, loc.region, loc.country
+    else
+      c.compose = nil
+    end
+  end
   local surface = loc.surface
   if surface ~= nil and surface ~= 'dry' then
     local labels = { wet = 'Nass', aquaplaning = 'Aquaplaning', snow = 'Schnee', ice = 'Glätte' }
     local label = surface == 'bridge_ice' and (loc.warning or 'Brückenglätte') or labels[surface]
     if label then text = text == '' and label or (text .. M.SEP .. label) end
+  end
+  if M.extra then
+    local x = M.extra()
+    if x and x ~= '' then text = text ~= '' and (text .. M.SEP .. x) or x end
   end
   return text
 end
