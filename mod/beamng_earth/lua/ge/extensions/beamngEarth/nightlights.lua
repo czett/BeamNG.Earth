@@ -168,6 +168,31 @@ local tunnelLights = {}  -- road tile key -> { {x, y, z, yaw, false, false, true
 M.providers = {}
 local pool = {}          -- { id, at (lens table or nil) }
 
+-- Sun elevation in degrees above the horizon from core_environment.getTimeOfDay() (nil when unavailable).
+function M.sunElevationDeg()
+  local env = rawget(_G, 'core_environment')
+  if type(env) ~= 'table' or type(env.getTimeOfDay) ~= 'function' then return nil end
+  local ok, tod = pcall(env.getTimeOfDay)
+  if not ok or type(tod) ~= 'table' then return nil end
+  if type(tod.elevation) == 'number' then return tod.elevation end
+  local t = tonumber(tod.time)
+  if not t then return nil end
+  local c = math.cos(2 * math.pi * (t % 1))
+  if c > 1 then c = 1 elseif c < -1 then c = -1 end
+  return math.deg(math.asin(c))
+end
+
+-- Pure: emissive intensity scale in [0, 1] from sun elevation (deg) and optional isNight flag.
+function M.emissiveScale(sunElevDeg, isNight)
+  if sunElevDeg == nil then return isNight and 1.0 or 0.0 end
+  if isNight == false and sunElevDeg < -12.0 then return 0.0 end
+  if isNight == true and sunElevDeg > M.DUSK_SUN_ELEV_DEG then return 1.0 end
+  if sunElevDeg >= M.DUSK_SUN_ELEV_DEG then return 0.0 end
+  if sunElevDeg <= M.NIGHT_FULL_ELEV_DEG then return 1.0 end
+  local t = (M.DUSK_SUN_ELEV_DEG - sunElevDeg) / (M.DUSK_SUN_ELEV_DEG - M.NIGHT_FULL_ELEV_DEG)
+  return math.max(0.0, math.min(1.0, t))
+end
+
 -- Whether it is night by the stock environment (nil when there is no time of day, as in the main menu), or dark enough
 -- by the weather before it (beamngEarth_weather.duskDark: a thick deck in rain widens the night window by up to 1.5 h,
 -- as street lamps' photocells switch on under a storm's sky; the weather plan's 4.11).

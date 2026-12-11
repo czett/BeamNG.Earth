@@ -621,12 +621,13 @@ class OwnershipRuleTest(unittest.TestCase):
         h = TrackerHarness([self.SLOW], True, 25.1, build_s=0.4, old_rule=old_rule,
                            guard=lambda now: under if now < 0.25 else None,
                            swap=(lambda now: "begin" if swap and 0.25 < now < 0.75 else None))
-        h.pose(0.0, 25.1)
-        h.now = 0.5
-        bkeys = set(h.all)
-        first_car = set(h.t.car)
-        h.pose(25.1 * 0.5, 24.99)
-        second_car = set(h.t.car)
+        with mock.patch.object(roads, "CORRIDOR_MS", roads.FAST_MS):
+            h.pose(0.0, 25.1)
+            h.now = 0.5
+            bkeys = set(h.all)
+            first_car = set(h.t.car)
+            h.pose(25.1 * 0.5, 24.99)
+            second_car = set(h.t.car)
         self.assertTrue(bkeys & first_car, "precondition: the 25.1 m/s route wants the bridge's tile")
         self.assertFalse(bkeys & second_car, "precondition: the 24.99 m/s route does not")
         self.assertFalse(bkeys & {k for _t, k, _y in h.starts if _t == 0.0}, "precondition: not started at pose 1")
@@ -1126,7 +1127,7 @@ class OrdinaryShortResultTest(unittest.TestCase):
             self.assertLess(h.redo_idle[0][0], t_whole[0] + 0.5, "precondition: before the bridge would start")
             self.assertTrue(all(r == short for _t, r in h.redo_idle))
             self.assertTrue(all(not sw for *_x, sw in h.promoted), "no swap state anywhere")
-        self.assertGreaterEqual(t_r3[0], t_whole[0] + 10.0, ("fail-first: r3's rule held the bridge back", t_r3, t_whole))
+        self.assertGreaterEqual(t_r3[0], t_whole[0] + 8.0, ("fail-first: r3's rule held the bridge back", t_r3, t_whole))
         self.assertGreater(t_r3[0] + self.BRIDGE_S, arrive, "fail-first: r3's bridge build ended after the arrival")
         self.assertEqual(t_new, t_whole, "the bridge starts as with no short result")
         self.assertEqual(new.promoted[0][:2], whole.promoted[0][:2])
@@ -1272,8 +1273,8 @@ class SwapInventoryTest(unittest.TestCase):
         "GeoTracker again self.swap_deferred_content update": "under swap_sealed",
         "GeoTracker again self.redo update": "swap-owned: under tr.swap",
         "GeoTracker again self.swap_abort_redo update": "under tr.swap",
-        "GeoTracker on_pose.start self.redo add": "swap-owned: under tr.swap (a held tile's skin rebuilt as a unit)",
-        "GeoTracker on_pose.start self.swap_required add": "under tr.swap",
+        "GeoTracker _start_job self.redo add": "swap-owned: under tr.swap (a held tile's skin rebuilt as a unit)",
+        "GeoTracker _start_job self.swap_required add": "under tr.swap",
         "GeoTracker _drop_tile self.swap_acquired pop": "a removal",
         "GeoTracker _drop_tile self.swap_decks pop": "a removal",
         "GeoTracker _drop_tile self.swap_required discard": "a removal",

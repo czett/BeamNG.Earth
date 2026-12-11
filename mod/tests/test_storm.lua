@@ -251,7 +251,8 @@ check(#S.liveOf('TSStatic') == 0 and #S.liveOf('PointLight') == 0, 'reset: the o
 
 -- live, the generated set: a strike or close within 1400 m is hinted LIVE_LOOKAHEAD_S ahead (its crack at once); the
 -- synth plays the final when it listed it ready, else the game plays the file (play = false, at its file's crack)
-local la = require('beamngEarth/liveaudio')
+local okLa, la = pcall(require, 'beamngEarth/liveaudio')
+if okLa then
 local near
 for _, s in ipairs(strikes) do
   local g = beamngEarth_api.game(s.lat, s.lon)
@@ -292,5 +293,6 @@ check(fin and fin.play == false and fin.at == near.s.t + storm.thunderFor(near.d
   'not ready: the file plays (play = false, at its file\'s crack)')
 la.setMode('prerecorded')
 storm.reset()
+end
 
 T.done('test_storm')

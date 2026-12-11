@@ -11,6 +11,8 @@
 local M = {}
 local localplayers = require('beamngEarth/localplayers')
 local controlled = {}
+local tableClear = table.clear or function(t) for k in pairs(t) do t[k] = nil end end
+local jbeamCache, jbeamNext = {}, {}
 
 M.PLAYER_R = 320        -- m: another player's or a player-spawned car (roads.lua COLLIDE_M min, the active car's slow radius)
 M.TRAFFIC_R = 80        -- m: an AI traffic car
@@ -89,7 +91,9 @@ end
 -- terrain block and its own island follow it as for any car.
 M.WALKER_JBEAM = 'unicycle'
 function M.isWalker(o)
-  local ok, name = pcall(function() return o.getJBeamFilename and o:getJBeamFilename() end)
+  local fn = o and o.getJBeamFilename
+  if not fn then return false end
+  local ok, name = pcall(fn, o)
   return ok and name == M.WALKER_JBEAM
 end
 
@@ -115,9 +119,8 @@ function M._infoType(name)
   if not (ok and type(info) == 'table') then return nil, false end
   return type(info.Type) == 'string' and info.Type or '', true
 end
-function M.isProp(o)
-  local ok, name = pcall(function() return o.getJBeamFilename and o:getJBeamFilename() end)
-  if not ok or type(name) ~= 'string' then return false end
+local function isPropName(name)
+  if type(name) ~= 'string' then return false end
   if M.PROP_JBEAMS[name] then return true end
   local known = propType[name]
   if known == nil then
@@ -127,7 +130,13 @@ function M.isProp(o)
   end
   return known
 end
-function M._resetPropTypes() propType = {} end
+function M.isProp(o)
+  local fn = o and o.getJBeamFilename
+  if not fn then return false end
+  local ok, name = pcall(fn, o)
+  return ok and isPropName(name)
+end
+function M._resetPropTypes() propType = {}; tableClear(jbeamCache); tableClear(jbeamNext) end
 
 -- The game's vehicles as { id, x, y, kind, controlled }: a locally occupied car is a player even if traffic or
 -- parking still lists it. Traffic's full data also contains player cars; its AI list does not.
@@ -160,24 +169,37 @@ function M.vehicles()
   local buses = package.loaded['beamngEarth/busparked']
   local ms = package.loaded['beamngEarth/mpsession']
   local floats = ms and ms.isFloating
+  tableClear(jbeamNext)
   for i = 0, be:getObjectCount() - 1 do
     local o = be:getObject(i)
-    local occupied = false
-    local keep = o and o.getPosition and not (floats and floats(o:getId())) and not M.isWalker(o)
-    if keep then
-      occupied = localplayers.controlled(o:getId(), o, controlled)
-      keep = occupied or not M.isProp(o)       -- (a prop someone drives is their car)
-    end
-    if keep then
+    if o and o.getPosition then
       local id = o:getId()
-      local p = o:getPosition()
-      -- (our bus at a bus station is parked: as a 'player' car it got a ground island of its own and farcars.lua
-      -- saved and deleted it 2.5 km away, so every station spawned a new one, a ~1 s frame: busparked.lua)
-      if not occupied and buses and buses.isOurs(id) then parked[id] = true end
-      out[#out + 1] = { id = id, x = p.x, y = p.y, z = p.z, controlled = occupied,
-        kind = occupied and 'player' or traffic[id] and 'traffic' or parked[id] and 'parked' or 'player' }
+      if not (floats and floats(id)) then
+        local jb = jbeamCache[id]
+        if jb == nil then
+          local fn = o.getJBeamFilename
+          if fn then
+            local ok, name = pcall(fn, o)
+            jb = (ok and type(name) == 'string') and name or false
+          else
+            jb = false
+          end
+        end
+        jbeamNext[id] = jb
+        local occupied = localplayers.controlled(id, o, controlled)
+        if jb ~= M.WALKER_JBEAM and (occupied or not isPropName(jb)) then
+          local p = o:getPosition()
+          -- (our bus at a bus station is parked: as a 'player' car it got a ground island of its own and farcars.lua
+          -- saved and deleted it 2.5 km away, so every station spawned a new one, a ~1 s frame: busparked.lua)
+          if not occupied and buses and buses.isOurs(id) then parked[id] = true end
+          out[#out + 1] = { id = id, x = p.x, y = p.y, z = p.z, controlled = occupied,
+            kind = occupied and 'player' or traffic[id] and 'traffic' or parked[id] and 'parked' or 'player' }
+        end
+      end
     end
   end
+  jbeamCache, jbeamNext = jbeamNext, jbeamCache
+  tableClear(jbeamNext)
   return out
 end
 

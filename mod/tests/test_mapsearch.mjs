@@ -195,8 +195,8 @@ function harness(opts = {}) {
     assert.equal(h.searchToolsVisible.value, false, name + ': panel hidden')
     if (name === 'input Enter') assert.equal(input.blurs, 1, 'the input is blurred')
     // Escape reaches the root handler now and clears the search
-    const onEscape = new Function('playersPanel', 'selecting', 'layersPanel', 'target', 'results', 'searching', 'query', 'clearSearch', 'categoriesOpen', 'embedded', 'close',
-      escSrc + '\nreturn onEscape')({ value: false }, { value: false }, { value: false }, { value: null }, h.results, h.searching, h.query, h.clearSearch, h.categoriesOpen, true, () => {})
+    const onEscape = new Function('playersPanel', 'jobsPanel', 'selecting', 'layersPanel', 'target', 'results', 'searching', 'query', 'clearSearch', 'categoriesOpen', 'embedded', 'close',
+      escSrc + '\nreturn onEscape')({ value: false }, { value: false }, { value: false }, { value: false }, { value: null }, h.results, h.searching, h.query, h.clearSearch, h.categoriesOpen, true, () => {})
     assert.equal(doc.activeElement, root)
     onEscape()
     assert.equal(h.query.value, '', name + ': Esc after the pick clears the search')

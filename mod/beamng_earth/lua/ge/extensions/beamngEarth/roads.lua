@@ -3622,13 +3622,7 @@ local function updateFar(gov)
         f.id = id
         slotMade(id, f.shape)
         updateFarOne(key, f)
-      else
-      lastError = tostring(id)
-      if not q.b3dmr and M.DECK_PIECE_SET[q.what] and not staged then
-        log('W', 'beamngEarth', 'roads: using whole deck for ' .. q.key .. ': ' .. lastError)
-        M._fallbackDeck(t, q.key)
-      end
-    end
+      else lastError = tostring(id) end
       local ms = now() - t0
       gov:charge(farKind(), ms, 'mid')
       noteUnit('bldfar', ms, f.shape)
@@ -3954,7 +3948,7 @@ local function processWalkEntry(q, gov, lane)
     if q.b3dmr then
       collide = q.isDeck and 'Collision Mesh' or (q.col ~= false)
     else
-      collide = (M.DECK_PIECE_SET[q.what] or q.what == 'bldcol' or q.what == 'walkcol' or q.what == 'railcol' or q.what == 'buscol' or (M._cliffsOn and M.isCliffCollider(q.what))) and 'Collision Mesh' or not isRoad
+      collide = (M.DECK_PIECE_SET[q.what] or q.what == 'bldcol' or q.what == 'walkcol' or M.isRailCol(q.what) or q.what == 'buscol' or (M._cliffsOn and M.isCliffCollider(q.what))) and 'Collision Mesh' or not isRoad
     end
     local deEnh = M._deEnh
     local isBld = not q.b3dmr and q.what:match('^bld[234]?$') ~= nil
@@ -4019,7 +4013,7 @@ local function processWalkEntry(q, gov, lane)
           markTileCollider(t)
           newColliders[#newColliders + 1] = { id, q, objectBox(id) }
         end
-      else
+      elseif not q.deckStage then
         if not isRoad then t.cq = t.cq or {}; t.cq[q.what] = q end
         if isRoad or staged then t[q.what] = id else       -- (a staged collider: registered at the swap's commit)
           t[q.what] = id
@@ -4559,15 +4553,19 @@ scoreWalkEntry = function(e, p, dir, high)
   end
   local rawK = k
   local isSurface = M.SURFACE_FIRST and (e.what == 'road' or e.what == 'walk')
-  if (e.renderOnly or e.what == 'wire') and not isSurface then
+  if (e.renderOnly or e.what == 'wire') and e.what ~= 'deck' and not isSurface then
     k = k + (M.RENDER_AFTER_M or 1e6)
   end
-  local isDrive = e.what == 'deck' or e.what == 'tunnel' or e.what == 'b3dmr_deck' or (not e.renderOnly and deckPiece)
+  local isDrive = (not e.renderOnly and (e.what == 'deck' or deckPiece)) or e.what == 'tunnel' or e.what == 'b3dmr_deck'
   if high and not e.renderOnly and not isDrive
       and e.what ~= 'road' and e.what ~= 'walk' and (not dir or sideDist > M.TILE_M) then
     k = k + M.CORRIDOR_COL_PENALTY
   end
-  if isDrive then k = math.max(0, k - M.DRIVE_FIRST_M) end
+  if deckPiece and not e.renderOnly then
+    k = k - M.DRIVE_FIRST_M
+  elseif isDrive then
+    k = math.max(0, k - M.DRIVE_FIRST_M)
+  end
   local sk = k
   if not behind then
     if isDrive then
@@ -5269,12 +5267,14 @@ end
 -- off: 'ready' (no deck ever comes).
 local function deckReady(t)
   if not t or t.ghost then return false end
-  if t.colWant and t.colWant.deck then
-    if t.deck == nil then return false end
-    if not (t.colAt and t.colAt.deck ~= nil) then return false end
-    if lastReloadAt < t.colAt.deck then return false end
-    for _, c in ipairs(newColliders) do
-      if c[1] == t.deck then return false end
+  for what in pairs(t.colWant or {}) do
+    if what == 'deck' or M.DECK_PIECE_SET[what] then
+      if t[what] == nil then return false end
+      if not (t.colAt and t.colAt[what] ~= nil) then return false end
+      if lastReloadAt < t.colAt[what] then return false end
+      for _, c in ipairs(newColliders) do
+        if c[1] == t[what] then return false end
+      end
     end
   end
   return true

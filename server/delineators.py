@@ -14,6 +14,33 @@ from geotiles import box_owns
 import delineatorprofiles as profiles
 import europeinfra
 
+DE_EXTRA_CLASSES = frozenset(('trunk',))
+DE_LINK_CLASSES = frozenset(('motorway', 'trunk', 'primary', 'secondary', 'tertiary'))
+
+
+def eligible(country, spec, lit=None):
+    """Per-country rural delineator eligibility, including DE:620 on rural trunk & ramp links."""
+    if profiles.eligible(country, spec, lit):
+        return True
+    if country != 'DE':
+        return False
+    p = profiles.policy('DE')
+    if spec.urban or spec.kind != 'paved' or spec.width < p.min_width:
+        return False
+    if spec.kmh is not None and spec.kmh < p.min_speed:
+        return False
+    return spec.cls in DE_EXTRA_CLASSES or (bool(spec.link) and spec.cls in DE_LINK_CLASSES)
+
+
+class _ProfilesProxy:
+    @staticmethod
+    def eligible(country, spec, lit=None):
+        return eligible(country, spec, lit)
+
+    @staticmethod
+    def policy(country):
+        return profiles.policy(country)
+
 
 def curvature(line, stations):
     import furniture as f
@@ -33,7 +60,7 @@ def place(roads, box, country_at, clearance_roads, lighting=None):
     for fid, spec, line, _ in roads:
         rows.extend(fast._ef.delineator_rows(
             np.ascontiguousarray(line, dtype=float), spec, (lighting or {}).get(fid),
-            furniture._h01(fid, 'eu-delineator-position-v4'), country_at, profiles,
+            furniture._h01(fid, 'eu-delineator-position-v4'), country_at, _ProfilesProxy,
             europeinfra.KITS, europeinfra.LEFT_HAND, box, box_owns, others.clear))
     return rows
 

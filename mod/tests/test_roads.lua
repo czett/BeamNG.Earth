@@ -791,6 +791,7 @@ end
 -- the opaque road surfaces: drawn opaque and casting no sun shadow, one reload each (PR #41)
 do
   roads.reset()
+  roads.sweep()
   local made = {}
   for _, name in ipairs({ 'road_asphalt_2lane', 'm_gm_concrete_plain', 'curbs' }) do
     local m = createObject('Material'); m:registerObject(name); m:setField('translucent', 0, '1'); made[name] = m
@@ -821,6 +822,7 @@ T.check(#statics() == 0, 'sign mesh deleted with tile')
 -- the materials' prewarm shape, and its sibling in the dirt and gravel strips' vertex format when the server wrote one
 do
   roads.reset()
+  roads.sweep()
   local function shapes()
     local r = {}
     for _, o in ipairs(S.liveOf('TSStatic')) do r[#r + 1] = o:getField('shapeName') end
@@ -842,6 +844,7 @@ end
 -- Custom median walls have their own collision and lifecycle, separate from decks and signs.
 do
   roads.reset()
+  roads.sweep()
   -- (the barrier's statics only: the materials' prewarm shapes stand beside them)
   local function statics()
     local r = {}
@@ -1582,6 +1585,7 @@ end
 -- spawns bld/bldcol/signs/b3dmr without duplicating or rebuilding road/walk/walkcol meshes.
 do
   roads.reset()
+  roads.sweep()
   for _, o in ipairs(S.liveOf('TSStatic')) do o:delete() end
   local geodesy = require('beamngEarth/geodesy')
   local geotile = require('beamngEarth/geotile')
@@ -1764,6 +1768,7 @@ require('beamngEarth/clifftalus').enabled = false
 -- put in effect (api._contentChanged: kind and box), the loaded buildings' boxes read round a point
 do
   roads.reset()
+  roads.sweep()
   local gpv0 = getPlayerVehicle
   local still = { pos = vec3(200, 200, 0.5) }     -- (a car at rest beside the tile: its colliders made, rebuilt at once)
   function still:getPosition() return self.pos end

@@ -1362,6 +1362,7 @@ do
   trees.update(23, { x = 50, y = 50 })
   T.check(count() == beforeBarrier + 1 and trees.lastRows == 2,
     'barrierOnly scans newly queued guardrail tile from barrierTileList (count=' .. count() .. ')')
+  trees.EVERY_N = 1
   trees.clear()
 end
 

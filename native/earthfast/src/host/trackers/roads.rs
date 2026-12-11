@@ -6,25 +6,59 @@ use pyo3::types::PyTuple;
 struct Horizon {
     tile: f64,
     send: f64,
-    fast: f64,
+    disc_r: f64,
+    corridor_ms: f64,
+    ht: f64,
     lead: f64,
     corridor: f64,
+    busy_route_s: f64,
+    near_protect_s: f64,
 }
 impl Horizon {
+    fn opt_f64(roads: &Bound<'_, PyModule>, name: &str, default: f64) -> f64 {
+        roads
+            .getattr(name)
+            .ok()
+            .and_then(|v| v.extract::<f64>().ok())
+            .unwrap_or(default)
+    }
     fn new(roads: &Bound<'_, PyModule>, speed: f64) -> PyResult<Self> {
         let max: f64 = roads.getattr("LEAD_MAX_M")?.extract()?;
         let seconds: f64 = roads.getattr("LEAD_S")?.extract()?;
+        let send: f64 = roads.getattr("SEND_M")?.extract()?;
+        let fast: f64 = roads.getattr("FAST_MS")?.extract()?;
+        let corridor_base: f64 = roads.getattr("CORRIDOR_M")?.extract()?;
+        let corridor_ms = Self::opt_f64(roads, "CORRIDOR_MS", fast);
+        let high_speed = Self::opt_f64(roads, "HIGH_SPEED_MS", fast);
+        let high_speed_full = Self::opt_f64(roads, "HIGH_SPEED_FULL_MS", high_speed);
+        let lead_s_fast = Self::opt_f64(roads, "LEAD_S_FAST", seconds);
+        let corridor_fast = Self::opt_f64(roads, "CORRIDOR_FAST_M", corridor_base);
+        let send_near_fast = Self::opt_f64(roads, "SEND_NEAR_FAST_M", send);
+        let busy_route_s = Self::opt_f64(roads, "GROUND_BUSY_CORRIDOR_S", BUSY_ROUTE_S);
+        let near_protect_s = Self::opt_f64(roads, "NEAR_PROTECT_S", 0.0);
+        let ht = if speed > high_speed && high_speed_full > high_speed {
+            ((speed - high_speed) / (high_speed_full - high_speed)).min(1.0)
+        } else {
+            0.0
+        };
+        let disc_r = send + (send_near_fast - send) * ht;
+        let corridor = corridor_base + (corridor_fast - corridor_base) * ht;
+        let lead_s = seconds + (lead_s_fast - seconds) * ht;
         Ok(Self {
             tile: roads.getattr("TILE")?.extract()?,
-            send: roads.getattr("SEND_M")?.extract()?,
-            fast: roads.getattr("FAST_MS")?.extract()?,
-            lead: max.min(speed * seconds),
-            corridor: roads.getattr("CORRIDOR_M")?.extract()?,
+            send,
+            disc_r,
+            corridor_ms,
+            ht,
+            lead: max.min(speed * lead_s),
+            corridor,
+            busy_route_s,
+            near_protect_s,
         })
     }
     fn samples(&self, p: Point, v: Point, s: f64) -> Vec<(Point, f64)> {
         let mut samples = Vec::new();
-        if s >= self.fast && self.lead > self.send {
+        if s >= self.corridor_ms && self.lead > self.disc_r {
             let u = (v.0 / s, v.1 / s);
             let mut d = 0.;
             while d <= self.lead {
@@ -40,7 +74,7 @@ impl Horizon {
 pub(super) fn anchor_wanted(py: Python<'_>, p: Point, v: Point) -> PyResult<Bound<'_, PySet>> {
     let s = crate::py_hypot(v.0, v.1);
     let h = Horizon::new(&py.import("roads")?, s)?;
-    let want = PySet::new(py, tracker_near(p.0, p.1, h.send, h.tile, 1, None)?)?;
+    let want = PySet::new(py, tracker_near(p.0, p.1, h.disc_r, h.tile, 1, None)?)?;
     for ((x, y), _) in h.samples(p, v, s) {
         for k in tracker_near(x, y, h.corridor, h.tile, 1, None)? {
             want.add(k)?;
@@ -73,24 +107,41 @@ impl<'py> Geo<'py> {
     fn within(&self, p: Point, r: f64) -> PyResult<Vec<(i64, i64, f64)>> {
         geo_near(&self.near, &self.fr, p, r, self.z)
     }
-    fn wanted(&self, h: &Horizon, p: Point, v: Point, s: f64, tree: &Obj<'py>) -> PyResult<Bound<'py, PyDict>> {
+    fn wanted(
+        &self,
+        h: &Horizon,
+        p: Point,
+        v: Point,
+        s: f64,
+        tree: &Obj<'py>,
+        route_pts: Option<&[(f64, f64, f64)]>,
+    ) -> PyResult<Bound<'py, PyDict>> {
         let want = PyDict::new(self.fr.py());
-        for (a, b, d) in self.within(p, h.send)? {
+        for (a, b, d) in self.within(p, h.disc_r)? {
             want.set_item((a, b), d)?;
         }
-        if s >= h.fast && h.lead > h.send {
-            if tree.is_none() {
+        if s >= h.corridor_ms && h.lead > h.disc_r {
+            if !tree.is_none() {
+                for (k, got) in tree_keys(tree, &self.fr, h.corridor, h.lead / s)?.iter() {
+                    if got.get_item(1)?.is_truthy()? && !want.contains(&k)? {
+                        want.set_item(k, got.get_item(2)?.extract::<f64>()? * s)?;
+                    }
+                }
+            }
+            if let Some(pts) = route_pts.filter(|pts| !pts.is_empty()) {
+                for &(px, py, d_along) in pts {
+                    for (a, b, _) in self.within((px, py), h.corridor)? {
+                        if !want.contains((a, b))? {
+                            want.set_item((a, b), d_along)?;
+                        }
+                    }
+                }
+            } else if tree.is_none() {
                 for (at, d) in h.samples(p, v, s) {
                     for (a, b, _) in self.within(at, h.corridor)? {
                         if !want.contains((a, b))? {
                             want.set_item((a, b), d)?;
                         }
-                    }
-                }
-            } else {
-                for (k, got) in tree_keys(tree, &self.fr, h.corridor, h.lead / s)?.iter() {
-                    if got.get_item(1)?.is_truthy()? && !want.contains(&k)? {
-                        want.set_item(k, got.get_item(2)?.extract::<f64>()? * s)?;
                     }
                 }
             }
@@ -100,15 +151,24 @@ impl<'py> Geo<'py> {
 }
 
 #[pyfunction]
+#[pyo3(signature=(fr, p, v, tree, route_pts=None))]
 pub(super) fn road_geo_wanted<'py>(
     py: Python<'py>,
     fr: &Obj<'py>,
     p: Point,
     v: Point,
     tree: &Obj<'py>,
+    route_pts: Option<Vec<(f64, f64, f64)>>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let s = crate::py_hypot(v.0, v.1);
-    Geo::new(fr)?.wanted(&Horizon::new(&py.import("roads")?, s)?, p, v, s, tree)
+    Geo::new(fr)?.wanted(
+        &Horizon::new(&py.import("roads")?, s)?,
+        p,
+        v,
+        s,
+        tree,
+        route_pts.as_deref(),
+    )
 }
 
 #[pyfunction]
@@ -180,9 +240,50 @@ struct RoadOrder<'a, 'py> {
     others: Bound<'py, PyDict>,
     deck: Obj<'py>,
     tree: Option<Bound<'py, PyDict>>,
+    route_segs: Option<(f64, Vec<(f64, f64, f64)>)>,
     eta_params: (f64, f64, f64, f64, f64, f64),
 }
 impl RoadOrder<'_, '_> {
+    fn project_route(car_s: f64, pts: &[(f64, f64, f64)], cx: f64, cy: f64) -> (f64, f64) {
+        let mut best_d2 = f64::INFINITY;
+        let mut best_s = 0.0;
+        for w in pts.windows(2) {
+            let (ax, ay, as0) = w[0];
+            let (bx, by, _) = w[1];
+            let dx = bx - ax;
+            let dy = by - ay;
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 1e-12 {
+                (((cx - ax) * dx + (cy - ay) * dy) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let px = ax + t * dx;
+            let py = ay + t * dy;
+            let d2 = (cx - px) * (cx - px) + (cy - py) * (cy - py);
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best_s = as0 + t * len2.sqrt();
+            }
+        }
+        (best_s - car_s, best_d2.sqrt())
+    }
+
+    fn along_side(&self, q: &[[f64; 2]; 4]) -> (f64, f64) {
+        let cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4.;
+        let cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4.;
+        if let Some((car_s, pts)) = &self.route_segs {
+            if pts.len() >= 2 {
+                return Self::project_route(*car_s, pts, cx, cy);
+            }
+        }
+        let dx = cx - self.p.0;
+        let dy = cy - self.p.1;
+        let along = (dx * self.v.0 + dy * self.v.1) / self.s;
+        let side = ((dx * self.v.1 - dy * self.v.0) / self.s).abs();
+        (along, side)
+    }
+
     fn rank(&self, key: &Obj<'_>) -> PyResult<(i32, f64)> {
         if self.deck.contains(key)? {
             return Ok((-2, 0.));
@@ -202,7 +303,7 @@ impl RoadOrder<'_, '_> {
             };
         };
         let d: f64 = d.extract()?;
-        if self.tree.is_none() && self.s < self.h.fast {
+        if self.tree.is_none() && self.s < self.h.corridor_ms {
             return Ok((0, d));
         }
         let k: Key = key.extract()?;
@@ -214,7 +315,7 @@ impl RoadOrder<'_, '_> {
             Ok(scenery::road_eta_rank(eta, p, gap, self.s, self.build_s, self.eta_params) * self.s)
         };
         if let Some(tree) = &self.tree {
-            if self.s < self.h.fast {
+            if self.s < self.h.corridor_ms {
                 let d = quad_dist(&q, self.p.0, self.p.1);
                 if d <= self.insure {
                     return Ok((0, d));
@@ -224,14 +325,11 @@ impl RoadOrder<'_, '_> {
                 let eta = got.get_item(2)?.extract()?;
                 let chance = got.get_item(3)?.extract()?;
                 let gap = got.get_item(4)?.extract()?;
-                let imminent = self.busy_route && got.get_item(1)?.is_truthy()? && eta <= BUSY_ROUTE_S && gap <= ROADSIDE_M;
+                let imminent = self.busy_route && got.get_item(1)?.is_truthy()? && eta <= self.h.busy_route_s && gap <= ROADSIDE_M;
                 return Ok((if imminent { -1 } else { 0 }, score(eta, chance, gap)?));
             }
         }
-        let dx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4. - self.p.0;
-        let dy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4. - self.p.1;
-        let along = (dx * self.v.0 + dy * self.v.1) / self.s;
-        let side = ((dx * self.v.1 - dy * self.v.0) / self.s).abs();
+        let (along, side) = self.along_side(&q);
         let rank = if along < -self.h.tile / 2. {
             let penalty = d * self.side_penalty + self.max_lead;
             if self.tree.is_some() {
@@ -240,23 +338,38 @@ impl RoadOrder<'_, '_> {
                 penalty
             }
         } else if self.tree.is_some() {
-            score(along.max(0.) / self.s, 1., (side - self.h.tile / 2.).max(0.))?
+            if self.s >= self.h.corridor_ms
+                && self.h.near_protect_s > 0.0
+                && along <= self.h.send.max(self.s * self.h.near_protect_s)
+                && side <= self.h.corridor
+            {
+                along.max(0.) + (side - self.h.tile / 2.).max(0.) * self.side_penalty
+            } else {
+                score(along.max(0.) / self.s, 1., (side - self.h.tile / 2.).max(0.))?
+            }
         } else {
-            along.max(0.) + (side - self.h.corridor).max(0.) * self.side_penalty
+            let side_pen = self.side_penalty * (1.0 + self.h.ht);
+            along.max(0.) + (side - self.h.corridor).max(0.) * side_pen
         };
         // With four outstanding builds, a cheap nearby tile off the road can
         // otherwise take the last worker ahead of the tile the car is entering.
         let mut tier = 0;
-        if self.busy_route && self.tree.is_none() && along >= -self.h.tile / 2. && along <= self.s * BUSY_ROUTE_S {
-            let mut left = f64::INFINITY;
-            let mut right = f64::NEG_INFINITY;
-            for corner in &q {
-                let cross = ((corner[0] - self.p.0) * self.v.1 - (corner[1] - self.p.1) * self.v.0) / self.s;
-                left = left.min(cross);
-                right = right.max(cross);
-            }
-            if left <= ROADSIDE_M && right >= -ROADSIDE_M {
-                tier = -1;
+        if self.busy_route && self.tree.is_none() && along >= -self.h.tile / 2. && along <= self.s * self.h.busy_route_s {
+            if self.route_segs.is_some() {
+                if side <= ROADSIDE_M + self.h.tile / 2. {
+                    tier = -1;
+                }
+            } else {
+                let mut left = f64::INFINITY;
+                let mut right = f64::NEG_INFINITY;
+                for corner in &q {
+                    let cross = ((corner[0] - self.p.0) * self.v.1 - (corner[1] - self.p.1) * self.v.0) / self.s;
+                    left = left.min(cross);
+                    right = right.max(cross);
+                }
+                if left <= ROADSIDE_M && right >= -ROADSIDE_M {
+                    tier = -1;
+                }
             }
         }
         Ok((tier, rank))
@@ -264,7 +377,7 @@ impl RoadOrder<'_, '_> {
 }
 
 #[pyfunction]
-#[pyo3(signature=(tr,conn,aid,fr,p,v,view,foci,tree,ground_busy,now,start,stuck,drop_tile))]
+#[pyo3(signature=(tr,conn,aid,fr,p,v,view,foci,tree,ground_busy,now,start,stuck,drop_tile,route_pts=None,route_segs=None,build_limit=None,enqueue=None))]
 pub(super) fn road_geo(
     py: Python<'_>,
     tr: &Obj<'_>,
@@ -281,6 +394,10 @@ pub(super) fn road_geo(
     start: &Obj<'_>,
     stuck: &Obj<'_>,
     drop_tile: &Obj<'_>,
+    route_pts: Option<Vec<(f64, f64, f64)>>,
+    route_segs: Option<(f64, Vec<(f64, f64, f64)>)>,
+    build_limit: Option<usize>,
+    enqueue: Option<&Obj<'_>>,
 ) -> PyResult<()> {
     let s = crate::py_hypot(v.0, v.1);
     let roads = py.import("roads")?;
@@ -293,7 +410,7 @@ pub(super) fn road_geo(
     } else {
         tree
     };
-    let car = geo.wanted(&h, p, v, s, tree)?;
+    let car = geo.wanted(&h, p, v, s, tree, route_pts.as_deref())?;
     let tkeys = if tree.is_none() {
         None
     } else {
@@ -344,15 +461,42 @@ pub(super) fn road_geo(
         }
         tr.setattr("wanted_at", keep)?;
     }
+    let f_frame = TileFrame::new(fr)?;
     let eligible = if ground_busy {
-        let close = PySet::new(py, geo.within(p, h.send)?.into_iter().map(|(a, b, _)| (a, b)))?;
+        let close = PySet::new(py, geo.within(p, h.disc_r)?.into_iter().map(|(a, b, _)| (a, b)))?;
         // Terrain work can last several block crossings. Keep the imminent part of the
         // car's predicted route eligible without admitting distant view or spectator tiles.
-        let lead = h.lead.min(s * BUSY_ROUTE_S);
-        if s >= h.fast && lead > h.send {
+        let lead = h.lead.min(h.send.max(s * h.busy_route_s));
+        if s >= h.corridor_ms && lead > h.disc_r {
             for (key, distance) in car.iter() {
                 if distance.extract::<f64>()? <= lead {
-                    close.add(key)?;
+                    let k_xy: Key = key.extract()?;
+                    let q = f_frame.quad(geo.z, k_xy);
+                    let cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4.;
+                    let cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4.;
+                    let (along, side) = if let Some((car_s, pts)) = &route_segs {
+                        if pts.len() >= 2 {
+                            RoadOrder::project_route(*car_s, pts, cx, cy)
+                        } else {
+                            let dx = cx - p.0;
+                            let dy = cy - p.1;
+                            ((dx * v.0 + dy * v.1) / s, ((dx * v.1 - dy * v.0) / s).abs())
+                        }
+                    } else if s > 0.0 {
+                        let dx = cx - p.0;
+                        let dy = cy - p.1;
+                        ((dx * v.0 + dy * v.1) / s, ((dx * v.1 - dy * v.0) / s).abs())
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    let in_tree = tkeys
+                        .as_ref()
+                        .and_then(|tk| tk.get_item(&key).ok().flatten())
+                        .and_then(|g| g.get_item(1).ok())
+                        .is_some_and(|v| v.is_truthy().unwrap_or(false));
+                    if along >= -h.tile / 2. && (side <= h.corridor || in_tree) {
+                        close.add(key)?;
+                    }
                 }
             }
         }
@@ -405,13 +549,13 @@ pub(super) fn road_geo(
     };
     let order = RoadOrder {
         h: &h,
-        f: TileFrame::new(fr)?,
+        f: f_frame,
         z: geo.z,
         p,
         v,
         s,
         build_s,
-        busy_route: ground_busy && s >= h.fast,
+        busy_route: ground_busy && s >= h.corridor_ms,
         max_lead: roads.getattr("LEAD_MAX_M")?.extract()?,
         side_penalty: roads.getattr("SIDE_PENALTY")?.extract()?,
         insure: roads.getattr("INSURE_M")?.extract()?,
@@ -421,6 +565,7 @@ pub(super) fn road_geo(
         seen,
         others,
         tree: tkeys,
+        route_segs,
         eta_params: (
             reach.getattr("P_MIN")?.extract()?,
             reach.getattr("GAMMA")?.extract()?,
@@ -493,9 +638,19 @@ pub(super) fn road_geo(
         jobs.push(((rank, tie), k, content, skin, make));
     }
     jobs.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    let limit: usize = roads.getattr("BUILD_PER_POSE")?.extract()?;
-    for (_, k, content, skin, make) in jobs.into_iter().take(limit.saturating_sub(building.len())) {
-        start.call1((k, content, skin, make))?;
+    let limit: usize = match build_limit {
+        Some(lim) => lim,
+        None => roads.getattr("BUILD_PER_POSE")?.extract()?,
+    };
+    let take_n = limit.saturating_sub(building.len());
+    for (idx, (_, k, content, skin, make)) in jobs.into_iter().enumerate() {
+        if idx < take_n {
+            start.call1((k, content, skin, make))?;
+        } else if let Some(cb) = enqueue {
+            cb.call1((k, content, skin, make))?;
+        } else {
+            break;
+        }
     }
     stuck.call0()?;
     let drop_m: f64 = roads.getattr("DROP_M")?.extract()?;

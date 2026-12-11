@@ -1364,8 +1364,9 @@ local function ownPrecip(e, dt)
   M.shelter = S.shelter
   M.shelterWhy = S.shelterWhy   -- (the kind: 'tunnel', 'bridge', 'arch', 'parking', 'roof', 'roof_enclosed'; ambience)
   local vis = choice.visibility
-  drivePrecip(M.RAIN_NAME, rain * S.shelter, M.poolFor(M.RAIN_POOL, vis))
-  drivePrecip(M.SNOW_NAME, snow * S.shelter, M.poolFor(M.SNOW_POOL, vis), c and c.flake)
+  local tun = S.tunnelExposure or 1
+  drivePrecip(M.RAIN_NAME, rain * S.shelter * tun, M.poolFor(M.RAIN_POOL, vis))
+  drivePrecip(M.SNOW_NAME, snow * S.shelter * tun, M.poolFor(M.SNOW_POOL, vis), c and c.flake)
 end
 M._ownPrecip = function(e, dt) ownPrecip(e or rawget(_G, 'core_environment'), dt or M.PRECIP_S) end -- tests
 M._cur = function() return S.cur end    -- (tests, probes)
@@ -2160,58 +2161,60 @@ local function update(dt)
   end
   if S.clock < S.graceUntil or S.mission then return end
   -- live surface physics: grip from rain, wetness, snow and temperature (weatherPhysics.lua), every 0.5 s
-  S.physTimer = (S.physTimer or 0) + dt
-  if S.physTimer >= M.APPLY_S then
-    local stepDt = S.physTimer
-    S.physTimer = 0
-    local WP = physics()
-    if WP then
-      local envp = {}
-      local msg = lastMsg
-      if msg then
-        envp.tempC = tonumber(msg.slTempC)
-        envp.dewC = tonumber(msg.dewC)
-        envp.rainMmH = tonumber(msg.rainMmH)
-        envp.snowCmH = tonumber(msg.snowCmH)
-        envp.windMs = type(msg.wind) == 'table' and tonumber(msg.wind.ms) or nil
-        envp.wetness = tonumber(msg.wetness0)      -- 3-hour road-wetness memory (server/weather.py)
-        envp.snowCover = tonumber(msg.snowCover)
-      end
-      envp.speedKph = 0
-      local veh = getPlayerVehicle and getPlayerVehicle(0)
-      local p
-      if veh then
-        local okp, pos = pcall(function() return veh:getPosition() end)
-        if okp and pos then
-          p = pos
-          if type(veh.getVelocity) == 'function' then
-            local okv, vv = pcall(veh.getVelocity, veh)
-            if okv and vv and type(vv.length) == 'function' then
-              local okl, l = pcall(vv.length, vv)
-              if okl then envp.speedKph = (tonumber(l) or 0) * 3.6 end
+  if mode ~= 'manual' then
+    S.physTimer = (S.physTimer or 0) + dt
+    if S.physTimer >= M.APPLY_S then
+      local stepDt = S.physTimer
+      S.physTimer = 0
+      local WP = physics()
+      if WP then
+        local envp = {}
+        local msg = lastMsg
+        if msg then
+          envp.tempC = tonumber(msg.slTempC)
+          envp.dewC = tonumber(msg.dewC)
+          envp.rainMmH = tonumber(msg.rainMmH)
+          envp.snowCmH = tonumber(msg.snowCmH)
+          envp.windMs = type(msg.wind) == 'table' and tonumber(msg.wind.ms) or nil
+          envp.wetness = tonumber(msg.wetness0)      -- 3-hour road-wetness memory (server/weather.py)
+          envp.snowCover = tonumber(msg.snowCover)
+        end
+        envp.speedKph = 0
+        local veh = getPlayerVehicle and getPlayerVehicle(0)
+        local p
+        if veh then
+          local okp, pos = pcall(function() return veh:getPosition() end)
+          if okp and pos then
+            p = pos
+            if type(veh.getVelocity) == 'function' then
+              local okv, vv = pcall(veh.getVelocity, veh)
+              if okv and vv and type(vv.length) == 'function' then
+                local okl, l = pcall(vv.length, vv)
+                if okl then envp.speedKph = (tonumber(l) or 0) * 3.6 end
+              end
             end
           end
         end
-      end
-      if p then
-        local ba = package.loaded['beamngEarth/bridgeAudio']
-        if ba and type(ba.isOnBridge) == 'function' then
-          local okb, onBridge = pcall(ba.isOnBridge, p.x, p.y)
-          if okb then envp.bridge = onBridge == true end
+        if p then
+          local ba = package.loaded['beamngEarth/bridgeAudio']
+          if ba and type(ba.isOnBridge) == 'function' then
+            local okb, onBridge = pcall(ba.isOnBridge, p.x, p.y)
+            if okb then envp.bridge = onBridge == true end
+          end
+          local amb = package.loaded['beamngEarth/ambience']
+          if amb and type(amb.inTunnel) == 'function' then
+            local okt, inside = pcall(amb.inTunnel, p.x, p.y, (p.z or 0) + 1)
+            if okt then envp.inTunnel = inside == true end
+          end
         end
-        local amb = package.loaded['beamngEarth/ambience']
-        if amb and type(amb.inTunnel) == 'function' then
-          local okt, inside = pcall(amb.inTunnel, p.x, p.y, (p.z or 0) + 1)
-          if okt then envp.inTunnel = inside == true end
+        local ok, st = pcall(WP.update, stepDt, envp)
+        if ok and type(st) == 'table' then
+          M.surfaceNow = st.surface
+          M.gripNow = st.grip
+          M._surface = st
+          local sb = package.loaded['beamngEarth/statusbar']
+          if sb and type(sb.setSurface) == 'function' then pcall(sb.setSurface, st.surface, st.warning) end
         end
-      end
-      local ok, st = pcall(WP.update, stepDt, envp)
-      if ok and type(st) == 'table' then
-        M.surfaceNow = st.surface
-        M.gripNow = st.grip
-        M._surface = st
-        local sb = package.loaded['beamngEarth/statusbar']
-        if sb and type(sb.setSurface) == 'function' then pcall(sb.setSurface, st.surface, st.warning) end
       end
     end
   end
@@ -2229,6 +2232,7 @@ local function update(dt)
     S.tunnelExposure = math.min(1, S.tunnelExposure + dt / M.TUNNEL_EXIT_S)
   end
   local tunnelChanged = (S.tunnelExposure == 0 and prevExp > 0)
+  if tunnelChanged and precipShown() then ownPrecip(e, 0); S.precipTimer = 0 end
   S.applyTimer = S.applyTimer + dt
   if S.applyTimer >= M.APPLY_S or tunnelChanged then S.applyTimer = 0; apply(e) end
   S.windTimer = S.windTimer + dt
@@ -2440,6 +2444,8 @@ function M.setMode(m)
     if mode == 'real' then S.gravityOverride = nil end
     retarget()
   else
+    local WP = physics()
+    if WP and type(WP.restore) == 'function' then pcall(WP.restore) end
     S.thunderQueue = {}
     S.flashActive = false
     S.nextStrikeAt = nil

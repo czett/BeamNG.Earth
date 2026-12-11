@@ -914,13 +914,13 @@ local function said(pat)
 end
 serverSend({ type = 'hello', overtureRelease = '2026-11-18.0', protocol = 4, format = 4, cells = 64, serverVersion = '0.4.0', sessionId = 's3',
   farFormat = 'cdae', material = 'bngEarthFar_v3', nearVisual = 'mesh' })
-frames(2)
+pumpUntil(function() return crossover.cells() == 64 end, 20)
 T.check(crossover.cells() == 64 and crossover.defaultErr(0) == 1, 'hello.cells 64: crossover.defaultErr from it')
 T.check(farfield.stats().exactLevel == -1, 'hello.cells 64: the exact level (exactMiss metric) is L-1')
 T.check(not said('Format mismatch'), 'FORMAT 4 accepted')
 serverSend({ type = 'hello', overtureRelease = '2026-11-18.0', protocol = 4, format = 5, serverVersion = '0.4.0', sessionId = 's4', farFormat = 'cdae',
   material = 'bngEarthFar_v3', nearVisual = 'mesh' })
-frames(2)
+pumpUntil(function() return said('Format mismatch: server 5, mod 3/4') end, 20)
 T.check(said('Format mismatch: server 5, mod 3/4'), 'an unknown format is reported')
 T.check(crossover.cells() == 32 and farfield.stats().exactLevel == -2, 'no hello.cells: back to 32 cells, L-2')
 log = stubLog
@@ -1452,6 +1452,7 @@ end
 -- collapse at a power-of-two boundary, and the tail was wiped — road tiles (buildings, guardrails) and their skins
 -- dropped without a word whenever three or more waited in one frame.
 do
+  core.onClientStartMission()
   local roads = require('beamngEarth/roads')
   local seen, origDrop = 0, roads.onDrop
   roads.onDrop = function() seen = seen + 1 end

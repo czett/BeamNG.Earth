@@ -164,9 +164,6 @@ M.SCHEMA = {
   -- water (the sky mirrored) and fill by how much it rained (wetstate.lua's one wet state, also the wet look's and the
   -- grip's), no rain film under cover
   weatherPuddleLook = { kind = 'bool', default = true, label = 'New puddle look' },
-  -- the weather sounds: the mod's pre-recorded files, or played live by the world server (native/weathersynth;
-  -- liveaudio.lua), which falls back to the files by itself when the live sound fails (the user, 2026-11-25)
-  weatherSoundSource = { kind = 'enum', default = 'prerecorded', values = { 'prerecorded', 'live' }, label = 'Weather sounds' },
   -- the thunder: generated (the physical model, method B; the user's pick, 2026-11-25) or recorded (CC0 field
   -- recordings layered, the grain bank; the user: "also keep and update the recording mix method and add a setting
   -- switch between the 2"), for the files and for the live sound

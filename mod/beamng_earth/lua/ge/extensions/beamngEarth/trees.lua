@@ -702,9 +702,13 @@ for _, g in ipairs({ 'straw_n', 'straw_s', 'silage_n', 'silage_s' }) do M.GROUP_
 M.SEASON = { straw_n = { 7, 8, 9 }, straw_s = { 1, 2, 3 }, silage_n = { 5, 6, 7, 8, 9 }, silage_s = { 11, 12, 1, 2, 3 } }
 -- Pure: whether a group is a road barrier's (guard rails, jersey and cable barriers): continuous runs, not thinned
 -- below the tile cap.
-function M.isBarrier(g)
+local function isBarrierGroup(g)
   return g ~= nil and (g:sub(1, 9) == 'guardrail' or g:sub(1, 6) == 'jersey' or g == 'cable' or g == 'kantstolpe'
     or g:sub(1, 3) == 'se_' or g:sub(1, 3) == 'de_')      -- (a sign thinned away is a rule gone, not a tree fewer)
+end
+
+function M.isBarrier(g)
+  return isBarrierGroup(g)
 end
 
 -- the Vienna Convention's round km/h signs: their shapes and how far out they show (CATALOG, GROUP_MAX_M)
@@ -788,14 +792,14 @@ function M.effectiveMaxM(g)
   if M.isSkylineGroup(g) then
     return math.max(cap or M.MAX_SKYLINE_M, M.MAX_SKYLINE_M)
   end
-  if M.isMicroPropGroup(g) then
+  if M.isMicroPropGroup(g) and (M.propDistance or 'normal') == 'normal' then
     return math.min(cap or M.MAX_MICRO_PROP_M, M.MAX_MICRO_PROP_M)
   end
   return cap
 end
 
 for g, cap in pairs(M.GROUP_MAX_M) do
-  if M.isMicroPropGroup(g) and cap > M.MAX_MICRO_PROP_M then
+  if M.isMicroPropGroup(g) and cap > M.MAX_MICRO_PROP_M and g ~= 'signal' and g ~= 'signal_left' then
     M.GROUP_MAX_M[g] = M.MAX_MICRO_PROP_M
   end
 end
@@ -1603,7 +1607,7 @@ local function addTile(anchorId, tileKey, flat, stride, groups, geo, count)
   local hasMicro, hasNonMicro, hasSkyline = false, false, false
   if t.groups then
     for _, g in ipairs(t.groups) do
-      if M.isBarrier(g) then isBar = true end
+      if isBarrierGroup(g) then isBar = true end
       if M.isSkylineGroup(g) then
         hasSkyline = true
         hasNonMicro = true
@@ -2630,7 +2634,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
       if ok and roads.requestCollision then
         -- (REACH: every item made solid has a box or a late point, each due by its own distance; no bare request,
         -- which would start the RELOAD_EVERY_S timer for them as well)
-        if nearBare or not roads.requestLate then roads.requestCollision() end
+        if nearBare or (lateMade and not roads.requestLate) then roads.requestCollision() end
         for _, b in ipairs(madeBoxes or {}) do roads.requestCollision({ b[1], b[2], 0, b[3], b[4], 0 }) end
         if lateMade and roads.requestLate then roads.requestLate(lateMade) end
       end
@@ -2711,9 +2715,9 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
               rules.cliff = clifftalus.enabled and clifftalus.isGroup(g)
               local cap = M.capsNow[g] or (rules.cliff and clifftalus.MAX_DISTANCE_M)
               if M.isSkylineGroup(g) then cap = math.max(cap or M.MAX_SKYLINE_M, M.MAX_SKYLINE_M) end
-              if M.isMicroPropGroup(g) then cap = math.min(cap or M.MAX_MICRO_PROP_M, M.MAX_MICRO_PROP_M) end
+              if M.isMicroPropGroup(g) and (M.propDistance or 'normal') == 'normal' then cap = math.min(cap or M.MAX_MICRO_PROP_M, M.MAX_MICRO_PROP_M) end
               rules.cap = cap
-              rules.micro = M.isMicroPropGroup(g)
+              rules.micro = M.isMicroPropGroup(g) and (M.propDistance or 'normal') == 'normal'
               rules.barrier, rules.farOnly, rules.known = M.isBarrier(g), M.FAR_ONLY[g], M.CATALOG[g] ~= nil
             end
             capped = (rules.cap and capDist > rules.cap) or (rules.micro and dist > M.MAX_MICRO_PROP_M)
