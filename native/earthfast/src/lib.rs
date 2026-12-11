@@ -8075,6 +8075,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(roofs::skeleton_roof_v2, m)?)?;
     m.add_function(wrap_pyfunction!(roofs::add_roof_features, m)?)?;
     facade3d::register(m)?;
-    m.add("VERSION", 683)?;
+    // 684: texdds::encode_bc7_dds (full-mip-chain BC7 DDS encoder for DE signage/atlases)
+    m.add("VERSION", 684)?;
     Ok(())
 }

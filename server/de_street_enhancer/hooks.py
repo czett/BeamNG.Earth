@@ -1,5 +1,6 @@
 """Orchestration hooks connecting `de_street_enhancer` cleanly to tile workers."""
 
+import inspect
 import logging
 import math
 import numpy as np
@@ -89,10 +90,16 @@ def prepare_commercial_fascias(
     if not targets and not hn_targets:
         return None, None, set()
 
-    shop_entries: list[tuple[str, object]] = [
-        (f"shop|{t.spec_brand.key}|{t.label}", (t.spec_brand, t.label))
-        for t in targets
-    ]
+    lit_entries: list[tuple[str, object]] = []
+    matte_entries: list[tuple[str, object]] = []
+    for t in targets:
+        key = f"shop|{t.spec_brand.key}|{t.label}"
+        is_lit = getattr(t.spec_brand, "illuminated", True) and (getattr(t, "illuminated", None) is not False)
+        if is_lit:
+            lit_entries.append((key, (t.spec_brand, t.label)))
+        else:
+            matte_entries.append((key, (t.spec_brand, t.label)))
+
     # Compactly pack up to 4 unique house numbers per 512x64 atlas slot (128x64 each) in a separate atlas
     # so dense residential house-number grids never starve commercial shop fascias.
     unique_nums = sorted({h.number for h in hn_targets})
@@ -104,24 +111,50 @@ def prepare_commercial_fascias(
         hn_groups.append((g_key, chunk))
         hn_entries.append((g_key, chunk))
 
-    sh_mat = None
-    sh_vfs = None
+    sh_pages: list[dict] = []
+    shm_pages: list[dict] = []
     uv_map: dict[str, tuple[float, float, float, float]] = {}
-    if shop_entries:
-        sh_mat, _sh_dds, sh_vfs, sh_uv, _sh_img = texture_atlas.pack_atlas(
-            shop_entries,
-            lambda item: texture_atlas.render_shop_fascia(item[0], item[1]),
+    shop_mat_by_key: dict[str, str] = {}
+
+    if lit_entries:
+        sh_pages = texture_atlas.pack_atlas_pages(
+            lit_entries,
+            lambda item: texture_atlas.render_shop_fascia_pair(item[0], item[1]),
             out_dir,
             vfs_dir,
             prefix="sh",
             skip_render_if_cached=True,
-            max_slots=128,
+            slot_w=texture_atlas.SHOP_SLOT_W,
+            slot_h=texture_atlas.SHOP_SLOT_H,
+            pad_px=texture_atlas.SHOP_INNER_PAD,
+            use_bc7=True,
+            bc7_fast_mode=True,
+            emissive_pair=True,
         )
-        if sh_mat and sh_vfs and sh_uv:
-            uv_map.update(sh_uv)
-        else:
-            sh_mat = None
-            sh_vfs = None
+        for pg in sh_pages:
+            uv_map.update(pg["uv_map"])
+            for k in pg["uv_map"]:
+                shop_mat_by_key[k] = pg["mat_name"]
+
+    if matte_entries:
+        shm_pages = texture_atlas.pack_atlas_pages(
+            matte_entries,
+            lambda item: texture_atlas.render_shop_fascia_pair(item[0], item[1]),
+            out_dir,
+            vfs_dir,
+            prefix="shm",
+            skip_render_if_cached=True,
+            slot_w=texture_atlas.SHOP_SLOT_W,
+            slot_h=texture_atlas.SHOP_SLOT_H,
+            pad_px=texture_atlas.SHOP_INNER_PAD,
+            use_bc7=True,
+            bc7_fast_mode=True,
+            emissive_pair=False,
+        )
+        for pg in shm_pages:
+            uv_map.update(pg["uv_map"])
+            for k in pg["uv_map"]:
+                shop_mat_by_key[k] = pg["mat_name"]
 
     hn_mat = None
     hn_vfs = None
@@ -152,7 +185,10 @@ def prepare_commercial_fascias(
             hn_mat = None
             hn_vfs = None
 
-    atlas_primary = sh_mat or hn_mat
+    atlas_primary = (
+        sh_pages[0]["mat_name"] if sh_pages
+        else (shm_pages[0]["mat_name"] if shm_pages else hn_mat)
+    )
     if not atlas_primary or not uv_map:
         return None, None, set()
 
@@ -169,20 +205,31 @@ def prepare_commercial_fascias(
         if id(spec) in suppress_ids:
             spec.sign = None
 
-    shop_blob = placement.encode_shop_and_housenumbers_mesh(
-        targets, hn_targets, atlas_primary, uv_map, hn_mat=hn_mat
-    )
+    enc_params = inspect.signature(placement.encode_shop_and_housenumbers_mesh).parameters
+    if "mat_by_key" in enc_params:
+        shop_blob = placement.encode_shop_and_housenumbers_mesh(
+            targets, hn_targets, atlas_primary, uv_map, hn_mat=hn_mat, mat_by_key=shop_mat_by_key
+        )
+    else:
+        shop_blob = placement.encode_shop_and_housenumbers_mesh(
+            targets, hn_targets, atlas_primary, uv_map, hn_mat=hn_mat
+        )
     if shop_blob is None:
         return None, None, set()
 
     face: dict[str, dict] = {}
-    if sh_mat and sh_vfs:
-        face[sh_mat] = {
-            "texture": sh_vfs,
+    for pg in sh_pages:
+        mat_entry = {
+            "texture": pg["vfs_path"],
             "emissive": True,
             "nits": 35,
             "glowColor": "1 0.94 0.84",
         }
+        if pg.get("emissive_vfs_path"):
+            mat_entry["emissiveMap"] = pg["emissive_vfs_path"]
+        face[pg["mat_name"]] = mat_entry
+    for pg in shm_pages:
+        face[pg["mat_name"]] = {"texture": pg["vfs_path"], "emissive": False}
     if hn_mat and hn_vfs:
         face[hn_mat] = {"texture": hn_vfs, "emissive": False}
     return face, shop_blob, suppress_ids
@@ -365,6 +412,10 @@ def build_streets_and_yards(
                     return bridges_tunnels_de.render_sign_slot(item)
                 return texture_atlas.render_street_plate(a, variant=b)
 
+            def _render_fuel_slot_pair(item):
+                _kind, a, _b = item
+                return texture_atlas.render_fuel_pylon_pair(a.brand_key, a.brand_label, a.e10, a.e5, a.diesel)
+
             mat_name, _dds, vfs_tex, uv_map, _img = texture_atlas.pack_atlas(
                 entries,
                 _render_street_slot,
@@ -375,20 +426,28 @@ def build_streets_and_yards(
             )
             fp_mat_name = None
             fp_vfs_tex = None
+            fp_em_vfs = None
             if mat_name and vfs_tex and fuel_entries:
-                fp_mat_name, _fp_dds, fp_vfs_tex, fp_uv_map, _fp_img = texture_atlas.pack_atlas(
+                fp_pages = texture_atlas.pack_atlas_pages(
                     fuel_entries,
-                    _render_street_slot,
+                    _render_fuel_slot_pair,
                     out_dir,
                     vfs_dir,
                     prefix="fp",
                     skip_render_if_cached=True,
+                    slot_w=texture_atlas.FUEL_SLOT_W,
+                    slot_h=texture_atlas.FUEL_SLOT_H,
+                    pad_px=texture_atlas.FUEL_INNER_PAD,
+                    use_bc7=True,
+                    bc7_fast_mode=True,
+                    emissive_pair=True,
                 )
-                if fp_mat_name and fp_vfs_tex and fp_uv_map:
-                    uv_map.update(fp_uv_map)
-                else:
-                    fp_mat_name = None
-                    fp_vfs_tex = None
+                if fp_pages:
+                    fp_mat_name = fp_pages[0]["mat_name"]
+                    fp_vfs_tex = fp_pages[0]["vfs_path"]
+                    fp_em_vfs = fp_pages[0].get("emissive_vfs_path")
+                    for fp_pg in fp_pages:
+                        uv_map.update(fp_pg["uv_map"])
             if mat_name and vfs_tex:
                 street_blob = placement.encode_streets_and_furniture_mesh(
                     posts,
@@ -407,12 +466,15 @@ def build_streets_and_yards(
                 if street_blob is not None:
                     street_face = {mat_name: {"texture": vfs_tex, "emissive": False}}
                     if fp_mat_name and fp_vfs_tex:
-                        street_face[fp_mat_name] = {
+                        fp_entry = {
                             "texture": fp_vfs_tex,
                             "emissive": True,
                             "nits": 48,
                             "glowColor": "1 0.88 0.66",
                         }
+                        if fp_em_vfs:
+                            fp_entry["emissiveMap"] = fp_em_vfs
+                        street_face[fp_mat_name] = fp_entry
 
     yard_rows: list[list] = []
     if items and near_roads:

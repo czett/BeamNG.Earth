@@ -154,3 +154,28 @@ def dds(rgb, fade=None):
     if body is None:
         body = b"".join(encode(m) for m in chain)
     return header(w, h, len(chain)) + body
+
+
+def encode_bc7_dds(img_rgba, srgb=True, fast_mode=False):
+    """Full-mip-chain BC7 DDS bytes (DX10 header, DXGI 99 sRGB or 98 linear) via native earthfast.encode_bc7_dds."""
+    img = np.asarray(img_rgba, np.uint8)
+    if img.ndim != 3 or img.shape[2] not in (3, 4):
+        raise ValueError("bc7.encode_bc7_dds needs an (h, w, 3|4) image, got %r" % (img.shape,))
+    fast.require(684, "encode_bc7_dds")
+    return bytes(fast._ef.encode_bc7_dds(np.ascontiguousarray(img), bool(srgb), bool(fast_mode)))
+
+
+def write_dds(path, img, srgb=True, fast_mode=False):
+    """Encode `img` as full-mip-chain BC7 DDS and write atomically to `path`; returns byte count."""
+    import os
+    import staging
+
+    data = encode_bc7_dds(img, srgb=srgb, fast_mode=fast_mode)
+    tmp = staging.tmp_for(path)
+    tmp_dir = os.path.dirname(os.path.abspath(tmp))
+    if tmp_dir:
+        os.makedirs(tmp_dir, exist_ok=True)
+    with open(tmp, "wb") as f:
+        f.write(data)
+    staging.replace(tmp, path)
+    return len(data)

@@ -690,17 +690,16 @@ fn prepare(src: &[u8], format: &str, role: &str, derive: &str) -> Result<Prepare
     Ok(Prepared { dxgi, levels })
 }
 
-fn settings(dxgi: u32) -> Settings {
+fn settings_with_effort(dxgi: u32, effort: Effort) -> Settings {
     let f = match dxgi {
         DXGI_BC4 => Format::Bc4,
         DXGI_BC5 => Format::Bc5,
         _ => Format::Bc7,
     };
-    Settings::new(f, Effort::Quality)
+    Settings::new(f, effort)
 }
 
-/// The block bytes of rows [y0, y1) of a level (y0 a multiple of 4).
-fn encode_rows(lv: &Level, dxgi: u32, y0: usize, y1: usize) -> Result<Vec<u8>, String> {
+fn encode_rows_effort(lv: &Level, dxgi: u32, y0: usize, y1: usize, effort: Effort) -> Result<Vec<u8>, String> {
     let stride = lv.w * lv.chans;
     let data = &lv.px[y0 * stride..y1 * stride];
     let (w, h) = (lv.w as u32, (y1 - y0) as u32);
@@ -710,7 +709,12 @@ fn encode_rows(lv: &Level, dxgi: u32, y0: usize, y1: usize) -> Result<Vec<u8>, S
         _ => ImageView::rgba8(data, w, h, stride),
     }
     .map_err(|e| format!("encoder: {e:?}"))?;
-    encode(view, &settings(dxgi)).map_err(|e| format!("encoder: {e:?}"))
+    encode(view, &settings_with_effort(dxgi, effort)).map_err(|e| format!("encoder: {e:?}"))
+}
+
+/// The block bytes of rows [y0, y1) of a level (y0 a multiple of 4).
+fn encode_rows(lv: &Level, dxgi: u32, y0: usize, y1: usize) -> Result<Vec<u8>, String> {
+    encode_rows_effort(lv, dxgi, y0, y1, Effort::Quality)
 }
 
 fn dds_header(w: usize, h: usize, mips: usize, dxgi: u32) -> Vec<u8> {
@@ -935,10 +939,84 @@ pub fn texture_pixels<'py>(py: Python<'py>, source: &[u8], derive: &str) -> PyRe
     Ok((w, h, c, PyBytes::new(py, &px)))
 }
 
+/// Encode an in-memory RGB/RGBA image into a full-mip-chain BC7 DDS (DX10 header, DXGI 99 sRGB or 98 linear).
+pub(crate) fn encode_bc7_dds_core(
+    w: usize,
+    h: usize,
+    chans: usize,
+    px: Vec<u8>,
+    srgb: bool,
+    fast_mode: bool,
+) -> Result<Vec<u8>, String> {
+    if w == 0 || h == 0 || !w.is_power_of_two() || !h.is_power_of_two() || !matches!(chans, 3 | 4)
+        || px.len() != w * h * chans
+    {
+        return Err(format!("encode_bc7_dds: expected power-of-two (h, w, 3|4) image, got {h}x{w}x{chans}"));
+    }
+    let dxgi = if srgb { DXGI_BC7_SRGB } else { DXGI_BC7 };
+    let role = if srgb { Role::Color } else { Role::Data };
+    let effort = if fast_mode { Effort::Fast } else { Effort::Quality };
+    let chain = mip_chain(w, h, chans, px, role);
+    let levels: Vec<Level> = chain
+        .into_iter()
+        .map(|(lw, lh, p)| {
+            let lc = p.len() / (lw * lh);
+            to_encoder(lw, lh, lc, &p, dxgi)
+        })
+        .collect();
+    let mut items = Vec::new();
+    for (l, lv) in levels.iter().enumerate() {
+        let mut y = 0;
+        while y < lv.h {
+            let y1 = (y + STRIP_ROWS).min(lv.h);
+            items.push((l, y, y1));
+            y = y1;
+        }
+    }
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let strips: Vec<Mutex<Option<Result<Vec<u8>, String>>>> = (0..items.len()).map(|_| Mutex::new(None)).collect();
+    parallel(items.len(), threads, |k| {
+        let (l, y0, y1) = items[k];
+        *strips[k].lock().unwrap() = Some(encode_rows_effort(&levels[l], dxgi, y0, y1, effort));
+    });
+    let mut out = dds_header(w, h, levels.len(), dxgi);
+    for m in strips {
+        let b = m.into_inner().unwrap().unwrap()?;
+        out.extend_from_slice(&b);
+    }
+    Ok(out)
+}
+
+/// Encode an `(h, w, 3|4)` uint8 image into a full-mip-chain BC7 DDS (DX10 header, DXGI 99 sRGB or 98 linear).
+#[pyfunction]
+#[pyo3(signature = (img_rgba, srgb=true, fast_mode=false))]
+pub fn encode_bc7_dds<'py>(
+    py: Python<'py>,
+    img_rgba: numpy::PyReadonlyArray3<'py, u8>,
+    srgb: bool,
+    fast_mode: bool,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let arr = img_rgba.as_array();
+    let sh = arr.shape();
+    if sh.len() != 3 || !matches!(sh[2], 3 | 4) {
+        return Err(PyValueError::new_err("encode_bc7_dds: expected (h, w, 3|4) uint8 array"));
+    }
+    let (h, w, chans) = (sh[0], sh[1], sh[2]);
+    let px: Vec<u8> = match arr.as_slice() {
+        Some(sl) => sl.to_vec(),
+        None => arr.iter().copied().collect(),
+    };
+    let dds = py
+        .detach(|| encode_bc7_dds_core(w, h, chans, px, srgb, fast_mode))
+        .map_err(PyValueError::new_err)?;
+    Ok(PyBytes::new(py, &dds))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(texture_dds_files, m)?)?;
     m.add_function(wrap_pyfunction!(texture_dds, m)?)?;
     m.add_function(wrap_pyfunction!(texture_pixels, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_bc7_dds, m)?)?;
     m.add("TEXDDS_ID", TEXDDS_ID)?;
     Ok(())
 }
@@ -986,5 +1064,31 @@ mod coverage_tests {
         assert!(parse_coverage("coverage:0").is_err());
         assert!(parse_coverage("coverage:50:0.0001").is_err());
         assert!(parse_coverage("coverage:50:x").is_err());
+    }
+
+    #[test]
+    fn encode_bc7_dds_rect_srgb_and_linear() {
+        let (w, h) = (64usize, 32usize);
+        let mut px = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 4;
+                px[i] = ((x * 4) % 256) as u8;
+                px[i + 1] = ((y * 8) % 256) as u8;
+                px[i + 2] = 180;
+                px[i + 3] = 255;
+            }
+        }
+        let dds_srgb = encode_bc7_dds_core(w, h, 4, px.clone(), true, true).unwrap();
+        assert_eq!(&dds_srgb[..4], b"DDS ");
+        assert_eq!(&dds_srgb[84..88], b"DX10");
+        assert_eq!(u32::from_le_bytes(dds_srgb[12..16].try_into().unwrap()), h as u32);
+        assert_eq!(u32::from_le_bytes(dds_srgb[16..20].try_into().unwrap()), w as u32);
+        assert_eq!(u32::from_le_bytes(dds_srgb[28..32].try_into().unwrap()), 7);
+        assert_eq!(u32::from_le_bytes(dds_srgb[128..132].try_into().unwrap()), DXGI_BC7_SRGB);
+
+        let dds_lin = encode_bc7_dds_core(w, h, 4, px, false, false).unwrap();
+        assert_eq!(u32::from_le_bytes(dds_lin[128..132].try_into().unwrap()), DXGI_BC7);
+        assert_eq!(dds_srgb.len(), dds_lin.len());
     }
 }
