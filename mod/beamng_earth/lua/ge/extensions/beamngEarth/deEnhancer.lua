@@ -30,6 +30,7 @@ M.CANOPY_MATERIALS = {
 }
 local DUSK_SHOP_NITS_STR = tostring(M.DUSK_SHOP_NITS)
 local DUSK_PYLON_NITS_STR = tostring(M.DUSK_PYLON_NITS)
+local DUSK_CANOPY_NITS_STR = tostring(M.DUSK_CANOPY_NITS)
 local DUSK_WIN_NITS_STR = tostring(M.DUSK_WIN_NITS)
 M.CHECK_S = 1.0
 M.FRAME_BUDGET_MS = 1.5
@@ -55,9 +56,9 @@ end
 
 M.NO_SHADOW_WHATS = { destreets = true, deshops = true, curb_drains = true }
 M.CULL_DIST = {
-  low = { deshops = 85, destreets = 135, hedge = 0, curb_drains = 120 },
-  medium = { deshops = 95, destreets = 160, hedge = 160, curb_drains = 160 },
-  high = { deshops = 120, destreets = 185, hedge = 180, curb_drains = 200 },
+  low = { deshops = 140, destreets = 135, hedge = 0, curb_drains = 120 },
+  medium = { deshops = 180, destreets = 160, hedge = 160, curb_drains = 160 },
+  high = { deshops = 240, destreets = 185, hedge = 180, curb_drains = 200 },
 }
 
 local mats = {}          -- matName -> { refs, texture, emissive, emissiveMap, glowColor, nits, slot, slotSerial, session, pooled, fallback, def }
@@ -439,7 +440,8 @@ function M.syncDuskGlow(isNight, force, budgetMs)
       local m = scenetree.findObject(name)
       if m then
         local nitsStr = name:sub(1, 10) == 'bne_de_fp_' and DUSK_PYLON_NITS_STR
-          or (tonumber(entry.nits) and tonumber(entry.nits) >= 40 and DUSK_PYLON_NITS_STR or DUSK_SHOP_NITS_STR)
+          or (name:sub(1, 10) == 'bne_de_fc_' and DUSK_CANOPY_NITS_STR
+          or (tonumber(entry.nits) and tonumber(entry.nits) >= 40 and DUSK_PYLON_NITS_STR or DUSK_SHOP_NITS_STR))
         m:setField('emissiveFactor', 0, M.DUSK_GLOW_COLOR)
         m:setField('emissiveIntensityNits', 0, nitsStr)
         pcall(m.flush, m)

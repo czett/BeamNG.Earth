@@ -873,10 +873,11 @@ ITA_KIT = dict(pump=(ITA_PUMPS[0],), dyaw=0.0, dz=0.0)
 ITA_SCALE = (0.6, 1.6)
 
 
-def _italy_site(st, boxes, others, roads):
+def _italy_site(st, boxes, others, roads, suppress_brand_sign=False):
     """Italy's awning sections over each box (centre, long axis, half length, half width: a canopy's or the mapped
     lanes'), 12 m each along it and stretched across it, two pumps under each half where they are clear of roads and
-    buildings, and the brand sign beside the end nearest a road; None without a pump."""
+    buildings, and the brand sign beside the end nearest a road (suppressed in DE where `fuel_station_de` renders
+    the German Preistafel); None without a pump."""
     props, areas = [], []
     for c, ul, hl, hw in boxes:
         v = np.array([-ul[1], ul[0]])
@@ -894,12 +895,13 @@ def _italy_site(st, boxes, others, roads):
                     if _clear(_area_pts(float(p[0]), float(p[1]), yaw), others, roads):
                         _pump(props, areas, ITA_KIT, float(p[0]), float(p[1]), yaw, 0.0,
                               shapes=(ITA_PUMPS[(j + i) % 2],))
-        q, _, _ = _nearest_on(roads, c) if len(roads) else (None, 0.0, -1)
-        end = ul if q is None or float(dnp.matmul(q - c, ul)) >= 0 else -ul
-        sign = c + end * (hl + 2.5)
-        if _clear(np.array([sign]), others, roads):
-            props.append(dict(shape=ITA_SIGN, x=float(sign[0]), y=float(sign[1]), dz=0.0, yaw=yaw % 360.0,
-                              scale=[1.0, 1.0, 1.0], collide=True))
+        if not suppress_brand_sign:
+            q, _, _ = _nearest_on(roads, c) if len(roads) else (None, 0.0, -1)
+            end = ul if q is None or float(dnp.matmul(q - c, ul)) >= 0 else -ul
+            sign = c + end * (hl + 2.5)
+            if _clear(np.array([sign]), others, roads):
+                props.append(dict(shape=ITA_SIGN, x=float(sign[0]), y=float(sign[1]), dz=0.0, yaw=yaw % 360.0,
+                                  scale=[1.0, 1.0, 1.0], collide=True))
     if not areas:
         return None
     return Site(st, props, areas, ())
@@ -1185,9 +1187,9 @@ def _under(p, canopy):
     return abs(float(dnp.matmul(d, ul))) <= hl + LANES_UNDER_M and abs(float(d[0] * ul[1] - d[1] * ul[0])) <= hw + LANES_UNDER_M
 
 
-def layout(st, blds, roads, service=(), style="default"):
+def layout(st, blds, roads, service=(), style="default", suppress_brand_sign=False):
     """The station's forecourt (_layout) with its asphalt (forecourt_pad), or None."""
-    site = _layout(st, blds, roads, service, style)
+    site = _layout(st, blds, roads, service, style, suppress_brand_sign=suppress_brand_sign)
     if site is not None:
         site.pad, site.drives = forecourt_pad(site, blds, roads, service)
     return site
@@ -1513,7 +1515,7 @@ def _off_the_sidewalk(ring, roads):
     return np.array(corners + corners[:1], np.float64)
 
 
-def _one_building_site(st, blds, roads, service=(), style="default"):
+def _one_building_site(st, blds, roads, service=(), style="default", suppress_brand_sign=False):
     """The forecourt of a station mapped as one building around its pin (_pin_building), or None: a gas station (not a
     convenience brand alone) whose name or brand says fuel (_fuel_named: not an office in the gas station category)
     and whose records are current (Station.trusted: with no mapped canopy, an old listing would put it in an office);
@@ -1536,7 +1538,7 @@ def _one_building_site(st, blds, roads, service=(), style="default"):
     shops = [s for s in shops if s[0] <= PAD_SHOP_LINK_M and not _across(c, _centre(s[2].ring), roads)]
     shop = min(shops, key=lambda s: s[:2])[2] if shops else None
     if style == "europe":
-        site = _italy_site(st, [_obox(canopy.ring)], others, roads)
+        site = _italy_site(st, [_obox(canopy.ring)], others, roads, suppress_brand_sign=suppress_brand_sign)
     elif style == "us_east":
         site = (_eca_site(st, _outline_lanes(canopy, 3, ECA_ROOF_STEP, ECA_MIN_GAP_M), others, roads)
                 or _lane_site(st, _outline_lanes(canopy), others, roads, PUMP_KIT))
@@ -1558,13 +1560,13 @@ def _station_shop(st, blds, roads):
     return shop
 
 
-def _layout(st, blds, roads, service=(), style="default"):
+def _layout(st, blds, roads, service=(), style="default", suppress_brand_sign=False):
     """The station's forecourt (_layout_core); failing that, a station mapped as one building around its pin
     (_one_building_site); failing that, a pump pair anywhere open near the pin (_wide_pair_site): each only where
     nothing before it is laid out, so no station that has a forecourt today changes."""
-    site = _layout_core(st, blds, roads, service, style)
+    site = _layout_core(st, blds, roads, service, style, suppress_brand_sign=suppress_brand_sign)
     if site is None:
-        site = _one_building_site(st, blds, roads, service, style)
+        site = _one_building_site(st, blds, roads, service, style, suppress_brand_sign=suppress_brand_sign)
     if site is None:
         shop = _station_shop(st, blds, roads) or _home_shop(st, blds, roads)
         site = _wide_pair_site(st, shop, blds, roads, ITA_KIT if style == "europe" else PUMP_KIT)
@@ -1573,7 +1575,7 @@ def _layout(st, blds, roads, service=(), style="default"):
     return site
 
 
-def _layout_core(st, blds, roads, service=(), style="default"):
+def _layout_core(st, blds, roads, service=(), style="default", suppress_brand_sign=False):
     """The station's forecourt (a Site), or None. The shop (find_shop); then, most exact first: the forecourt's mapped
     drive lanes among the service roads (find_lanes), else lanes made up under its canopy (find_canopy,
     _outline_lanes): islands between them under a roof slab (_lane_site); else a pump pair clear of roads and
@@ -1606,7 +1608,7 @@ def _layout_core(st, blds, roads, service=(), style="default"):
     if style == "europe":
         boxes = [_lanes_box(lanes)] if lanes is not None else [_obox(c.ring) for c in canopies]
         if boxes:
-            site = _italy_site(st, boxes, others, roads)
+            site = _italy_site(st, boxes, others, roads, suppress_brand_sign=suppress_brand_sign)
         elif st.confirmed:
             site = _pair_site(st, shop, blds, roads, ITA_KIT) or _pair_site(st, shop, blds, roads, ITA_KIT, at_pin=True)
         if site is not None:
@@ -1836,6 +1838,24 @@ def tile_sites(frame, tx, ty, md, elev, cuts=None, pads=None, tried=None):
         log.debug("gas stations of road tile %s_%s: %s", tx, ty, e)
         return [], frozenset()
     chargers = _with_shard(frame, md, box, chargers)
+    try:
+        import de_enhancer
+        import germany
+        de_on = de_enhancer.enabled()
+    except Exception:
+        de_on = False
+        germany = None
+
+    if de_on:
+        try:
+            from de_street_enhancer import fuel_station_de
+            de_extra = fuel_station_de.collect_de_fuel_stations(md, frame, box=box, bbox_cells=keys, reach_m=TRAVEL_REACH_M)
+            for dst in de_extra:
+                if not any(math.hypot(dst.x - s.x, dst.y - s.y) <= OSM_CONFIRM_M for s in stations):
+                    stations.append(fuel_station_de.to_gasstations([dst])[0])
+        except Exception:
+            pass
+
     sites, owned = [], []
     for st in stations:
         r = reach_of(st)
@@ -1846,9 +1866,11 @@ def tile_sites(frame, tx, ty, md, elev, cuts=None, pads=None, tried=None):
                    for k in _cells_near(frame, st.x, st.y, r)]
             rls = [c.layers.get("roads") for c in cds]
             la, lo, _ = frame.enu_to_geodetic(st.x, st.y, 0.0)
+            is_de_st = bool(de_on and germany is not None and germany.contains(float(lo), float(la))[0])
             site = layout(st, buildings_near(frame, [c.layers.get("buildings") for c in cds], st.x, st.y, r),
                           drive_lines(frame, rls, st.x, st.y, r + 50.0),
-                          service_lines(frame, rls, st.x, st.y, r), style_of(float(la), float(lo)))
+                          service_lines(frame, rls, st.x, st.y, r), style_of(float(la), float(lo)),
+                          suppress_brand_sign=is_de_st)
         except Exception as e:
             log.debug("gas station %s: %s", st.id, e)
             continue            # (an error is no report: the listing stays on the finder's map)

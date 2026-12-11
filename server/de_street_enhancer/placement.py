@@ -771,7 +771,7 @@ def encode_streets_and_furniture_mesh(
 
     lods = None
     min_visible_px = None
-    if has_furn and (furn_plan.fuel_pylons or furn_plan.bus_stops):
+    if has_furn and (furn_plan.fuel_pylons or furn_plan.bus_stops or getattr(furn_plan, "canopy_collars", ())):
         macro_mb = _MeshBuilder(mats, origin=origin)
         furniture_de.append_furniture_geometry(macro_mb, furn_plan, uv_map, macro_only=True, fuel_mat_idx=fuel_mat_idx)
         if has_park:
@@ -822,51 +822,288 @@ def build_street_signs_mesh(
     return True
 
 
+def _add_wedge_prism(
+    mb: _MeshBuilder,
+    p0: np.ndarray,
+    p1: np.ndarray,
+    p2: np.ndarray,
+    extrude: np.ndarray,
+    uv_rect: tuple[float, float, float, float],
+    mat_idx: int,
+) -> None:
+    """Append a watertight closed triangular prism swept along `extrude`."""
+    ex = np.asarray(extrude, dtype=np.float64)
+    ox, oy, oz = mb.ox, mb.oy, mb.oz
+
+    def _norm(a, b, c):
+        v = np.cross(b - a, c - a)
+        l = float(np.linalg.norm(v))
+        return (v / l) if l > 1e-9 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+
+    def _tri(a, b, c, n):
+        base = len(mb.pos)
+        nt = (float(n[0]), float(n[1]), float(n[2]))
+        for pt in (a, b, c):
+            mb.pos.append((float(pt[0]) - ox, float(pt[1]) - oy, float(pt[2]) - oz))
+            mb.norms.append(nt)
+            mb.uvs.append((0.0, 0.0))
+        mb.tris.append((base, base + 1, base + 2))
+        mb.tm.append(mat_idx)
+
+    n_front = _norm(p0, p1, p2)
+    if float(np.dot(n_front, ex)) > 0.0:
+        p1, p2 = p2, p1
+        n_front = -n_front
+    q0, q1, q2 = p0 + ex, p1 + ex, p2 + ex
+    _tri(p0, p1, p2, n_front)
+    _tri(q0, q2, q1, -n_front)
+    for a, b, qa, qb in ((p0, p1, q0, q1), (p1, p2, q1, q2), (p2, p0, q2, q0)):
+        ns = _norm(a, qa, qb)
+        mb.add_quad(a, qa, qb, b, ns, uv_rect, mat_idx)
+
+
+def _emit_shop_sign(
+    mb: _MeshBuilder,
+    t: classifier.ShopTarget,
+    uv: tuple[float, float, float, float],
+    face_mat: int,
+    axis_z: np.ndarray,
+) -> None:
+    """Emit bespoke 3D signage geometry for `ShopTarget.sign_kind`."""
+    axis_x = np.array([float(t.d_along[0]), float(t.d_along[1]), 0.0], dtype=np.float64)
+    axis_y = np.array([float(t.out_normal[0]), float(t.out_normal[1]), 0.0], dtype=np.float64)
+    z_mid = 0.5 * (t.z_bottom + t.z_top)
+    wall_xy = np.array([float(t.center_xy[0]) - axis_y[0] * 0.15, float(t.center_xy[1]) - axis_y[1] * 0.15], dtype=np.float64)
+    kind = getattr(t, "sign_kind", "fascia")
+
+    if kind == "bracket":
+        z_arm = z_mid + 0.35
+        # Wall anchor plate + projecting wrought-iron horizontal arm (~1.0 m) + stay bar
+        mb.add_box(
+            np.array([wall_xy[0] + axis_y[0] * 0.02, wall_xy[1] + axis_y[1] * 0.02, z_arm]),
+            axis_x, axis_y, axis_z, hx=0.04, hy=0.015, hz=0.36,
+            front_uv=None, back_uv=None, body_mat=0,
+        )
+        mb.add_box(
+            np.array([wall_xy[0] + axis_y[0] * 0.52, wall_xy[1] + axis_y[1] * 0.52, z_arm]),
+            axis_x, axis_y, axis_z, hx=0.03, hy=0.52, hz=0.03,
+            front_uv=None, back_uv=None, body_mat=0,
+        )
+        mb.add_box(
+            np.array([wall_xy[0] + axis_y[0] * 0.34, wall_xy[1] + axis_y[1] * 0.34, z_arm + 0.17]),
+            axis_x, axis_y, axis_z, hx=0.02, hy=0.30, hz=0.02,
+            front_uv=None, back_uv=None, body_mat=0,
+        )
+        mb.add_box(
+            np.array([wall_xy[0] + axis_y[0] * 0.04, wall_xy[1] + axis_y[1] * 0.04, z_arm + 0.24]),
+            axis_x, axis_y, axis_z, hx=0.02, hy=0.02, hz=0.14,
+            front_uv=None, back_uv=None, body_mat=0,
+        )
+        for y_drop in (0.30, 0.84):
+            mb.add_box(
+                np.array([wall_xy[0] + axis_y[0] * y_drop, wall_xy[1] + axis_y[1] * y_drop, z_arm - 0.09]),
+                axis_x, axis_y, axis_z, hx=0.015, hy=0.015, hz=0.08,
+                front_uv=None, back_uv=None, body_mat=0,
+            )
+        # Hanging double-sided tavern crest/panel perpendicular to wall
+        c_panel = np.array([wall_xy[0] + axis_y[0] * 0.58, wall_xy[1] + axis_y[1] * 0.58, z_arm - 0.42])
+        mb.add_box(
+            c_panel, axis_y, axis_x, axis_z, hx=0.42, hy=0.03, hz=0.28,
+            front_uv=uv, back_uv=uv, body_mat=0, face_mat=face_mat,
+        )
+        return
+
+    if kind == "awning":
+        aw_w = min(max(1.8, float(t.width_m)), 6.0)
+        hx = aw_w * 0.5
+        proj = 0.95
+        slope_rad = math.radians(25.0)
+        c_s = math.cos(slope_rad)
+        s_s = math.sin(slope_rad)
+        z_mount = float(t.z_bottom) + 0.25
+        # Roller cassette at wall
+        mb.add_box(
+            np.array([wall_xy[0] + axis_y[0] * 0.04, wall_xy[1] + axis_y[1] * 0.04, z_mount]),
+            axis_x, axis_y, axis_z, hx=hx + 0.03, hy=0.04, hz=0.045,
+            front_uv=None, back_uv=None, body_mat=0,
+        )
+        # Sloped canopy surface (axis_y=sloped_z so front_uv/back_uv coat top & underside)
+        sloped_y = axis_y * c_s - axis_z * s_s
+        sloped_z = axis_y * s_s + axis_z * c_s
+        c_roof = np.array([
+            wall_xy[0] + axis_y[0] * (0.5 * proj * c_s + 0.03),
+            wall_xy[1] + axis_y[1] * (0.5 * proj * c_s + 0.03),
+            z_mount - 0.5 * proj * s_s,
+        ])
+        mb.add_box(
+            c_roof, axis_x, sloped_z, -sloped_y,
+            hx=hx, hy=0.022, hz=proj * 0.5,
+            front_uv=uv, back_uv=uv, body_mat=0, face_mat=face_mat,
+        )
+        # Side metal arms + closed side valance triangular prisms
+        for sx_sign in (-1.0, 1.0):
+            arm_x = wall_xy[0] + axis_x[0] * sx_sign * (hx - 0.08) + axis_y[0] * (0.36 * proj * c_s + 0.04)
+            arm_y = wall_xy[1] + axis_x[1] * sx_sign * (hx - 0.08) + axis_y[1] * (0.36 * proj * c_s + 0.04)
+            mb.add_box(
+                np.array([arm_x, arm_y, z_mount - 0.36 * proj * s_s - 0.14]),
+                axis_x, sloped_y, sloped_z, hx=0.02, hy=proj * 0.36, hz=0.02,
+                front_uv=None, back_uv=None, body_mat=0,
+            )
+            side_off = axis_x * (sx_sign * (hx - 0.015))
+            w_top = np.array([wall_xy[0] + axis_y[0] * 0.03, wall_xy[1] + axis_y[1] * 0.03, z_mount]) + side_off
+            w_bot = np.array([wall_xy[0] + axis_y[0] * 0.03, wall_xy[1] + axis_y[1] * 0.03, z_mount - proj * s_s]) + side_off
+            f_lip = np.array([
+                wall_xy[0] + axis_y[0] * (proj * c_s + 0.03),
+                wall_xy[1] + axis_y[1] * (proj * c_s + 0.03),
+                z_mount - proj * s_s,
+            ]) + side_off
+            _add_wedge_prism(mb, w_top, w_bot, f_lip, axis_x * (-sx_sign * 0.025), (0.0, 0.0, 1.0, 1.0), 0)
+        # Crisp front valance fascia strip at z_bot - 0.15
+        c_val = np.array([
+            wall_xy[0] + axis_y[0] * (proj * c_s + 0.03),
+            wall_xy[1] + axis_y[1] * (proj * c_s + 0.03),
+            z_mount - proj * s_s - 0.085,
+        ])
+        mb.add_box(
+            c_val, axis_x, axis_y, axis_z, hx=hx, hy=0.020, hz=0.095,
+            front_uv=uv, back_uv=uv, body_mat=0, face_mat=face_mat,
+        )
+        return
+
+    if kind == "apotheke_cube":
+        # Iron wall bracket + projecting 0.62 x 0.62 x 0.14 m double-sided illuminated cube
+        mb.add_box(
+            np.array([wall_xy[0] + axis_y[0] * 0.15, wall_xy[1] + axis_y[1] * 0.15, z_mid]),
+            axis_x, axis_y, axis_z, hx=0.03, hy=0.16, hz=0.045,
+            front_uv=None, back_uv=None, body_mat=0,
+        )
+        mb.add_box(
+            np.array([wall_xy[0] + axis_y[0] * 0.56, wall_xy[1] + axis_y[1] * 0.56, z_mid]),
+            axis_y, axis_x, axis_z, hx=0.31, hy=0.07, hz=0.31,
+            front_uv=uv, back_uv=uv, body_mat=0, face_mat=face_mat,
+        )
+        return
+
+    if kind == "brass_plaque":
+        # Eye-level brushed brass 0.55 x 0.38 x 0.025 m plaque (fine LOD only, culled > 85 m)
+        z_eye = float(t.z_bottom) - 0.72
+        mb.add_box(
+            np.array([wall_xy[0] + axis_y[0] * 0.015, wall_xy[1] + axis_y[1] * 0.015, z_eye]),
+            axis_x, axis_y, axis_z, hx=0.285, hy=0.008, hz=0.20,
+            front_uv=None, back_uv=None, body_mat=0,
+        )
+        mb.add_box(
+            np.array([wall_xy[0] + axis_y[0] * 0.032, wall_xy[1] + axis_y[1] * 0.032, z_eye]),
+            axis_x, axis_y, axis_z, hx=0.275, hy=0.0125, hz=0.19,
+            front_uv=uv, back_uv=None, body_mat=0, face_mat=face_mat,
+        )
+        return
+
+    if kind == "banner":
+        # Wide industrial / retail dibond banner with slim top/bottom mounting rails
+        hx = min(7.0, max(1.8, float(t.width_m)) * 0.5)
+        hz = float(t.height_m) * 0.5
+        c_ban = np.array([wall_xy[0] + axis_y[0] * 0.08, wall_xy[1] + axis_y[1] * 0.08, z_mid])
+        mb.add_box(
+            c_ban, axis_x, axis_y, axis_z, hx=hx, hy=0.035, hz=hz,
+            front_uv=uv, back_uv=None, body_mat=0, face_mat=face_mat,
+        )
+        for rz in (-hz - 0.02, hz + 0.02):
+            mb.add_box(
+                np.array([c_ban[0], c_ban[1], z_mid + rz]),
+                axis_x, axis_y, axis_z, hx=hx + 0.04, hy=0.045, hz=0.025,
+                front_uv=None, back_uv=None, body_mat=0,
+            )
+        return
+
+    if kind == "blade":
+        # High-street projecting double-sided blade sign (0.75 m projection x 0.65 m height x 0.12 m thick)
+        for bz in (-0.22, 0.22):
+            mb.add_box(
+                np.array([wall_xy[0] + axis_y[0] * 0.06, wall_xy[1] + axis_y[1] * 0.06, z_mid + bz]),
+                axis_x, axis_y, axis_z, hx=0.03, hy=0.06, hz=0.03,
+                front_uv=None, back_uv=None, body_mat=0,
+            )
+        mb.add_box(
+            np.array([wall_xy[0] + axis_y[0] * 0.45, wall_xy[1] + axis_y[1] * 0.45, z_mid]),
+            axis_y, axis_x, axis_z, hx=0.375, hy=0.06, hz=0.325,
+            front_uv=uv, back_uv=uv, body_mat=0, face_mat=face_mat,
+        )
+        return
+
+    # Standard "fascia" lightbox
+    center = np.array([float(t.center_xy[0]), float(t.center_xy[1]), z_mid], dtype=np.float64)
+    mb.add_box(
+        center=center,
+        axis_x=axis_x,
+        axis_y=axis_y,
+        axis_z=axis_z,
+        hx=t.width_m * 0.5,
+        hy=FASCIA_THICK_M * 0.5,
+        hz=t.height_m * 0.5,
+        front_uv=uv,
+        back_uv=None,
+        body_mat=0,
+        face_mat=face_mat,
+    )
+
+
 def encode_shop_and_housenumbers_mesh(
     targets: list[classifier.ShopTarget],
     hn_targets: list[classifier.HouseNumberTarget] | None,
     atlas_mat: str,
     uv_map: dict[str, tuple[float, float, float, float]],
     hn_mat: str | None = None,
+    matte_mat: str | None = None,
+    shop_mat_by_key: dict[str, str] | None = None,
 ) -> bytes | None:
-    """Encode batched `.cdae` bytes of commercial fascias and 3D German house number plaques relative to tile origin."""
+    """Encode batched `.cdae` bytes of bespoke 3D shop signs and 3D German house number plaques."""
     if (not targets and not hn_targets) or not atlas_mat or not uv_map:
         return None
     mats = [METAL_MATERIAL, atlas_mat]
-    if hn_mat and hn_mat != atlas_mat:
-        mats.append(hn_mat)
-        hn_face_mat = 2
-    else:
-        hn_face_mat = 1
+    mat_idx_map = {METAL_MATERIAL: 0, atlas_mat: 1}
+
+    def _mat_index(name: str | None, default_idx: int) -> int:
+        if not name:
+            return default_idx
+        idx = mat_idx_map.get(name)
+        if idx is None:
+            idx = len(mats)
+            mats.append(name)
+            mat_idx_map[name] = idx
+        return idx
+
+    hn_face_mat = _mat_index(hn_mat, 1)
+    matte_face_mat = _mat_index(matte_mat, 1)
+
     mb = _MeshBuilder(mats, origin=(0.0, 0.0, 0.0))
     axis_z = np.array([0.0, 0.0, 1.0], dtype=np.float64)
 
+    def _shop_mat_for(t: classifier.ShopTarget, key: str) -> int:
+        if shop_mat_by_key and key in shop_mat_by_key:
+            return _mat_index(shop_mat_by_key[key], 1)
+        if not getattr(t, "illuminated", True) and matte_mat:
+            return matte_face_mat
+        return 1
+
     missing_shop = 0
+    macro_targets: list[tuple[classifier.ShopTarget, tuple[float, float, float, float], int]] = []
+    has_fine_shop = False
     for t in targets or ():
         key = f"shop|{t.spec_brand.key}|{t.label}"
         uv = uv_map.get(key)
         if uv is None:
             missing_shop += 1
             continue
-        axis_x = np.array([float(t.d_along[0]), float(t.d_along[1]), 0.0], dtype=np.float64)
-        axis_y = np.array([float(t.out_normal[0]), float(t.out_normal[1]), 0.0], dtype=np.float64)
-        z_mid = 0.5 * (t.z_bottom + t.z_top)
-        center = np.array([float(t.center_xy[0]), float(t.center_xy[1]), z_mid], dtype=np.float64)
-        mb.add_box(
-            center=center,
-            axis_x=axis_x,
-            axis_y=axis_y,
-            axis_z=axis_z,
-            hx=t.width_m * 0.5,
-            hy=FASCIA_THICK_M * 0.5,
-            hz=t.height_m * 0.5,
-            front_uv=uv,
-            back_uv=None,
-            body_mat=0,
-            face_mat=1,
-        )
+        fmat = _shop_mat_for(t, key)
+        _emit_shop_sign(mb, t, uv, fmat, axis_z)
+        if getattr(t, "sign_kind", "fascia") == "brass_plaque":
+            has_fine_shop = True
+        else:
+            macro_targets.append((t, uv, fmat))
 
     missing_hn = 0
+    emitted_hn = 0
     for hn in hn_targets or ():
         uv = uv_map.get(f"hn|{hn.number}")
         if uv is None:
@@ -888,6 +1125,7 @@ def encode_shop_and_housenumbers_mesh(
             body_mat=0,
             face_mat=hn_face_mat,
         )
+        emitted_hn += 1
 
     if missing_shop > 0 or missing_hn > 0:
         log.warning(
@@ -898,38 +1136,20 @@ def encode_shop_and_housenumbers_mesh(
     if mb.empty():
         return None
 
-    # Coarse LOD keeps illuminated shop fascias visible down the block while culling sub-meter
-    # house-number plaques beyond ~85 m.
+    # Coarse LOD keeps shop fascias/signs visible down the block while culling sub-meter
+    # brass plaques & house-number plaques beyond ~85 m.
     lods = None
     min_visible_px = None
-    if targets and hn_targets:
+    has_fine = has_fine_shop or emitted_hn > 0
+    if macro_targets and has_fine:
         macro_mb = _MeshBuilder(mats, origin=(0.0, 0.0, 0.0))
-        for t in targets:
-            uv = uv_map.get(f"shop|{t.spec_brand.key}|{t.label}")
-            if uv is None:
-                continue
-            axis_x = np.array([float(t.d_along[0]), float(t.d_along[1]), 0.0], dtype=np.float64)
-            axis_y = np.array([float(t.out_normal[0]), float(t.out_normal[1]), 0.0], dtype=np.float64)
-            z_mid = 0.5 * (t.z_bottom + t.z_top)
-            center = np.array([float(t.center_xy[0]), float(t.center_xy[1]), z_mid], dtype=np.float64)
-            macro_mb.add_box(
-                center=center,
-                axis_x=axis_x,
-                axis_y=axis_y,
-                axis_z=axis_z,
-                hx=t.width_m * 0.5,
-                hy=FASCIA_THICK_M * 0.5,
-                hz=t.height_m * 0.5,
-                front_uv=uv,
-                back_uv=None,
-                body_mat=0,
-                face_mat=1,
-            )
+        for t, uv, fmat in macro_targets:
+            _emit_shop_sign(macro_mb, t, uv, fmat, axis_z)
         if not macro_mb.empty() and len(macro_mb.tris) < len(mb.tris):
             r_macro = macro_mb.bounding_radius()
             lod_px = max(260.0, min(9000.0, 3500.0 * r_macro / 85.0))
             lods = [(lod_px, macro_mb._lod_dict())]
-    elif not targets and hn_targets:
+    elif not macro_targets and has_fine:
         r_all = mb.bounding_radius()
         min_visible_px = max(40.0, min(4500.0, 3500.0 * r_all / 85.0))
 
@@ -940,9 +1160,14 @@ def encode_shop_fascias_mesh(
     targets: list[classifier.ShopTarget],
     atlas_mat: str,
     uv_map: dict[str, tuple[float, float, float, float]],
+    matte_mat: str | None = None,
+    shop_mat_by_key: dict[str, str] | None = None,
 ) -> bytes | None:
     """Encode batched `.cdae` bytes of illuminated commercial fascias relative to tile origin."""
-    return encode_shop_and_housenumbers_mesh(targets, None, atlas_mat, uv_map)
+    return encode_shop_and_housenumbers_mesh(
+        targets, None, atlas_mat, uv_map,
+        matte_mat=matte_mat, shop_mat_by_key=shop_mat_by_key,
+    )
 
 
 def build_shop_fascias_mesh(
