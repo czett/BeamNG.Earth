@@ -140,7 +140,7 @@ M.ONE_SPELLING = { door = true, hydrant = true, bin = true, bench = true, busshe
   rrcross = true, rrcross_eu = true, rrflash = true, rrflash_eu = true, rrgate = true, rrgate_eu = true,
   rrgate_eu_l = true, rrgate_l = true, rrbuffer = true, rrwalk = true, catmast = true, catmast_eu = true, catpost = true, catpost_eu = true, sub_breaker = true, sub_fence = true, sub_mast = true, sub_support = true,
   sub_transformer = true, wallsign_lemon = true, wallsign_logistics = true, wallsign_rentabox = true,
-  wallsign_turboburger = true, rooftank = true }
+  wallsign_turboburger = true, rooftank = true, de_telecom_mast = true }
 
 local ECA = '/levels/east_coast_usa/art/shapes/'
 local WCA = '/levels/west_coast_usa/art/shapes/'
@@ -491,6 +491,8 @@ end
 -- (server worldprops.py).
 -- The height is the mesh's vertical size, so a row of that height is the model at 1:1.
 M.CATALOG.celltower = { { JV .. 'misc/celltower', 28.93 } }
+M.CATALOG.de_telecom_mast = { { JV .. 'misc/celltower', 28.93 } }
+M.GROUP_MAX_M.de_telecom_mast = 2000
 M.CATALOG.watertower = { { WCA .. 'objects/industrial_watertower', 26.16 } }
 M.CATALOG.container = {
   { WCA .. 'objects/s_containers_20_white', 2.59 }, { WCA .. 'objects/s_containers_20_brown', 2.59 },
@@ -643,7 +645,7 @@ M.SKYLINE_GROUPS = {
 function M.isMicroPropGroup(g)
   if not g then return false end
   if M.MICRO_PROP_GROUPS[g] then return true end
-  if g == 'de_radar' or g == 'de_hop_pole' or g == 'de_stream_bridge' then return false end
+  if g == 'de_radar' or g == 'de_hop_pole' or g == 'de_stream_bridge' or g == 'de_telecom_mast' then return false end
   return g:sub(1, 10) == 'eu_marker_' or g:sub(1, 11) == 'eu_chevron_'
     or g:sub(1, 9) == 'fr_fence_' or g:sub(1, 8) == 'de_fence'
     or g:sub(1, 5) == 'speed' or g:sub(1, 3) == 'se_'

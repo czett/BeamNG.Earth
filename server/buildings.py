@@ -32,6 +32,7 @@ import ships
 import staging
 import francehouses
 import de_enhancer
+import landmark_mesh
 
 FLOOR_M = 3.0               # m per storey (residential)
 GROUND_FLOOR_SHOP_M = 4.2   # m, a shop's ground floor
@@ -795,7 +796,9 @@ GLASS_FLOORS = (20, 40)     # towers from 20 floors: glass, but for OLD_TOWER_GL
 OLD_TOWER_GLASS = 0.65      # ... (Midtown's pre-war skyscrapers are stone)
 MIDRISE_GLASS_OFFICE = 0.45 # offices / hotels of 7+ floors: this share glass (modern), the rest masonry
 TOWER_SHOP_FLOORS = 6       # a building this tall in a dense core: a shop / lobby ground floor whatever its class
-SHOP_CLASSES = {"retail", "commercial", "supermarket", "kiosk", "office", "hotel", "civic", "restaurant"}
+SHOP_CLASSES = {"retail", "commercial", "supermarket", "kiosk", "office", "hotel", "restaurant"}
+CIVIC_CLASSES = {"civic", "townhall", "town_hall", "rathaus", "public", "government", "courthouse",
+                 "fire_station", "train_station", "hospital", "school", "university", "castle", "palace", "ruins"}
 HOUSE_CLASSES = {"house", "detached", "semidetached_house", "bungalow", "residential", "farm", "static_caravan",
                  "cabin", "dormitory"}
 ROW_CLASSES = {"terrace"}
@@ -867,7 +870,8 @@ class Spec:
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "ship", "fr_house", "across", "hi",
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "name", "box_fill",
                  "de_eaves", "de_in", "de_hn", "de_fachwerk", "de_alpine", "de_brick_gables",
-                 "de_fire_station", "de_fascia_label", "de_bell_tower", "de_clerestory")
+                 "de_fire_station", "de_fascia_label", "de_bell_tower", "de_clerestory",
+                 "lm_kind", "lm_meta", "interior_subtype")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -1127,18 +1131,22 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     # a round tank or silo (OSM's storage tanks, silos, gasometers, digesters are mapped as circles): painted steel or
     # plain concrete with a shallow dome, not a shed in siding with a gable over a circle (the user, 2026-11-10:
     # "smarter procedural generation to make them more realistic")
-    if cls in TANK_CLASSES and len(ring) >= 8 and not (attrs.get("roof_shape") or "") and area <= TANK_MAX_M2 \
-            and circularity(ring) >= TANK_ROUND:
+    if cls in TANK_CLASSES and len(ring) >= 8 and (not (attrs.get("roof_shape") or "") or (
+            cls in ("silo", "grain_silo") and str(attrs.get("roof_shape") or "").lower() in ("conical", "pyramidal"))) \
+            and area <= TANK_MAX_M2 and circularity(ring) >= TANK_ROUND:
         diam = 2.0 * math.sqrt(area / math.pi)
         silo = cls in ("silo", "grain_silo")
         if h is None or not np.isfinite(h) or h <= 0:
             h = float(np.clip((TANK_SILO_H if silo else TANK_H) * diam, 4.0, 45.0 if silo else 25.0))
         rise = min((TANK_SILO_RISE if silo else TANK_RISE) * diam, 0.4 * h)
         look = f"{PANEL}|0" if silo else custom_look(METALWALL, TANK_PAINTS[int(_hash01(seed, "tank") * len(TANK_PAINTS))])
-        return Spec(ring=ring, floors=1, floor_h=max(h - rise, 1.0), height=max(h - rise, 1.0), roof="dome",
-                    roof_mat=look, facade=look, band=None, shop=False, plain=True, seed=seed, min_h=0.0, wall=None,
-                    windows=False, steeple=False, porch=False, cls="tank", deck=False,
-                    pitch=math.degrees(dmath.atan2(rise, max(diam / 2, 0.1))))
+        sp_tank = Spec(ring=ring, floors=1, floor_h=max(h - rise, 1.0), height=max(h - rise, 1.0), roof="dome",
+                       roof_mat=look, facade=look, band=None, shop=False, plain=True, seed=seed, min_h=0.0, wall=None,
+                       windows=False, steeple=False, porch=False, cls="tank", deck=False,
+                       pitch=math.degrees(dmath.atan2(rise, max(diam / 2, 0.1))))
+        if silo:
+            sp_tank.lm_kind, sp_tank.lm_meta = landmark_mesh.classify_landmark(sp_tank, attrs, lat=lat, lon=lon)
+        return sp_tank
     if cls in GREENHOUSE_CLASSES and not attrs.get("building_part"):
         small = area <= GREENHOUSE_SMALL_M2
         if h is None or not np.isfinite(h) or h <= 0:
@@ -1156,10 +1164,12 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                     break
                 x -= share
         look = custom_look(GLASSHOUSE, tint)
-        return Spec(ring=ring, floors=1, floor_h=h, height=h, roof="gabled" if small and hw <= 6.0 else "flat",
-                    roof_mat=look, facade=look, band=None, shop=False, plain=True, seed=seed, min_h=0.0, wall=None,
-                    windows=False, steeple=False, porch=False, cls="greenhouse", deck=False,
-                    pitch=GREENHOUSE_PITCH if small else None)
+        sp_gh = Spec(ring=ring, floors=1, floor_h=h, height=h, roof="gabled" if small and hw <= 6.0 else "flat",
+                     roof_mat=look, facade=look, band=None, shop=False, plain=True, seed=seed, min_h=0.0, wall=None,
+                     windows=False, steeple=False, porch=False, cls="greenhouse", deck=False,
+                     pitch=GREENHOUSE_PITCH if small else None)
+        sp_gh.lm_kind, sp_gh.lm_meta = landmark_mesh.classify_landmark(sp_gh, attrs, lat=lat, lon=lon)
+        return sp_gh
     # a mast or a spire's shaft: a very slender part or building of steel (One World Trade Center's 5 x 5 m, 121 m mast
     # was siding with 14 storeys of windows): plain steel, no windows, its mapped roof kept (mapped_pitch: a spire)
     # (not a slender part the map gives a sloped roof: a tower's crown fins, Manhattan's 133 mapped skillions drawn as
@@ -1285,11 +1295,16 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     if roof_given in ("gabled", "hipped", "flat", "pyramidal", "half-hipped", "mansard", "gambrel", "skillion"):
         roof = roof_given
     elif roof_given in DOME_ROOFS:
-        roof = roof_given
+        if church and roof_given == "onion" and len(ring) < 12 and circularity(ring) < TANK_ROUND:
+            roof = "gabled"
+        else:
+            roof = roof_given
     elif roof_given == "saltbox":
         roof = "gambrel" if hl > 1.3 * hw else "mansard"
     elif roof_given == "round":
         roof = "round"                              # (a barrel vault: hangars, halls; was drawn gabled)
+    elif roof_given == "sawtooth":
+        roof = "sawtooth"
     elif is_sports_hall:
         roof = "flat" if seed < 0.65 else "skillion"
     elif is_school:
@@ -1707,7 +1722,12 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     if skel:
         spec.pitch = skel_pitch
     spec = francehouses.adapt(spec, attrs, lat, lon)
-    return de_enhancer.adapt_building(spec, attrs, lat, lon)
+    spec = de_enhancer.adapt_building(spec, attrs, lat, lon)
+    if not spec.fr_house and spec.cls not in (landmarks.LANDMARK, "ship", "pier", "toll_booth", "mast") \
+            and spec.cls not in BRIDGE_CLASSES and not spec.deck \
+            and not (spec.cls in CANOPY_CLASSES and (spec.min_h or 0.0) <= 0.5):
+        spec.lm_kind, spec.lm_meta = landmark_mesh.classify_landmark(spec, attrs, lat=lat, lon=lon)
+    return spec
 
 
 _USE_NATIVE_BLDMESH = hasattr(fast, "_ef") and fast._ef is not None and hasattr(fast._ef, "BldMesh")
@@ -1822,33 +1842,6 @@ class _PyMesh:
         P, UV, C, T, M = (b[0].copy() if len(blocks) == 1 else np.concatenate(b) for b in zip(*blocks))
         return P, UV, T, M, C
 
-
-if _USE_NATIVE_BLDMESH:
-    class Mesh(fast._ef.BldMesh):
-        """Native Rust `earthfast.BldMesh` with `_OWN_UV_SCALE` applied in `arrays()`."""
-
-        def arrays(self):
-            return self.arrays_scaled(_OWN_UV_SCALE)
-else:
-    Mesh = _PyMesh
-
-
-def _interior_subtype(spec):
-    """Map building class/usage to 3-bit interior subtype (0..7) for HLSL Interior Mapping."""
-    cls = str(getattr(spec, "cls", "") or "").lower()
-    fac = str(getattr(spec, "facade", "") or "")
-    if getattr(spec, "shop", False) or cls in ("retail", "commercial", "supermarket", "shop"):
-        return 1
-    if fac.startswith(OFFICE) or cls in ("office", "offices"):
-        return 2
-    if cls in ("industrial", "warehouse", "factory", "hangar", "garage", "garages"):
-        return 3
-    if cls in ("apartments", "residential"):
-        return 4
-    if cls in ("hotel", "hospital", "school", "university", "public", "civic"):
-        return 5
-    return 0
-
     def set_raw_arrays(self, P, UV, T, M, C):
         self._P, self._UV, self._C, self._T, self._M = [], [], [], [], []
         self._blocks = [(P, UV, C, T, M)] if len(P) or len(T) else []
@@ -1887,6 +1880,9 @@ else:
 
 def _interior_subtype(spec):
     """Map building class/usage to 3-bit interior subtype (0..7) for HLSL Interior Mapping."""
+    sub = getattr(spec, "interior_subtype", None)
+    if sub is not None:
+        return int(sub)
     cls = str(getattr(spec, "cls", "") or "").lower()
     fac = str(getattr(spec, "facade", "") or "")
     if getattr(spec, "shop", False) or cls in ("retail", "commercial", "supermarket", "shop"):
@@ -2384,12 +2380,8 @@ STEEPLE_TOP_MAX_HW = 3.5        # m: a spire's half width at most (St. Nicholas 
 
 
 def _steeple_kind(style, lat=None, lon=None, attrs=None):
-    """Select steeple form: Bavarian/Alpine Zwiebelturm ('onion') for Bavaria/Alps (lat < 48.2), else STEEPLE_KIND."""
-    if style.name == "alpine" or (
-        style.name == "europe_north" and lat is not None and float(lat) < ZWIEBEL_MAX_LAT
-    ):
-        return "onion"
-    return STEEPLE_KIND.get(style.name, "spire")
+    """Select steeple form: roof:shape -> denomination -> Bavarian/Alpine/regional boundary."""
+    return landmark_mesh.resolve_church_steeple(style, lat, lon, attrs)
 
 
 def steeple_top(kind, rise):
@@ -3003,8 +2995,9 @@ def _slope_floors(m, spec, walls, z_eave, fac):
 
 # the roof shapes as Overture spells some (OSM's spellings kept)
 ROOF_ALIASES = {"half_hipped": "half-hipped", "halfhipped": "half-hipped", "double_saltbox": "saltbox",
-                "quadruple_saltbox": "saltbox", "lean_to": "skillion", "monopitch": "skillion", "pitched": "gabled",
-                "side_hipped": "hipped"}
+                "quadruple_saltbox": "saltbox", "lean_to": "skillion", "monopitch": "skillion", "shed": "skillion",
+                "pitched": "gabled", "side_hipped": "hipped", "conical": "pyramidal", "sawtooth": "sawtooth",
+                "round": "round"}
 MAPPED_PITCH = (8.0, 62.0)      # degrees: a mapped roof height's pitch kept in this range (slips: 30 m roofs)
 # ... but a pyramidal roof on a small footprint rising several times its half span is a spire (One World Trade
 # Center's mast: a 5 x 5 m part, roof:height 80 m, drawn 5 m tall at 62 degrees; mapped church steeples): its own
@@ -3697,6 +3690,13 @@ def build(specs_and_ground, lite=False, de_detail=None):
         if spec.cls in CANOPY_CLASSES and not spec.deck and (spec.min_h or 0.0) <= 0.5:
             _canopy(m, spec, gmin, gmax, mat_idx[spec.roof_mat], mat_idx[spec.facade], lite)
             continue
+        if getattr(spec, "lm_kind", None):
+            v_start = m.n
+            landmark_mesh.draw(m, spec, gmin, gmax, mat_idx, lite=lite)
+            if _USE_NATIVE_BLDMESH and isinstance(m, fast._ef.BldMesh) and hasattr(fast._ef, "stamp_bld_vcol_alpha"):
+                b_seed = float(spec.seed) if isinstance(spec.seed, float) else 0.0
+                fast._ef.stamp_bld_vcol_alpha(m, v_start, m.n, _interior_subtype(spec), b_seed)
+            continue
         ring = drawn_ring(spec)
         mh = spec.min_h or 0.0
         if spec.deck and not lite and _parking_deck(m, spec, gmin, gmax, mat_idx):
@@ -3803,7 +3803,8 @@ def collision_mesh(specs_and_ground):
             _parking_deck(m, spec, gmin, gmax, _Looks(spec.seed))
             continue
         ring = np.asarray(spec.ring, np.float64)
-        if spec.roof != "flat" and spec.roof not in DOME_ROOFS and not getattr(spec, "hf", False):
+        if spec.roof != "flat" and spec.roof not in DOME_ROOFS and not getattr(spec, "hf", False) \
+                and getattr(spec, "lm_kind", None) != "silo":
             # (a dome's drum: its own round outline, as drawn; a heightfield roof's walls: the outline)
             c, u, hl, hw = oriented_box(ring)
             v = np.array([-u[1], u[0]])
@@ -4035,9 +4036,31 @@ def industrial_rings(frame, land_layers, x0, y0, margin=50.0, size=256.0):
     return out
 
 
+def _circle_12gon(cx, cy, radius, sides=12):
+    """Counter-clockwise closed 12-gon ring around (cx, cy) with radius m."""
+    a = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False)
+    pts = np.column_stack((cx + radius * np.cos(a), cy + radius * np.sin(a)))
+    return np.vstack([pts, pts[:1]])
+
+
+TOWER_INFRA = {"tower", "bell_tower", "clock_tower", "watchtower", "observation_tower", "lighthouse", "campanile",
+               "minaret", "pagoda"}
+TOWER_TYPES_KEEP = {"bell_tower", "clock", "observation", "defensive", "watchtower", "minaret", "pagoda"}
+TOWER_SKIP = {"power_tower", "communication_tower", "mobile_phone_tower", "water_tower", "radar", "street_lamp",
+              "utility_pole", "pylon"}
+
+
+def _parse_height_val(val):
+    try:
+        hv = float(str(val).replace("m", "").strip())
+    except (TypeError, ValueError):
+        return None
+    return hv if 1.0 <= hv <= 200.0 and math.isfinite(hv) else None
+
+
 def tank_rings(frame, infra_layers, x0, y0, margin=0.0, size=256.0):
     """[(ring (k, 2) relative to (x0, y0), attrs {class, height?})] of the mapped tanks and silos (TANK_INFRA) whose
-    outline reaches the tile."""
+    outline reaches the tile, including 12-gon synthesis for point silos (`man_made=silo` / `building=silo`)."""
     import json
     out, seen = [], set()
     for f in infra_layers:
@@ -4045,40 +4068,157 @@ def tank_rings(frame, infra_layers, x0, y0, margin=0.0, size=256.0):
             continue
         a = f.attrs
         cls, tags = a.get("class"), a.get("tags")
-        if cls is None:
-            continue
-        cs = cls.astype(str)
-        for i in np.flatnonzero(np.isin(cs, list(TANK_INFRA)) & (f.kind == 3)):
-            fid = f.ids[i]
+        cs = cls.astype(str) if cls is not None else np.array([""] * len(f.kind))
+        for i in range(len(f.kind)):
+            k_geom = int(f.kind[i])
+            c_str = str(cs[i])
+            td = {}
+            if tags is not None and tags[i]:
+                try:
+                    parsed = json.loads(str(tags[i]))
+                    if isinstance(parsed, dict):
+                        td = parsed
+                except ValueError:
+                    td = {}
+            is_point_silo = k_geom == 1 and (
+                c_str in ("silo", "grain_silo")
+                or str(td.get("man_made") or "").lower() == "silo"
+                or str(td.get("building") or "").lower() == "silo"
+            )
+            if not is_point_silo and not (k_geom == 3 and c_str in TANK_INFRA):
+                continue
+            fid = f.ids[i] if getattr(f, "ids", None) is not None else (id(f), i)
             if fid in seen:
                 continue
             seen.add(fid)
-            at = {"class": TANK_INFRA[cs[i]]}
+            at = {"class": "silo" if is_point_silo else TANK_INFRA[c_str]}
+            if td:
+                if str(td.get("man_made") or "").lower() == "silo" or td.get("silo") or str(td.get("building") or "").lower() == "silo":
+                    at["class"] = "silo"
+                for key in ("height", "est_height"):
+                    hv = _parse_height_val(td.get(key))
+                    if hv is not None and hv <= 120.0:
+                        at["height"] = hv
+                        break
+            if at.get("height") is None and a.get("height") is not None:
+                hv = _parse_height_val(a["height"][i])
+                if hv is not None and hv <= 120.0:
+                    at["height"] = hv
+            if is_point_silo:
+                rad = 4.0
+                for dkey in ("diameter", "width"):
+                    dv = _parse_height_val(td.get(dkey))
+                    if dv is not None and 2.0 <= dv <= 24.0:
+                        rad = dv * 0.5
+                        break
+                at["_point_silo"] = True
+                for part in f.parts(i):
+                    if not part or len(part[0]) == 0:
+                        continue
+                    e, n = mapgeom.enu_xy(f, frame, np.asarray(part[0], np.float64)[:1])
+                    px, py = float(e[0] - x0), float(n[0] - y0)
+                    if px + rad < -margin or px - rad > size + margin or py + rad < -margin or py - rad > size + margin:
+                        continue
+                    out.append((_circle_12gon(px, py, rad, sides=12), at))
+                    break
+            else:
+                for part in f.parts(i):
+                    if not part or len(part[0]) < 8:
+                        continue
+                    e, n = mapgeom.enu_xy(f, frame, part[0])
+                    xy = np.stack([e - x0, n - y0], 1)
+                    if xy[:, 0].max() < -margin or xy[:, 0].min() > size + margin or xy[:, 1].max() < -margin \
+                            or xy[:, 1].min() > size + margin:
+                        continue
+                    out.append((xy, at))
+    return out
+
+
+def tower_rings(frame, infra_layers, x0, y0, margin=0.0, size=256.0):
+    """[(ring (k, 2) relative to (x0, y0), attrs)] of architectural/bell/clock/observation towers in `infrastructure`,
+    including 12-gon synthesis for point towers (`man_made=tower` / `tower:type=*`)."""
+    import json
+    out, seen = [], set()
+    for f in infra_layers:
+        if f is None or len(f.kind) == 0:
+            continue
+        a = f.attrs
+        cls, tags = a.get("class"), a.get("tags")
+        cs = cls.astype(str) if cls is not None else np.array([""] * len(f.kind))
+        for i in range(len(f.kind)):
+            k_geom = int(f.kind[i])
+            if k_geom not in (1, 3):
+                continue
+            c_str = str(cs[i]).lower()
+            if c_str in TOWER_SKIP:
+                continue
+            td = {}
             if tags is not None and tags[i]:
                 try:
-                    td = json.loads(str(tags[i]))
+                    parsed = json.loads(str(tags[i]))
+                    if isinstance(parsed, dict):
+                        td = parsed
                 except ValueError:
                     td = {}
-                if isinstance(td, dict):
-                    if td.get("man_made") == "silo" or td.get("silo"):
-                        at["class"] = "silo"
-                    for key in ("height", "est_height"):
-                        try:
-                            hv = float(str(td.get(key, "")).replace("m", "").strip())
-                        except ValueError:
-                            continue
-                        if 1.0 <= hv <= 120.0:
-                            at["height"] = hv
-                            break
-            for part in f.parts(i):
-                if not part or len(part[0]) < 8:
-                    continue
-                e, n = mapgeom.enu_xy(f, frame, part[0])
-                xy = np.stack([e - x0, n - y0], 1)
-                if xy[:, 0].max() < -margin or xy[:, 0].min() > size + margin or xy[:, 1].max() < -margin \
-                        or xy[:, 1].min() > size + margin:
-                    continue
-                out.append((xy, at))
+            mm = str(td.get("man_made") or "").lower()
+            tt = str(td.get("tower:type") or (a["tower:type"][i] if a.get("tower:type") is not None else "") or "").lower()
+            if tt in ("communication", "lighting", "cooling", "radar") or str(td.get("power") or "").lower() in ("tower", "pole"):
+                continue
+            is_tower = (c_str in TOWER_INFRA) or (mm == "tower") or (tt in TOWER_TYPES_KEEP)
+            if not is_tower:
+                continue
+            fid = f.ids[i] if getattr(f, "ids", None) is not None else (id(f), i)
+            if fid in seen:
+                continue
+            seen.add(fid)
+            at = {"class": c_str if c_str in TOWER_INFRA else "tower"}
+            for ak in ("denomination", "historic", "tower:type", "roof_shape", "roof_material", "facade_material",
+                       "facade_color", "roof_color", "name"):
+                v = a[ak][i] if ak in a and a[ak][i] is not None else td.get(ak)
+                if v is not None and str(v) not in ("", "nan", "None"):
+                    at[ak] = v
+            if td.get("tower:type") and not at.get("tower:type"):
+                at["tower:type"] = td["tower:type"]
+            if td.get("roof:shape") and not at.get("roof_shape"):
+                at["roof_shape"] = td["roof:shape"]
+            if td:
+                at["tags"] = td
+            for hkey in ("height", "est_height"):
+                hv = _parse_height_val(td.get(hkey))
+                if hv is not None:
+                    at["height"] = hv
+                    break
+            if at.get("height") is None and a.get("height") is not None:
+                hv = _parse_height_val(a["height"][i])
+                if hv is not None:
+                    at["height"] = hv
+            if k_geom == 1:
+                rad = 2.8
+                for dkey in ("diameter", "width"):
+                    dv = _parse_height_val(td.get(dkey))
+                    if dv is not None and 1.5 <= dv <= 20.0:
+                        rad = dv * 0.5
+                        break
+                at["_point_tower"] = True
+                for part in f.parts(i):
+                    if not part or len(part[0]) == 0:
+                        continue
+                    e, n = mapgeom.enu_xy(f, frame, np.asarray(part[0], np.float64)[:1])
+                    px, py = float(e[0] - x0), float(n[0] - y0)
+                    if px + rad < -margin or px - rad > size + margin or py + rad < -margin or py - rad > size + margin:
+                        continue
+                    out.append((_circle_12gon(px, py, rad, sides=12), at))
+                    break
+            else:
+                for part in f.parts(i):
+                    if not part or len(part[0]) < 4:
+                        continue
+                    e, n = mapgeom.enu_xy(f, frame, part[0])
+                    xy = np.stack([e - x0, n - y0], 1)
+                    if xy[:, 0].max() < -margin or xy[:, 0].min() > size + margin or xy[:, 1].max() < -margin \
+                            or xy[:, 1].min() > size + margin:
+                        continue
+                    out.append((xy, at))
     return out
 
 
@@ -5521,8 +5661,41 @@ def _tank_items(frame, x0, y0, x1, y1, elev, tanks, used, own=None):
             continue
         up = np.asarray(frame.geodetic_to_enu(la, lo, g)[2], np.float64)
         spec = plan(r, dict(at), 0, float(la.mean()), float(lo.mean()))
-        if spec.cls != "tank":          # (not round: a tank of another shape is left to the map's buildings)
+        if spec.cls != "tank" and getattr(spec, "lm_kind", None) != "silo":
             continue
+        spec.min_h = 0.0
+        spec.gring = up
+        out.append((spec, float(up.min()), float(up.max())))
+    return out
+
+
+def _tower_items(frame, x0, y0, x1, y1, elev, towers, used, own=None):
+    """[(Spec, gmin, gmax)] of standalone mapped/synthesized towers (tower_rings) no building stands over."""
+    out = []
+    for t_, (ring, at) in enumerate(towers):
+        if t_ in used:
+            continue
+        r = clean_ring(np.asarray(ring, np.float64)[:, :2])
+        if r is None or abs(_area2(r)) / 2 < 2.0:
+            continue
+        c = r.mean(0) + [x0, y0]
+        mine = bool(np.asarray(own.owns(np.array([c[0]]), np.array([c[1]])), bool)[0]) if own is not None \
+            else (x0 <= c[0] < x1 and y0 <= c[1] < y1)
+        if not mine:
+            continue
+        la, lo, _ = frame.enu_to_geodetic(r[:, 0] + x0, r[:, 1] + y0, np.zeros(len(r)))
+        la, lo = np.asarray(la, np.float64), np.asarray(lo, np.float64)
+        g = np.asarray(elev(la, lo), np.float64)
+        if not np.isfinite(g).all():
+            continue
+        up = np.asarray(frame.geodetic_to_enu(la, lo, g)[2], np.float64)
+        at_t = dict(at)
+        if at_t.get("height") is None:
+            at_t["height"] = 18.0
+        spec = plan(r, at_t, 0, float(la.mean()), float(lo.mean()))
+        if not getattr(spec, "lm_kind", None):
+            spec.lm_kind = "tower"
+            spec.lm_meta = {"tower_type": at_t.get("tower:type") or "tower"}
         spec.min_h = 0.0
         spec.gring = up
         out.append((spec, float(up.min()), float(up.max())))
@@ -5564,12 +5737,27 @@ def _small_rows(f, frame, a, min_size):
     return ok & (h < SMALL_MARGIN * min_size[0]) & (area < SMALL_MARGIN * min_size[1])
 
 
+def _is_religious_or_civic(at):
+    cls = str(at.get("class") or "").lower()
+    bld_t = str(at.get("building") or "").lower()
+    am = str(at.get("amenity") or "").lower()
+    hist = str(at.get("historic") or "").lower()
+    return (
+        cls in CHURCH_CLASSES
+        or cls in CIVIC_CLASSES
+        or bld_t in CHURCH_CLASSES
+        or bld_t in CIVIC_CLASSES
+        or am in ("place_of_worship", "townhall", "fire_station", "hospital", "school", "university")
+        or hist in ("castle", "palace", "ruins", "church", "cathedral", "chapel")
+    )
+
+
 def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=(), west_town=False, roads_xy=None,
                    tunnels_xy=None, garages_xy=None, supports=None, bridges_xy=None, water_xy=None, decks=None,
                    ml_roads_xy=None, ways_xy=None, skip=frozenset(), min_size=None, own=None, house_land_layers=(),
                    passage_xy=None, rails_xy=None, roofs=None, photo=None, bag3d=None, tanks=None,
                    industrial=None, parts_min_top=None, nyc=None, carriageways=None, clear_stats=None, years=None,
-                   colours=None):
+                   colours=None, towers=None, landmark_parts_min_top=None):
     """[(Spec, gmin, gmax)] of the buildings whose footprint centroid is in the tile [x0, x1) x [y0, y1) (own: the
     tile's box when it says which points are its own, roads.box_owns: a geotile's)
     (anchor frame), rings relative to (x0, y0). layers: mapgeom.Features of buildings (one per map cell; a
@@ -5613,6 +5801,10 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             cx_, cy_ = f.outer_centres(frame)
             m = CENTRE_PREFILTER_M
             near_ = (cx_ >= x0 - m) & (cx_ < x1 + m) & (cy_ >= y0 - m) & (cy_ < y1 + m)
+            pt_mask_ = (np.asarray(f.kind) == mapgeom.POINT)
+            if pt_mask_.any():
+                bb_pt = f.boxes(frame)
+                near_ |= pt_mask_ & (bb_pt[:, 2] >= x0 - m) & (bb_pt[:, 0] < x1 + m) & (bb_pt[:, 3] >= y0 - m) & (bb_pt[:, 1] < y1 + m)
             if min_size is None:                # ... and the long ones reaching into it (its pieces: ground_pieces)
                 bb_ = f.boxes(frame)
                 pm = PIECE_LEN_M
@@ -5640,9 +5832,38 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
             if not parts or not parts[0]:
                 continue
             outer = np.asarray(parts[0][0], np.float64)
+            pt_synth_flags = {}
             if len(outer) < 4:
-                continue
-            e, n = mapgeom.enu_xy(f, frame, outer)
+                if int(f.kind[i]) == 1 and len(outer) >= 1:
+                    c_pt = str(a["class"][i] or "").lower() if a.get("class") is not None else ""
+                    td_pt = _parse_tags_dict(a["tags"][i] if a.get("tags") is not None else None)
+                    mm_pt = str((a["man_made"][i] if a.get("man_made") is not None else None) or td_pt.get("man_made") or "").lower()
+                    bt_pt = str((a["building"][i] if a.get("building") is not None else None) or td_pt.get("building") or "").lower()
+                    tt_pt = str((a["tower:type"][i] if a.get("tower:type") is not None else None)
+                                or (a["tower_type"][i] if a.get("tower_type") is not None else None)
+                                or td_pt.get("tower:type") or "").lower()
+                    is_pt_silo = c_pt in ("silo", "grain_silo") or mm_pt == "silo" or bt_pt == "silo"
+                    is_pt_tower = (c_pt in TOWER_INFRA or mm_pt == "tower" or tt_pt in TOWER_TYPES_KEEP) \
+                        and c_pt not in TOWER_SKIP and tt_pt not in ("communication", "lighting", "cooling", "radar")
+                    if not (is_pt_silo or is_pt_tower):
+                        continue
+                    pe, pn = mapgeom.enu_xy(f, frame, outer[:1])
+                    rad_pt = 4.0 if is_pt_silo else 2.8
+                    for dkey in ("diameter", "width"):
+                        dv = _parse_height_val(td_pt.get(dkey))
+                        if dv is not None and 1.5 <= dv <= 24.0:
+                            rad_pt = dv * 0.5
+                            break
+                    ring_pt = _circle_12gon(float(pe[0]), float(pn[0]), rad_pt, sides=12)
+                    e, n = ring_pt[:, 0], ring_pt[:, 1]
+                    if is_pt_silo:
+                        pt_synth_flags["_point_silo"] = True
+                    else:
+                        pt_synth_flags["_point_tower"] = True
+                else:
+                    continue
+            else:
+                e, n = mapgeom.enu_xy(f, frame, outer)
             k = len(e) - 1             # the same reduction as np.mean, without its wrapper (36k calls a tile set)
             cx, cy = float(e[:-1].sum() / k), float(n[:-1].sum() / k)
             edge = not (x0 <= cx < x1 and y0 <= cy < y1) if own is None else not own.owns(cx, cy)
@@ -5666,8 +5887,22 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                   ("class", "subtype", "height", "num_floors", "min_floor", "min_height", "roof_shape",
                    "roof_height", "roof_levels", "name", "facade_material", "facade_color", "roof_material",
                    "roof_color", "roof_orientation", "roof_direction", "roof_angle", "ridge_az",
-                   "denomination", "historic", "tower:type", "height_src", "roof_rise",
+                   "denomination", "historic", "tower:type", "tower_type", "amenity", "building",
+                   "man_made", "sport", "leisure", "railway", "height_src", "roof_rise",
                    "addr:housenumber", "housenumber", "tags")}
+            if pt_synth_flags:
+                at.update(pt_synth_flags)
+            if at.get("tower:type") in (None, "") and at.get("tower_type") not in (None, ""):
+                at["tower:type"] = at["tower_type"]
+            if at.get("tags"):
+                td_at = _parse_tags_dict(at["tags"])
+                for tk, ak in (("denomination", "denomination"), ("historic", "historic"),
+                               ("tower:type", "tower:type"), ("amenity", "amenity"),
+                               ("building", "building"), ("man_made", "man_made"),
+                               ("sport", "sport"), ("leisure", "leisure"),
+                               ("railway", "railway"), ("roof:shape", "roof_shape")):
+                    if at.get(ak) in (None, "") and td_at.get(tk) not in (None, ""):
+                        at[ak] = td_at[tk]
             if col_idx is not None and (col_idx.c is not None or col_idx.e) and a.get("src_record") is not None:
                 at = col_idx.fill(at, a["src_record"][i])
             if key is not None:         # (plan's random choices keyed on the feature, not where the anchor puts it)
@@ -5721,9 +5956,12 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     bparts = [(p[0], (float(bh), 0.0)) + tuple(p[2:]) for p in bparts]
                     outline_h = float(nf) * FLOOR_M
             sky_body_h, parts_all = None, bparts
-            if bparts and parts_min_top is not None and max(
+            eff_parts_min_top = landmark_parts_min_top if (
+                landmark_parts_min_top is not None and _is_religious_or_civic(at)
+            ) else parts_min_top
+            if bparts and eff_parts_min_top is not None and max(
                     [p[1][0] + p[1][1] for p in bparts if p[1] is not None] + [float(at.get("height") or 0.0)]) \
-                    < parts_min_top:
+                    < eff_parts_min_top:
                 # (the skyline: a low building's parts add nothing seen from afar, SKY_PARTS_MIN_M, but a body with a
                 # dome, a tower or a spire rising over it is drawn as that body and those parts: sky_body)
                 bparts, sky_body_h = sky_body(bparts, at.get("height"))
@@ -5940,8 +6178,16 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     attrs.append(at)
                     looks.append(None)
                     mins.append(mh)
+    def _standalone_items(t_used=(), tw_used=()):
+        items = []
+        if tanks:
+            items += _tank_items(frame, x0, y0, x1, y1, elev, tanks, t_used, own)
+        if towers:
+            items += _tower_items(frame, x0, y0, x1, y1, elev, towers, tw_used, own)
+        return items
+
     if not rings:
-        return []
+        return _standalone_items()
     # a quay structure alongside a moored ship: a low deck (its scanned height is the ship's flank). The ship may be
     # the next tile's: those are looked for only when this tile has water and a long thin candidate
     piers = [k_ for k_, (r, at) in enumerate(zip(rings, attrs)) if not at.get("ship") and not at.get("ml")
@@ -5964,7 +6210,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 rings, attrs = [rings[k_] for k_ in keep], [attrs[k_] for k_ in keep]
                 looks, mins = [looks[k_] for k_ in keep], [mins[k_] for k_ in keep]
                 if not rings:
-                    return []
+                    return _standalone_items()
     if len(rings) > 1:                  # the same building mapped twice: one of them (footprint_twins)
         rings, attrs, looks, mins = _drop_twins(rings, attrs, looks, mins)
     if bridges_xy or decks:             # a road bridge through a building: a passage (Tower Bridge's towers and gate)
@@ -6034,6 +6280,11 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         from polygon import Path
         tank_paths = [Path(np.asarray(r, np.float64)) for r, _a in tanks]
     tank_used = set()
+    tower_paths = None
+    if towers:
+        from polygon import Path
+        tower_paths = [Path(np.asarray(r, np.float64)) for r, _a in towers]
+    tower_used = set()
     land_paths = None
     if industrial:
         from polygon import Path
@@ -6054,6 +6305,14 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     t_at = tanks[t_][1]
                     at = dict(at, **{k_: v_ for k_, v_ in t_at.items()
                                      if k_ == "class" or at.get(k_) is None})
+                    break
+        if tower_paths is not None and look is None:
+            cxy = np.asarray(ring, np.float64)[:, :2].mean(0)
+            for tw_, twp in enumerate(tower_paths):
+                if twp.contains_points(cxy[None])[0]:
+                    tower_used.add(tw_)
+                    tw_at = towers[tw_][1]
+                    at = dict(at, **{k_: v_ for k_, v_ in tw_at.items() if at.get(k_) is None})
                     break
         if bag_match is not None and look is None and mh <= 0.5 and ok[i0:i1].all():
             import threedbag
@@ -6106,8 +6365,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 g = np.full(len(g), got[1])     # its floor on the deck (a pier's bait shop stood on the seabed)
         spec.gring = g              # the ground at each corner (door_ground: the door's, not the footprint's highest)
         out.append((spec, float(g.min()), float(g.max())))
-    if tanks:
-        out += _tank_items(frame, x0, y0, x1, y1, elev, tanks, tank_used, own)
+    out += _standalone_items(tank_used, tower_used)
     lines = roads_xy if roads_xy else ml_roads_xy
     if lines and out:
         isl = _toll_islands(frame, layers, parts_of, lines, x0, y0)
@@ -7108,6 +7366,7 @@ def road_tile_items(
             frame, [c.layers.get("infrastructure") for c in cds], x0, y0
         ),
         tanks=tank_rings(frame, [c.layers.get("infrastructure") for c in cds], x0, y0),
+        towers=tower_rings(frame, [c.layers.get("infrastructure") for c in cds], x0, y0),
         industrial=industrial_rings(frame, [c.layers.get("land_use") for c in cds], x0, y0),
         bridges_xy=bridge_lines(frame, [c.layers.get("roads") for c in cds], x0, y0),
         water_xy=water_rings(frame, [c.layers.get("water") for c in cds], x0, y0),
@@ -7611,6 +7870,7 @@ def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widt
     colours = osmcolours.Fetch(frame, x0, y0, x1, y1, md)   # (OSM's colours Overture dropped)
     measured_wait(md, keys)
     import mapcells
+    size = max(x1 - x0, y1 - y0)
     cds = mapcells.load_cells(md, keys, layers)
     items = tile_buildings(frame, x0, y0, x1, y1, [c.layers.get("buildings") for c in cds], ground, own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds], nyc=nyc, years=years,
@@ -7618,8 +7878,10 @@ def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widt
                            house_land_layers=[c.layers.get("land_use") for c in cds],
                            roofs=measured_roofs(md, frame, x0, y0, x1, y1),
                            west_town=district_town(frame, tile, ty, md),
-                           garages_xy=garage_rings(frame, [c.layers.get("infrastructure") for c in cds], x0, y0),
-                           supports=support_rings(frame, [c.layers.get("infrastructure") for c in cds], x0, y0),
+                           garages_xy=garage_rings(frame, [c.layers.get("infrastructure") for c in cds], x0, y0, size=size),
+                           supports=support_rings(frame, [c.layers.get("infrastructure") for c in cds], x0, y0, size=size),
+                           tanks=tank_rings(frame, [c.layers.get("infrastructure") for c in cds], x0, y0, size=size),
+                           towers=tower_rings(frame, [c.layers.get("infrastructure") for c in cds], x0, y0, size=size),
                            bridges_xy=bridge_lines(frame, [c.layers.get("roads") for c in cds], x0, y0),
                            water_xy=water_rings(frame, [c.layers.get("water") for c in cds], x0, y0),
                            ml_roads_xy=road_lines(frame, [c.layers.get("roads") for c in cds], x0, y0),
@@ -7628,7 +7890,6 @@ def far_items(frame, tile, ty, md, ground, lamp_region=None, urban_fn=None, widt
                            carriageways=carriageway_segments(frame, [c.layers.get("roads") for c in cds], x0, y0,
                                                              x1 - x0, urban_fn=urban_fn, widths=widths,
                                                              left_hand=left_hand))
-    size = max(x1 - x0, y1 - y0)
     lamps = far_lamps(frame, [c.layers.get("roads") for c in cds], x0, y0, size,
                       built_squares(items, 0.0, 0.0, size), ground, lamp_region, own=own)
     return items, lamps, box
@@ -7782,6 +8043,7 @@ SKY_PARTS = os.environ.get("BNE_SKY_PARTS", "on") != "off"
 SKY_PARTS_MIN_M = 150.0     # m: only a building this tall is drawn from its parts there (16 km2 of Midtown's skyline:
                             # every building's parts +60 % items and +53 % vertices; from 60 m +50 %; from 150 m +14 %
                             # items, +13 % vertices, Woolworth's and the towers' crowns and masts kept)
+SKY_LANDMARK_PARTS_MIN_M = 22.0  # m: religious/civic landmarks keep their tower/dome parts down to village scale
 SKY_BOX_AREA_M2 = 600.0     # a footprint smaller than this is drawn as its oriented box
 SKY_MAX_CORNERS = 12        # a larger one with more corners: every k-th kept
 
@@ -7824,6 +8086,9 @@ def _sky_mesh(items, day=False):
         if spec.cls == landmarks.LANDMARK:      # (its far-away model, not a box of its footprint's size)
             landmarks.build(m, spec, gmin, _landmark_token(spec), lite=True, tokens=_landmark_tokens())
             continue
+        if getattr(spec, "lm_kind", None):
+            landmark_mesh.draw_skyline(m, spec, gmin, gmax, _Looks(spec.seed), day=day)
+            continue
         ring = np.asarray(spec.ring, np.float64)[:, :2]
         if len(ring) < 3:
             continue
@@ -7856,7 +8121,7 @@ def _sky_mesh(items, day=False):
                                      (float(uv[0]), float(uv[1])))
         m.quads(P_, UV_, np.zeros(n, np.intp), [wall])
         m.poly([(p[0], p[1], float(z)) for p, z in zip(ring, zt)], [uv] * n, roof)
-        if spec.roof == "pyramidal":    # (a tower's crown or a spire: its apex over the middle, sky_items)
+        if spec.roof in ("pyramidal", "conical"):    # (a tower's crown or a spire: its apex over the middle, sky_items)
             c = ring.mean(0)
             top = (c[0], c[1], z1 + oriented_box(ring)[3] * dmath.tan(math.radians(roof_pitch(spec))))
             for i in range(n):
@@ -7865,6 +8130,22 @@ def _sky_mesh(items, day=False):
         if spec.roof in DOME_ROOFS:     # (a mapped dome: far away too, on its drum)
             _dome(m, ring, z1, oriented_box(ring)[3] * dmath.tan(math.radians(roof_pitch(spec))), roof, spec.roof,
                   lite=True)
+        if getattr(spec, "steeple", None):
+            c_s, u_s, hl_s, hw_s = oriented_box(ring)
+            if _hash01(spec.seed, "steeple") < 0.5:
+                u_s = -u_s
+            v_s = np.array([-u_s[1], u_s[0]])
+            side_s = float(np.clip(1.1 * hw_s, 2.5, 5.5)) / 2.0
+            p_s = c_s + u_s * max(0.0, hl_s - side_s)
+            z_top = z1 + max(6.0, hw_s * 0.8 + 6.0)
+            pts_s = [p_s + u_s * sx * side_s + v_s * sy * side_s for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            for i in range(4):
+                a, b = pts_s[i], pts_s[(i + 1) % 4]
+                m.quad((a[0], a[1], z1), (b[0], b[1], z1), (b[0], b[1], z_top), (a[0], a[1], z_top), uv, uv, uv, uv, wall)
+            apex_s = (float(p_s[0]), float(p_s[1]), z_top + (side_s * 2.2 if spec.steeple == "onion" else side_s * 4.8))
+            for i in range(4):
+                a, b = pts_s[i], pts_s[(i + 1) % 4]
+                m.tri((a[0], a[1], z_top), (b[0], b[1], z_top), apex_s, uv, uv, uv, roof)
     if not m.n:
         return None
     out = []
@@ -7918,24 +8199,32 @@ def _cut_buildings(P, UV, T, M, C, starts, limit):
 
 
 def _sky_simplify(items, copy=False):
-    """Each item's Spec made the skyline's simplest shape (a box or a few corners, a flat roof, nothing on it); in place,
-    or (copy) on copies of the specs: [(Spec, gmin, gmax)]."""
+    """Each item's Spec made the skyline's simplest shape (a box or a few corners, preserving landmark silhouettes,
+    steeples, and sloped/domed/conical/sawtooth roofs); in place, or (copy) on copies of the specs."""
     import copy as copymod
     out = []
+    keep_roofs = ("pyramidal", "skillion", "dome", "onion", "conical", "sawtooth")
     for spec, gmin, gmax in items:
         if copy:
             spec = copymod.copy(spec)
         ring = np.asarray(spec.ring, np.float64)
-        if len(ring) > 4 and abs(_area2(ring)) / 2 < SKY_BOX_AREA_M2:
-            c, u, hl, hw = oriented_box(ring)
-            v = np.array([-u[1], u[0]])
-            ring = np.array([c - u * hl - v * hw, c + u * hl - v * hw, c + u * hl + v * hw, c - u * hl + v * hw])
-        elif len(ring) > SKY_MAX_CORNERS:     # (rings are open: the last corner is not the first again)
+        is_lm = bool(getattr(spec, "lm_kind", None))
+        if not is_lm and spec.roof not in ("dome", "onion", "conical"):
+            if len(ring) > 4 and abs(_area2(ring)) / 2 < SKY_BOX_AREA_M2:
+                c, u, hl, hw = oriented_box(ring)
+                v = np.array([-u[1], u[0]])
+                ring = np.array([c - u * hl - v * hw, c + u * hl - v * hw, c + u * hl + v * hw, c - u * hl + v * hw])
+            elif len(ring) > SKY_MAX_CORNERS:     # (rings are open: the last corner is not the first again)
+                ring = ring[::int(np.ceil(len(ring) / SKY_MAX_CORNERS))]
+        elif len(ring) > SKY_MAX_CORNERS and spec.roof not in ("dome", "onion", "conical") and getattr(spec, "lm_kind", None) != "silo":
             ring = ring[::int(np.ceil(len(ring) / SKY_MAX_CORNERS))]
         spec.ring = ring
-        # (a crown, a spire; a skillion's sloped top: One World Trade Center's taper from afar, streets.gl study)
-        keep = spec.roof if spec.roof in ("pyramidal", "skillion") and len(ring) <= SKY_MAX_CORNERS else "flat"
-        spec.roof, spec.steeple, spec.stoop, spec.porch, spec.sign, spec.door = keep, None, None, None, None, None
+        keep = spec.roof if spec.roof in keep_roofs and (len(ring) <= SKY_MAX_CORNERS or is_lm or spec.roof in ("dome", "onion", "conical")) else "flat"
+        spec.roof = keep
+        spec.stoop = None
+        spec.porch = None
+        spec.sign = None
+        spec.door = None
         out.append((spec, gmin, gmax))
     return out
 
@@ -7957,7 +8246,7 @@ def pack_meshes(items, style=None):
         # greenhouses, steeples ...): sloped, domed and steepled buildings keep the lite mesh, flat ones lose nothing.
         return (s.cls != landmarks.LANDMARK and not s.fr_house and s.cls not in BRIDGE_CLASSES and s.cls != "ship"
                 and s.cls not in CANOPY_CLASSES and s.cls != "toll_booth" and s.roof in (None, "flat")
-                and not s.steeple)
+                and not s.steeple and not getattr(s, "lm_kind", None))
     sky = [it for it in items if boxy(it[0]) and (style == "sky" or int(it[0].floors or 0) > PACK_SKY_FLOORS)]
     ids = {id(it) for it in sky}
     rest = [it for it in items if id(it) not in ids]
@@ -7979,22 +8268,38 @@ def sky_items(frame, box, keys, md, ground, lamp_region=None, own=None):
         # after another in the one far process they held the far buildings back, 2026-11-07)
         md.warm([(k, layer) for k in keys for layer in sky_layers], kind="prefetch")
         return None
+    has_infra = all(md.has(k, "infrastructure") for k in keys)
+    if not has_infra:
+        try:
+            md.warm([(k, "infrastructure") for k in keys if not md.has(k, "infrastructure")], kind="prefetch")
+        except Exception:
+            pass
     years = osmyears.Fetch(frame, x0, y0, x1, y1, md)   # (OSM's construction years: the towers' facades by era)
     colours = osmcolours.Fetch(frame, x0, y0, x1, y1, md)   # (OSM's colours Overture dropped: the towers' tops)
     measured_wait(md, keys, wait=False)
-    cds = [md.cell(k, layers=sky_layers, kind="background") for k in keys]
+    cell_layers = sky_layers + (("infrastructure",) if has_infra else ())
+    cds = [md.cell(k, layers=cell_layers, kind="background") for k in keys]
     layers = [c.layers.get("buildings") for c in cds]
+    infra_layers = [c.layers.get("infrastructure") for c in cds] if has_infra else ()
+    size = max(x1 - x0, y1 - y0)
     items = tile_buildings(frame, x0, y0, x1, y1, layers, ground, min_size=(SKY_SLENDER_H, SKY_MIN_AREA_M2), own=own,
                            part_layers=[c.layers.get("building_parts") for c in cds] if SKY_PARTS else (),
-                           parts_min_top=SKY_PARTS_MIN_M, years=years, colours=colours)
-    size = max(x1 - x0, y1 - y0)
+                           parts_min_top=SKY_PARTS_MIN_M, landmark_parts_min_top=SKY_LANDMARK_PARTS_MIN_M,
+                           tanks=tank_rings(frame, infra_layers, x0, y0, size=size) if infra_layers else None,
+                           towers=tower_rings(frame, infra_layers, x0, y0, size=size) if infra_layers else None,
+                           years=years, colours=colours)
     lamps = far_lamps(frame, [c.layers.get("roads") for c in cds], x0, y0, size,
                       built_squares(items, 0.0, 0.0, size), ground, lamp_region, own=own)
     _sky_simplify(items)
-    items.sort(key=lambda it: (-(float(it[0].height or 0.0) + float(it[0].min_h or 0.0)), str(it[0].seed)))
+    items.sort(key=lambda it: (
+        -(float(it[0].height or 0.0) + float(it[0].min_h or 0.0)
+          + (40.0 if (getattr(it[0], "lm_kind", None) or getattr(it[0], "steeple", None)
+                      or getattr(it[0], "cls", None) in CHURCH_CLASSES) else 0.0)),
+        str(it[0].seed),
+    ))
     picked, n = [], 0
     for it in items:                        # (the tallest first, up to the 16-bit vertex budget: 5 per corner)
-        k = 5 * len(it[0].ring)
+        k = max(60, 5 * len(it[0].ring)) if getattr(it[0], "lm_kind", None) else 5 * len(it[0].ring)
         if n + k > MAX_MESH_VERTS:
             break
         picked.append(it)

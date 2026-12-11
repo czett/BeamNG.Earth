@@ -432,6 +432,14 @@ def water_scale(feats, i):
     return float(min(max(h / WATER_H, WATER_SCALE[0]), WATER_SCALE[1]))
 
 
+def _in_de(la, lo):
+    try:
+        import germany
+        return bool(germany.contains(np.array([lo], np.float64), np.array([la], np.float64))[0])
+    except Exception:
+        return False
+
+
 def _towers(frame, feats, rows, box, placed):
     cls = _cls(feats)
     if cls is None:
@@ -454,8 +462,10 @@ def _towers(frame, feats, rows, box, placed):
         x, y = _centre(xy)
         if not _inside(x, y, box):
             continue
-        fid = ids[i] if ids is not None else (round(x, 1), round(y, 1))
         la, lo = _ll(frame, x, y)
+        if group == "celltower" and _in_de(la, lo):
+            continue
+        fid = ids[i] if ids is not None else (round(x, 1), round(y, 1))
         placed.append({"group": group, "x": x, "y": y, "lat": la, "lon": lo, "lift": lift, "h": h,
                        "yaw": _hash(fid, "yaw") * 360.0, "rank": 0.0})
 
@@ -537,6 +547,8 @@ def _barns(frame, feats, rows, box, placed, skip):
             continue
         import furniture
         la, lo = _ll(frame, x, y)
+        if _in_de(la, lo):
+            continue
         placed.append({"group": "barn", "x": x, "y": y, "lat": la, "lon": lo, "lift": BARN_LIFT * scale,
                        "h": BARN_H * scale, "yaw": furniture._yaw(float(u[0]), float(u[1])), "rank": 0.0})
         if ids is not None:

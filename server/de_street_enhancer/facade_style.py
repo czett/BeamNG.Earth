@@ -1169,6 +1169,8 @@ def _add_entrance_canopy_and_balconies(
     """Append batched 3D glass/metal entrance canopies (`Vordächer`) and residential balconies (`Balkone`)."""
     import buildings as bld
 
+    if getattr(spec, "lm_kind", None):
+        return
     if getattr(spec, "portal", False) or getattr(spec, "deck", False) or getattr(spec, "ship", False):
         return
     if (getattr(spec, "min_h", 0.0) or 0.0) > 0.5:
@@ -1333,6 +1335,8 @@ def _add_clerestory_windows(
     """Append high clerestory glazing ribbons on schools and sports halls."""
     import buildings as bld
 
+    if getattr(spec, "lm_kind", None):
+        return
     if fast_pass or mesh.n > 46000:
         return
     cls = (getattr(spec, "cls", None) or "").lower()
@@ -1382,6 +1386,8 @@ def _add_fachwerk_and_alpine_timber(mesh, spec, gmin: float, gmax: float, z_eave
     is_fw = bool(getattr(spec, "de_fachwerk", False))
     is_alp = bool(getattr(spec, "de_alpine", False))
     if not (is_fw or is_alp):
+        return
+    if getattr(spec, "lm_kind", None):
         return
     if getattr(spec, "portal", False) or getattr(spec, "deck", False) or getattr(spec, "ship", False):
         return

@@ -2,7 +2,7 @@
 
 Pure planning + mesh-baking helpers for:
 - Church bell emitters (`building=church/chapel/cathedral`, `tower:type=bell_tower`) -> `.church_bells`
-- Fire stations (`amenity=fire_station`) -> red bay-door quads & `Feuerwehr` fascia marking
+- Fire stations (`amenity=fire_station`) -> tags `spec.de_fire_station` / `spec.de_fascia_label` (rendered by `landmark_mesh.py`)
 - Bus stops lacking a shelter (`highway=bus_stop` without `shelter=yes`) -> StVO 224 `H` sign
 - Village maypoles (`man_made=maypole`), fountains (`amenity=fountain`), wayside crosses (`historic=wayside_cross`)
 - Cemeteries (`landuse=cemetery`, `amenity=grave_yard`) -> stone perimeter wall + headstone rows
@@ -66,16 +66,6 @@ class CemeteryItem:
 
 
 @dataclass(frozen=True)
-class FireBayDoorItem:
-    center_xy: np.ndarray
-    d_along: np.ndarray
-    out_normal: np.ndarray
-    z_bottom: float
-    width_m: float
-    height_m: float
-
-
-@dataclass(frozen=True)
 class BusSignItem:
     xy: np.ndarray
     z: float
@@ -92,7 +82,6 @@ class LandmarkPlan:
     fountains: tuple[FountainItem, ...] = ()
     wayside_crosses: tuple[WaysideCrossItem, ...] = ()
     cemeteries: tuple[CemeteryItem, ...] = ()
-    fire_doors: tuple[FireBayDoorItem, ...] = ()
     bus_signs: tuple[BusSignItem, ...] = ()
     fire_stations: tuple[int, ...] = ()
     barns: int = 0
@@ -107,7 +96,6 @@ class LandmarkPlan:
             or self.fountains
             or self.wayside_crosses
             or self.cemeteries
-            or self.fire_doors
             or self.bus_signs
         )
 
@@ -205,60 +193,6 @@ def _area2(r: np.ndarray) -> float:
     return float(np.dot(x, np.roll(y, -1)) - np.dot(np.roll(x, -1), y))
 
 
-def _plan_fire_doors_for_spec(spec, x0: float, y0: float, gmin: float, gmax: float) -> list[FireBayDoorItem]:
-    ring = _finite_2d(getattr(spec, "ring", None), min_pts=3)
-    if ring is None:
-        return []
-    if _area2(ring) < 0:
-        ring = ring[::-1]
-    n = len(ring)
-    cands: list[int] = []
-    if getattr(spec, "front", None) is not None and 0 <= int(spec.front) < n:
-        cands.append(int(spec.front))
-    for e in (getattr(spec, "street", None) or ()):
-        ei = int(e)
-        if 0 <= ei < n and ei not in cands:
-            cands.append(ei)
-    best_edge = None
-    best_len = 0.0
-    for ei in (cands or list(range(n))):
-        a, b = ring[ei], ring[(ei + 1) % n]
-        L = float(math.hypot(float(b[0] - a[0]), float(b[1] - a[1])))
-        if L >= 4.0 and (best_edge is None or L > best_len):
-            best_edge, best_len = ei, L
-    if best_edge is None:
-        return []
-    a, b = ring[best_edge], ring[(best_edge + 1) % n]
-    d = (b - a) / best_len
-    out = np.array([float(d[1]), -float(d[0])], dtype=np.float64)
-    z_base = float(gmax) + float(getattr(spec, "min_h", 0.0) or 0.0)
-    z_eave = z_base + float(getattr(spec, "height", 4.0) or 4.0)
-    wall_h = z_eave - z_base
-    if wall_h < 2.1:
-        return []
-    door_h = min(3.15, wall_h - 0.22)
-    n_bays = max(1, min(3, int((best_len - 1.0) // 3.6)))
-    bay_w = min(2.85, (best_len - 1.2) / n_bays - 0.55)
-    if bay_w < 1.8:
-        return []
-    pitch = (best_len - 1.0) / n_bays
-    doors: list[FireBayDoorItem] = []
-    for k in range(n_bays):
-        s_mid = 0.5 + (k + 0.5) * pitch
-        c_xy = np.array([x0 + float(a[0] + d[0] * s_mid), y0 + float(a[1] + d[1] * s_mid)], dtype=np.float64)
-        doors.append(
-            FireBayDoorItem(
-                center_xy=c_xy,
-                d_along=d,
-                out_normal=out,
-                z_bottom=z_base,
-                width_m=float(bay_w),
-                height_m=float(door_h),
-            )
-        )
-    return doors
-
-
 def plan_landmarks(
     md,
     frame,
@@ -294,7 +228,6 @@ def plan_landmarks(
     fountains: list[FountainItem] = []
     wayside_crosses: list[WaysideCrossItem] = []
     cemeteries: list[CemeteryItem] = []
-    fire_doors: list[FireBayDoorItem] = []
     bus_signs: list[BusSignItem] = []
     fire_station_ids: list[int] = []
     barns_count = 0
@@ -339,8 +272,6 @@ def plan_landmarks(
                 spec.de_fascia_label = "Feuerwehr"
             fire_matched_idx.add(idx)
             fire_station_ids.append(idx)
-            if _box_owns(box, cx, cy):
-                fire_doors.extend(_plan_fire_doors_for_spec(spec, x0, y0, gmin, gmax))
 
         if cls in ("barn", "farm_auxiliary", "stable", "cowshed"):
             barns_count += 1
@@ -547,7 +478,6 @@ def plan_landmarks(
                                 spec.de_fascia_label = "Feuerwehr"
                             fire_matched_idx.add(idx)
                             fire_station_ids.append(idx)
-                            fire_doors.extend(_plan_fire_doors_for_spec(spec, x0, y0, gmin, gmax))
 
                     if is_bus:
                         shelter = tags.get("shelter", "")
@@ -612,7 +542,6 @@ def plan_landmarks(
         fountains=tuple(fountains),
         wayside_crosses=tuple(wayside_crosses),
         cemeteries=tuple(cemeteries),
-        fire_doors=tuple(fire_doors),
         bus_signs=tuple(bus_signs),
         fire_stations=tuple(fire_station_ids),
         barns=barns_count,
@@ -836,24 +765,7 @@ def bake(mb, plan: LandmarkPlan, ground, uv_map: dict | None = None, mat_idx: in
                 skip_bottom=True,
             )
 
-    # 5. Fire-station red bay doors (flat quads on wall)
-    door_uv = _uv("packstation")
-    for fd in plan.fire_doors:
-        cx, cy = float(fd.center_xy[0]), float(fd.center_xy[1])
-        ax_d = fd.d_along
-        out = fd.out_normal
-        hw = fd.width_m * 0.5
-        z0 = float(fd.z_bottom)
-        z1 = z0 + float(fd.height_m)
-        px = cx + float(out[0]) * 0.08
-        py = cy + float(out[1]) * 0.08
-        p0 = (px - float(ax_d[0]) * hw, py - float(ax_d[1]) * hw, z0)
-        p1 = (px + float(ax_d[0]) * hw, py + float(ax_d[1]) * hw, z0)
-        p2 = (px + float(ax_d[0]) * hw, py + float(ax_d[1]) * hw, z1)
-        p3 = (px - float(ax_d[0]) * hw, py - float(ax_d[1]) * hw, z1)
-        _emit_quad(mb, p0, p1, p2, p3, (float(out[0]), float(out[1]), 0.0), door_uv, atlas_mat)
-
-    # 6. Bus-stop H signs (stops without shelters)
+    # 5. Bus-stop H signs (stops without shelters)
     for bs in plan.bus_signs:
         x, y, z = float(bs.xy[0]), float(bs.xy[1]), _sample_ground_one(ground, float(bs.xy[0]), float(bs.xy[1]), bs.z)
         ax_b = np.array([float(bs.along[0]), float(bs.along[1]), 0.0], dtype=np.float64)
