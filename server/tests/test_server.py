@@ -1804,7 +1804,7 @@ class MachineProfileTest(unittest.TestCase):
         a = self._args()
         with mock.patch.object(budget, "road_processes", return_value=4):
             earthd.machine_profile(a, False)
-        self.assertEqual(a.road_processes, 4)
+        self.assertEqual(a.road_processes, min(4, earthd.ROAD_PROCESSES_MAX))
         self.assertEqual(a.workers, earthd.WORKERS)
         self.assertEqual((a.deshadow, a.colormatch), ("full", "s2"))
 

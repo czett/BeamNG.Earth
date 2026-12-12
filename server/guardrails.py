@@ -1344,11 +1344,56 @@ def bridge_rows(parapets, frame=None):
     return rows
 
 
+FORWARD_CONE_COS = math.cos(math.radians(38.0))
+BEHIND_DOT_THRESHOLD = -0.25
+
+
+def forward_guardrail_lookahead(speed_mps):
+    """Speed-scaled forward guardrail lookahead: clamp(speed_mps * 9.5, 320.0, 1100.0)."""
+    return max(320.0, min(1100.0, float(speed_mps or 0.0) * 9.5))
+
+
+def prioritize_forward_rows(rows, pos, vel, lookahead_m=None):
+    """Order guardrail rows so outer and median W-beam guardrails inside the speed-scaled
+    ±38° forward heading cone (clamp(speed_mps * 9.5, 320.0, 1100.0)) lead the batch,
+    nearest along-track first, while stale behind rows rank last."""
+    if not rows or pos is None or vel is None:
+        return list(rows)
+    px, py = float(pos[0]), float(pos[1])
+    vx, vy = float(vel[0]), float(vel[1])
+    sp = math.hypot(vx, vy)
+    if sp < 1.5:
+        return list(rows)
+    hx, hy = vx / sp, vy / sp
+    la = forward_guardrail_lookahead(sp) if lookahead_m is None else float(lookahead_m)
+    scored = []
+    for idx, r in enumerate(rows):
+        dx = float(r[1]) - px
+        dy = float(r[2]) - py
+        dist = math.hypot(dx, dy)
+        if dist < 1e-3:
+            scored.append((0, 0.0, idx, r))
+            continue
+        along = dx * hx + dy * hy
+        dot = along / dist
+        if dot >= FORWARD_CONE_COS and -60.0 <= along <= la:
+            scored.append((0, max(0.0, along), idx, r))
+        elif dot >= BEHIND_DOT_THRESHOLD:
+            scored.append((1, dist, idx, r))
+        else:
+            scored.append((2, dist, idx, r))
+    scored.sort(key=lambda item: (item[0], item[1], item[2]))
+    return [item[3] for item in scored]
+
+
 def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rails=False,
                 supported_decks_out=None, roads=()):
     enabled = euguardrails.enabled()
     context_box = exact
-    if enabled and any(euguardrails.needs_outer_guardrail(spec) for _, spec, *_ in roads):
+    if enabled and any(
+        euguardrails.needs_outer_guardrail(spec, bridge_approach=bool(decks))
+        for _, spec, *_ in roads
+    ):
         # Inspect mapped verges and terminals across the tile seam. Ownership
         # remains local, even when the neighbouring rail suppresses a fallback.
         pad = euguardrails.VERGE_CONTEXT_M

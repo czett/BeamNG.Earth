@@ -197,8 +197,12 @@ M.LEAD_MAX_M = 5000         -- ... and what every tile behind the car comes afte
 M.URGENT_S = 6
 M.URGENT_GAP_S = 1
 M.NEAR_FIRST_LEAD_S = 12    -- s ahead kept in 'near' governor lane at >= HIGH_SPEED_MS
-M.URGENT_SURFACE_FAST_S = 6 -- s ahead for urgent road/walk surfaces at >= HIGH_SPEED_MS
+M.URGENT_SURFACE_FAST_S = 9.5 -- s ahead for urgent road/walk/guardrail surfaces at >= HIGH_SPEED_MS (160-220 km/h)
 M.CORRIDOR_COL_PENALTY = 300 -- m penalty for off-corridor colliders (bldcol/walkcol) at >= HIGH_SPEED_MS
+
+function M.forwardCorridorLookahead(speedMps)
+  return math.max(320.0, math.min(1100.0, (tonumber(speedMps) or 0) * 9.5))
+end
 -- Rebuild by deadline (NEED, 2026-11-13; game perf report: a 45 mph Steam Deck drive in Baltimore ran 70 rebuilds in
 -- 4.8 min, each a ~51 ms frame: the physics threads held ~8-17 ms and the physics finishing late by as much again;
 -- they outweighed the block swaps). The old rule rebuilt as soon as any collider made since the last rebuild had its
@@ -4633,7 +4637,7 @@ function M.hasDueForward()
   local p = playerNow()
   if not p then return false end
   local colReach = M.dueReach(lastSpeed)
-  local roadReach = lastSpeed >= M.HIGH_SPEED_MS and math.max(250, lastSpeed * 6) or math.max(150, lastSpeed * 3)
+  local roadReach = lastSpeed >= M.HIGH_SPEED_MS and M.forwardCorridorLookahead(lastSpeed) or math.max(150, lastSpeed * 3)
   local dir = orderDir
   for _, e in ipairs(walkQ) do
     local isDrive = e.what == 'deck' or e.what == 'tunnel'

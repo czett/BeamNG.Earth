@@ -17660,8 +17660,8 @@ BEHIND_DOT_THRESHOLD = -0.25
 
 
 def forward_corridor_lookahead(speed_mps):
-    """Speed-scaled forward lookahead corridor: clamp(speed_mps * 8.5, 280.0, 950.0)."""
-    return max(280.0, min(950.0, float(speed_mps or 0.0) * 8.5))
+    """Speed-scaled forward lookahead corridor: clamp(speed_mps * 9.5, 320.0, 1100.0)."""
+    return max(320.0, min(1100.0, float(speed_mps or 0.0) * 9.5))
 
 
 class GeoTracker:
@@ -18051,7 +18051,7 @@ class GeoTracker:
     @staticmethod
     def rank_forward_corridor(frame, pos, vel, keys, deck_keys=(), corridor_m=None, view=None):
         """Strictly rank road geotile keys so upcoming bridges and the ±38° speed-scaled forward lookahead
-        corridor (clamp(speed_mps * 8.5, 280.0, 950.0)) always precede side/behind ring tiles, deprioritizing
+        corridor (clamp(speed_mps * 9.5, 320.0, 1100.0)) always precede side/behind ring tiles, deprioritizing
         stale tiles behind the car (dot < -0.25). Returns (ordered_keys, urgent_key_set)."""
         if not keys:
             return [], set()
@@ -18408,6 +18408,8 @@ class GeoTracker:
             self.stats["content"] += 1
             m = {"type": "roads_tile", "anchorId": aid, "key": gkey, "path": path, "n": n,
                  "frame": list(geotiles.centre(*key)), "h": info.get("h")}
+            if key in getattr(self, "_urgent_keys", ()):
+                m["urgent"] = True
             data = staging.inline_from(pre, out_dir, path)
             if data is not None:
                 m["data"] = data

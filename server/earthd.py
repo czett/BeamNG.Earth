@@ -56,6 +56,7 @@ import os
 # thread per worker. Set before numpy is imported.
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("RAYON_NUM_THREADS", "2")
 # numpy's AVX-512 kernels held back (an AVX-512 CPU's sorts of equal keys and SIMD maths are other bits than every
 # other player's): read by numpy at its import, inherited by the processes started from here (npyguard.py)
 import npyguard  # noqa: E402,F401  (first: numpy's AVX-512 kernels held back before anything imports numpy)
@@ -585,6 +586,8 @@ LOOP_RAISE = os.environ.get("BNGE_LOOP_RAISE", "1") != "0"
 # long behind each busy thread. BNGE_SWITCH_MS=0: Python's own, as before
 SWITCH_MS = float(os.environ.get("BNGE_SWITCH_MS", "2") or 0)
 ROAD_PROCESSES = 2              # road-tile processes (--block-process on, --roads on)
+ROAD_PROCESSES_MAX = 3          # default desktop cap: <= 3 road-tile processes (saves ~3-4 GiB RSS & avoids CPU oversubscription)
+WORKER_THREADS_MAX = 2          # default native threads per worker process (<= 2 instead of 12 fighting on 6 server threads)
 # s a road tile may take in its worker before it is given up and its workers restarted (build_roads_tile): a first
 # visit's slowest tiles take ~1 min on a busy 6-core laptop and several times that on a Steam Deck, where a tile given
 # up at 2 min would be built and given up again for good; BNGE_ROAD_TILE_TIMEOUT=<s> to change it
@@ -673,8 +676,41 @@ LIVE_LATE = os.environ.get("BNGE_LIVE_LATE") == "1"
 # s past ROAD_TILE_TIMEOUT_S a road process's job may run before its pool's watchdog restarts the processes (pools
 # hung_s): the road tiles' own wait recycles first; this catches jobs whose waiters have no timeout (GitHub #1058)
 ROAD_HUNG_EXTRA_S = 60.0
-WORKERS = 3                     # far-tile workers (--workers): while driving (FAR_DRIVE)
-FAR_DRIVE = 3
+WORKERS = 2                     # far-tile workers (--workers): while driving (FAR_DRIVE <= 2)
+FAR_DRIVE = 2
+LOW_MEM_AVAIL_GIB = float(os.environ.get("BNGE_LOW_MEM_AVAIL_GIB", "") or 4.5)  # Linux /proc/meminfo MemAvailable guard
+LOW_MEM_HYST_GIB = 0.5          # hysteresis above LOW_MEM_AVAIL_GIB before leaving low-memory throttle
+LOW_MEM_CHECK_S = 2.0           # s between /proc/meminfo polls
+LOW_MEM_TRIM_S = 5.0            # s between aggressive cache trims while under LOW_MEM_AVAIL_GIB
+LOW_MEM_HM_CAP = 8              # max heightmap blocks kept during low-memory trim
+LOW_MEM_TILE_CAP_FRAC = 0.5     # fraction of tile_cache kept during low-memory trim
+
+
+def read_mem_available_gib(path="/proc/meminfo"):
+    """Read Linux /proc/meminfo MemAvailable in GiB (2^30 bytes), or None if unavailable."""
+    try:
+        with open(path, "r", encoding="ascii", errors="ignore") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        return int(parts[1]) / (1024.0 * 1024.0)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def default_worker_caps(cpus=None, gb=None, sizes=None):
+    """Default (road_processes, worker_threads, far_drive) capped to avoid RAM/swap thrashing
+    and CPU oversubscription on 32 GiB systems."""
+    import budget
+    raw_road = budget.road_processes(cpus, gb)
+    if sizes:
+        raw_road = min(raw_road, int(sizes[4]))
+    road_procs = max(1, min(ROAD_PROCESSES_MAX, int(raw_road)))
+    worker_threads = max(1, min(WORKER_THREADS_MAX, int(cpus or os.cpu_count() or 2)))
+    far_drive = max(1, min(FAR_DRIVE, WORKERS))
+    return road_procs, worker_threads, far_drive
 FAR_MAX_DESKTOP = 10            # ... up to this many with the 3D map open / the loading boost (desktops, budget.py)
 # The lean memory tiers (budget.tier: an 8 GB machine, a 4-6 GB one): their pools by LEAN_PROCS (main_async), the far
 # buildings in the road-tile process, the process counts machine_profile sets. BNGE_LEAN_POOLS=off: the small
@@ -775,7 +811,7 @@ def repaint_retry_s(n):
 
 
 FAR_SPARE_THREADS = 32      # far threads beyond the far workers (Server.tile_pool; compute sharing v1's helper slots before)
-HM_BUSY_TILE_WORKERS = 2    # far tiles built at once while a physics block is building in the server process (an
+HM_BUSY_TILE_WORKERS = 1    # far tiles built at once while a physics block is building in the server process (an
                             # anchor's first, or every one with --block-process off; the block processes' blocks do
                             # not share its interpreter: far tiles one at a time behind them were most of a Steam
                             # Deck's far field time, blocks building nearly all the time while driving, 2026-10-20)
@@ -1146,7 +1182,7 @@ class TileInfo:
 
 def warm_cell_key(frame, key, x, y, vx, vy):
     """warm_roads' order of the cells round the car (m): forward ±38° lookahead corridor
-    (clamp(v * 8.5, 280, 950)) ranks first, side cells next, behind cells (dot < -0.25) last."""
+    (clamp(v * 9.5, 320, 1100)) ranks first, side cells next, behind cells (dot < -0.25) last."""
     cla, clo = key.center()
     cx, cy, _ = frame.geodetic_to_enu(cla, clo, 0.0)
     dx, dy = float(cx) - x, float(cy) - y
@@ -1155,7 +1191,7 @@ def warm_cell_key(frame, key, x, y, vx, vy):
     if v > 1.0 and d > 1e-3:
         along = (dx * vx + dy * vy) / v
         dot = along / d
-        lookahead_m = max(280.0, min(950.0, v * 8.5))
+        lookahead_m = max(320.0, min(1100.0, v * 9.5))
         if dot < -0.25:
             d *= WARM_BEHIND_K
         elif dot >= 0.788010753606722 and along <= lookahead_m:
@@ -1638,12 +1674,17 @@ class Server:
         # is open, FAR_DRIVE of them while driving: tile_workers is the pool's whole size, main() sizes it)
         self.far_max = tile_workers
         self.far_drive = min(tile_workers, FAR_DRIVE)
+        self.low_mem_avail_gib = LOW_MEM_AVAIL_GIB
+        self._low_mem_active = False
+        self._low_mem_last_check = 0.0
+        self._low_mem_last_trim = 0.0
         # a cached place's far tiles put back in bulk (farrestore.py: restore_far), in a thread of its own; the tiles a
         # batch has under way (the streamers pass over them meanwhile: Connection._next_tile) and those tried once
         self.restore_pool = ThreadPoolExecutor(1, thread_name_prefix="far-restore")
         self.restoring, self.restore_tried = set(), set()
         self.restore_stats = {"batches": 0, "asked": 0, "restored": 0, "seconds": 0.0}
         self.far_gate = DynGate(lambda: self.far_limit())
+        self.photo_gate = DynGate(lambda: self.photo_limit())
         # Road plans (grading) of the map cells ahead of the player, made before a block needs them: a
         # cell's first plans (and street widths) take 2-10 s, more than a block move allows at speed
         # One thread takes the most urgent cell of the latest pose's list each time (not a FIFO: cells
@@ -3790,9 +3831,17 @@ class Server:
 
     def late_idle(self):
         """Room for the late work: no anchor's first block building, the road processes not all busy (a cold visit's
-        36 road tiles round the car took 129 -> 171 s with the late builds beside them, Manhattan 2026-11-13)."""
+        36 road tiles round the car took 129 -> 171 s with the late builds beside them, Manhattan 2026-11-13).
+        Under low available RAM (< 4.5 GiB), throttle concurrent late workers to 1 and pause while forward roads are pending."""
         if self.anchors_preparing:
             return False
+        if self.check_mem_available():
+            _, fwd_pending = self._forward_road_state()
+            if fwd_pending:
+                return False
+            late = getattr(self, "late", None)
+            if late is not None and len(getattr(late, "busy", ())) >= 1:
+                return False
         rp = self.road_pool
         return rp is None or getattr(rp, "inflight", 0) < getattr(rp, "workers", 1)
 
@@ -5782,6 +5831,11 @@ class Server:
                 Server._base_snow_note(self, name, gen0)
                 return name, photo, time.perf_counter() - t1, snow
         f0 = revisitmod.begin()             # (this photo's own faults: revisit.scope)
+        gate = getattr(self, "photo_gate", None)
+        with (gate if gate is not None else contextlib.nullcontext()):
+            return self._base_photo_render(anchor, cx, cy, pool, urgent, quick, photo, canopies, plain, rev, kw, gen0, snow, bk, t1, f0)
+
+    def _base_photo_render(self, anchor, cx, cy, pool, urgent, quick, photo, canopies, plain, rev, kw, gen0, snow, bk, t1, f0):
         try:
             ck = {"canopy_out": canopies} if genground.ON else {}
             name = self._base_elsewhere(anchor, cx, cy, pool, photo, plain, **ck, **kw, snow=snow) \
@@ -7130,7 +7184,7 @@ class Server:
             else:
                 pins.pop(key, None)
 
-    def evict_heightmaps(self, fresh=None):
+    def evict_heightmaps(self, fresh=None, cap=None):
         """Keep at most HM_CACHE entries (HM_CACHE_TIER's on a smaller machine; the least recently used go first), never
         deleting the current terrain, the
         last two committed ones, the last two handed to the mod, or `fresh` (the terrain
@@ -7152,14 +7206,16 @@ class Server:
         keep |= {(aid, *a.first_terrain) for aid, a in sorted(self.anchors.items())[-2:]
                  if a.first_terrain is not None and (newest is None or aid > newest)}
         import budget
-        cap = min(HM_CACHE, HM_CACHE_TIER.get(budget.TIER, HM_CACHE))
+        eff_cap = min(HM_CACHE, HM_CACHE_TIER.get(budget.TIER, HM_CACHE))
+        if cap is not None:
+            eff_cap = min(eff_cap, max(0, int(cap)))
         # (the blocks the mod never had first, then the ones it did, each least recently used first: a lap of Daytona
         # built ~30 blocks the mod never asked for beside its ~10, and those pushed out the ones it would ask for again
         # on the next lap, 2026-11-19)
         used = getattr(self.hm_sent, "ever", ())
         cands = [k for k in self.hm if k not in keep]
         cands = [k for k in cands if k not in used] + [k for k in cands if k in used]
-        for key in cands[:max(0, len(self.hm) - cap)]:
+        for key in cands[:max(0, len(self.hm) - eff_cap)]:
             info = self.hm.pop(key)
             if used:
                 used.discard(key)
@@ -7825,16 +7881,112 @@ class Server:
                 fwd_pending = True
         return bridge_wait, fwd_pending
 
+    def check_mem_available(self, mem_avail_gib=None, now=None, force_trim=False):
+        """Proactive Available-RAM guard: monitor Linux /proc/meminfo MemAvailable.
+        When MemAvailable drops below low_mem_avail_gib (default 4.5 GiB), aggressively trim in-memory
+        tile/photo/block caches and throttle background far-tile/photo/late workers to 1 while keeping
+        the forward road corridor active."""
+        t = time.monotonic() if now is None else float(now)
+        thresh = float(getattr(self, "low_mem_avail_gib", LOW_MEM_AVAIL_GIB))
+        if mem_avail_gib is None:
+            last_check = float(getattr(self, "_low_mem_last_check", 0.0))
+            if t - last_check < LOW_MEM_CHECK_S:
+                return bool(getattr(self, "_low_mem_active", False))
+            self._low_mem_last_check = t
+            avail = read_mem_available_gib()
+        else:
+            self._low_mem_last_check = t
+            avail = float(mem_avail_gib)
+        if avail is None:
+            return bool(getattr(self, "_low_mem_active", False))
+        was = bool(getattr(self, "_low_mem_active", False))
+        if avail < thresh:
+            self._low_mem_active = True
+            last_trim = float(getattr(self, "_low_mem_last_trim", 0.0))
+            if force_trim or not was or (t - last_trim) >= LOW_MEM_TRIM_S:
+                self._low_mem_last_trim = t
+                trimmed = self.trim_caches_low_mem()
+                if not was:
+                    log.warning("low MemAvailable (%.2f GiB < %.2f GiB): throttling far/photo/late workers to 1 and trimmed caches %s",
+                                avail, thresh, trimmed)
+        elif was and avail >= thresh + LOW_MEM_HYST_GIB:
+            self._low_mem_active = False
+            log.info("MemAvailable recovered (%.2f GiB >= %.2f GiB): resuming normal background worker limits",
+                     avail, thresh + LOW_MEM_HYST_GIB)
+        return bool(self._low_mem_active)
+
+    def trim_caches_low_mem(self):
+        """Aggressively trim in-memory tile, photo, block, DEM, and mapdata caches under low MemAvailable."""
+        stats = {"hm": 0, "tiles": 0, "photo": False, "dem": False, "mapdata": False}
+        hm = getattr(self, "hm", None)
+        if isinstance(hm, dict) and len(hm) > LOW_MEM_HM_CAP:
+            before = len(hm)
+            try:
+                self.evict_heightmaps(cap=LOW_MEM_HM_CAP)
+            except Exception:
+                pass
+            stats["hm"] = max(0, before - len(hm))
+        tiles = getattr(self, "tiles", None)
+        tile_cache = int(getattr(self, "tile_cache", 0) or 0)
+        if isinstance(tiles, dict) and tile_cache > 0:
+            target = max(1, int(tile_cache * LOW_MEM_TILE_CAP_FRAC))
+            if len(tiles) > target:
+                try:
+                    used = self.in_use()
+                except Exception:
+                    used = set()
+                drop = [k for k in tiles if k not in used][:max(0, len(tiles) - target)]
+                for old in drop:
+                    try:
+                        self._evict_tile(old)
+                    except Exception:
+                        tiles.pop(old, None)
+                stats["tiles"] = len(drop)
+        for attr, key in (("imagery", "photo"), ("_coarse_im", "photo"), ("dem", "dem"), ("mapdata", "mapdata")):
+            obj = getattr(self, attr, None)
+            clear_fn = getattr(obj, "clear_memory", None)
+            if callable(clear_fn):
+                try:
+                    clear_fn()
+                    stats[key] = True
+                except Exception:
+                    pass
+        fuel_cells = getattr(self, "_fuel_cells", None)
+        if isinstance(fuel_cells, dict):
+            fuel_cells.clear()
+        try:
+            import budget
+            if hasattr(budget, "trim_malloc"):
+                budget.trim_malloc()
+        except Exception:
+            pass
+        return stats
+
+    def photo_limit(self):
+        """Concurrent block photo renders allowed: 1 under low MemAvailable, else HM_THREADS."""
+        if self.check_mem_available():
+            return 1
+        return HM_THREADS
+
+    def late_limit(self):
+        """Concurrent late-work builds allowed: 1 under low MemAvailable, else late_pool.workers."""
+        if self.check_mem_available():
+            return 1
+        lp = getattr(self, "late_pool", None)
+        return max(1, int(getattr(lp, "workers", 1) or 1))
+
     def far_limit(self):
         """Far tiles built at once (far_gate): far_drive while driving (the game needs its cores), every worker with
         the 3D map open (the game paused) or while the loading boost is on (the player waits), throttled to 0 when
-        urgent bridge tiles are waiting ahead, and throttled to 1 whenever forward road corridor tiles are pending or
-        during high-speed travel while terrain/road work is active."""
-        if any(getattr(c, "map_view", False) or getattr(c, "map_open", False) for c in self.connections):
-            return self.far_max
+        urgent bridge tiles are waiting ahead, and throttled to 1 whenever MemAvailable < 4.5 GiB, forward road
+        corridor tiles are pending, or during high-speed travel while terrain/road work is active."""
         bridge_wait, fwd_pending = self._forward_road_state()
         if bridge_wait:
             return 0
+        if self.check_mem_available():
+            return min(1, getattr(self, "far_drive", 1))
+        if any(getattr(c, "map_view", False) or getattr(c, "map_open", False) for c in self.connections):
+            return self.far_max
         if fwd_pending:
             return min(1, self.far_drive)
         if getattr(self, "speed", 0.0) > HIGH_SPEED_WARM_V and (
@@ -14451,6 +14603,8 @@ class Connection:
             # (GIL), and three far workers made a block build 3-10x slower (landcover 1.4 s vs 0.1 s), too slow
             # to follow a car at 58 m/s (2026-10-12). The far tile finishing next refills the workers.
             workers = HM_BUSY_TILE_WORKERS if self.s.hm_here else self.s.tile_workers
+            if self.s.check_mem_available():
+                workers = min(workers, 1)
             # (graded tiles: at most GRADED_SHARE of the workers, the rest go on to the ungraded ones meanwhile)
             g_cap = max(1, int(workers * GRADED_SHARE)) if getattr(self.s, "grading", False) else workers
             if anchor is not None and not self.teleport_pending and self.first_ramp is None and \
@@ -15376,9 +15530,11 @@ def machine_profile(args, small):
                  {"lean": "low-memory", "emergency": "very low memory"}.get(args.tier, "small"),
                  budget.total_gb() or 0, args.workers, args.road_processes)
     elif args.road_processes == ROAD_PROCESSES:
-        # (by the threads, and at most what the RAM limit holds: budget.desktop_sizes, ~1.2 GB a road process)
+        # (by the threads, capped to <= ROAD_PROCESSES_MAX (3) by default to save ~3-4 GiB RSS and avoid
+        # CPU oversubscription, and at most what the RAM limit holds: budget.desktop_sizes, ~1.2 GB a road process)
         sizes = budget.desktop_sizes()
-        args.road_processes = min(budget.road_processes(), sizes[4]) if sizes else budget.road_processes()
+        raw_road = min(budget.road_processes(), sizes[4]) if sizes else budget.road_processes()
+        args.road_processes = min(ROAD_PROCESSES_MAX, raw_road)
         log.info("road-tile processes: %d (%d threads, %.0f GB of RAM, the server's limit %.1f GB)",
                  args.road_processes, os.cpu_count() or 0, budget.total_gb() or 0, budget.LIMIT_MB / 1024)
     # more far-tile processes on a big machine, used while the 3D map is open (Server.far_limit), at most what the RAM
@@ -15688,10 +15844,10 @@ def run(ap, args):
     if args.pin == "on" and (sys.platform.startswith("linux") or sys.platform == "win32"):   # (Windows: KyzoFox, PR #112)
         # (planned and put on this process at its start: start_cores, cpupin.start_split)
         server_cpus, game_cpus, cap, err = args.cpu_split
-        # (the native kernels' threads per call, earthfast par.rs: inherited by the worker processes; the CPU set
-        # caps them anyway, this only on a machine of few cores: counted before the pin, which narrows what it counts)
-        if cap and not os.environ.get("BNGE_NATIVE_THREADS"):
-            os.environ["BNGE_NATIVE_THREADS"] = str(cap)
+        # (the native kernels' threads per call, earthfast par.rs: inherited by the worker processes; capped to
+        # WORKER_THREADS_MAX (2) by default so 3 workers don't spawn 12+ threads fighting on 6 server threads)
+        if not os.environ.get("BNGE_NATIVE_THREADS"):
+            os.environ["BNGE_NATIVE_THREADS"] = str(min(cap, WORKER_THREADS_MAX) if cap else WORKER_THREADS_MAX)
         if err is not None:
             log.warning("could not split the cores: %s", err)
             game_cpus = None
@@ -15702,6 +15858,7 @@ def run(ap, args):
                      cpupin.describe())
         elif cpupin.INFO.get("slow") or "not applied" in cpupin.INFO.get("how", ""):    # (no split: why)
             log.info("cores: not split; %s", cpupin.describe())
+    os.environ.setdefault("BNGE_NATIVE_THREADS", str(WORKER_THREADS_MAX))
     args.game_cpus = game_cpus
     args.server_cpus = server_cpus if game_cpus else None
     restart = []

@@ -69,7 +69,7 @@ class RailsTest(unittest.TestCase):
                 self.assertEqual({r[2] for r in self.rows()}, {-4.5, 22.5})
         with mock.patch.object(eu,'country_at',return_value='US'):self.assertEqual(self.rows(),[])
         with mock.patch.dict(os.environ,{'BNE_EU_ROAD_DETAILS':'off'}):self.assertEqual(self.rows(),[])
-        self.assertEqual(self.rows(rr=[highway(link=True)]),[])
+        self.assertGreater(len(self.rows(rr=[highway(link=True)])), 0)
         self.assertEqual(eu.PROFILES['HR'],('b','red'))
         self.assertEqual(eu.PROFILES['PL'],('b','red'))
         self.assertEqual(eu.PROFILES['DE'],('mixed','none'))

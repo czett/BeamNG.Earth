@@ -2588,9 +2588,9 @@ class MergedSurfaceTest(unittest.TestCase):
 
 class HighSpeedStreamingCobbleGuardrailTest(unittest.TestCase):
     def test_forward_corridor_lookahead_and_cone_priority(self):
-        self.assertEqual(roads.forward_corridor_lookahead(10.0), 280.0)
-        self.assertAlmostEqual(roads.forward_corridor_lookahead(50.0), 425.0)
-        self.assertEqual(roads.forward_corridor_lookahead(150.0), 950.0)
+        self.assertEqual(roads.forward_corridor_lookahead(10.0), 320.0)
+        self.assertAlmostEqual(roads.forward_corridor_lookahead(50.0), 475.0)
+        self.assertEqual(roads.forward_corridor_lookahead(150.0), 1100.0)
         frame = geodesy.EnuFrame(51.5104, 7.5221)
         import geotiles
         gx, gy = geotiles.tile_of(51.5104, 7.5221)
