@@ -11334,7 +11334,15 @@ class Connection:
         # with gigabit lines read "1 MB/s" as their connection; it is the photo hosts' request limits)
         top = getattr(meter, "top", None)
         what = (netfetch.ROLES.get(top) or "").split(";")[0].strip() if top else ""
-        net = [int(act), round(mb, 1), round(rate, 2), what, bool(getattr(meter, "waiting", 0))]
+        waiting = int(getattr(meter, "waiting", 0) or 0)
+        dem = getattr(self.s, "dem", None)
+        dem_pend = len(getattr(dem, "_inflight", ())) if dem is not None else 0
+        pend = max(waiting, dem_pend)
+        if pend > 0 and act == 0 and not what and dem_pend > 0:
+            what = "terrain heights"
+        net = [int(act), round(mb, 1), round(rate, 2), what, bool(waiting)]
+        if pend > 0:
+            net.append(int(pend))
         counts = (self.ground_progress(aid), roads, trees, far, tuple(net))
         now = time.monotonic()
         if counts == getattr(self, "progress_sent", None) or now - getattr(self, "progress_at", 0.0) < PROGRESS_S:

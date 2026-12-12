@@ -138,6 +138,7 @@ CONCRETE = "bne_bridge_concrete"  # plain concrete (tunnel.materials.json): a pr
 SOLAR = "bne_bld_solar"         # photovoltaic rooftop solar cells (buildings.materials.json)
 TIMBER = "bne_bld_timber"       # neutral timber cladding (buildings.materials.json)
 BRICK_NEUTRAL = "bne_bld_brick_neutral"  # neutral pale brick for colour tinting (buildings.materials.json)
+DE_TRIM = "bne_bld_de_trim"             # pooled 2K PBR architectural trim sheet (Stage 2 3-zone facades)
 SKY_WALL = "bne_bld_sky"    # the skyline's walls: plain (vertex colours), their windows lit at night (_sky_mesh)
 SKY_WALL_DAY = "bne_bld_skywin"     # ... with windows by day too (the far packs' sky style, PACK_STYLE: bne_sky_day_b)
 LANDMARK_IRON = "bne_lm_iron"   # a landmark's painted iron (landmarks.py; vertex colours), lit at night (nightlights.lua)
@@ -149,7 +150,7 @@ MATERIALS = (FACADE, SHOP, OFFICE, ROOF_FLAT, ROOF_SLATE, ROOF_SHINGLE, SIDING, 
              STONE, MARBLE, BRICK_WALL, CONCRETE, SKY_WALL, LANDMARK_IRON, LANDMARK_STONE, LANDMARK_LAMP,
              LANDMARK_FLOODLIT, LANDMARK_DIAL) + francehouses.MATERIALS + (GLASSHOUSE, ROOF_TILES, LOBBY, ROOF_SLATE_ROUND,
                                                                   ROOF_SLATE_DARK, ROOF_WOOD, STONE_RUBBLE, CINDER,
-                                                                  SKY_WALL_DAY, SOLAR, TIMBER, BRICK_NEUTRAL)
+                                                                  SKY_WALL_DAY, SOLAR, TIMBER, BRICK_NEUTRAL, DE_TRIM)
 LOOKS = {
     "bne_bridge_steel": (METALWALL, (0.50, 0.52, 0.54)),
     "bne_marble": (MARBLE, (1.0, 1.0, 1.0)),
@@ -165,7 +166,7 @@ LOOKS = {
     "bne_bld_fac_ochre": (FACADE, (1.0, 0.80, 0.52)), "bne_bld_fac_terracotta": (FACADE, (0.96, 0.66, 0.50)),
     "bne_bld_fac_salmon": (FACADE, (1.0, 0.80, 0.70)),
     SHOP: (SHOP, (1.0, 1.0, 1.0)), OFFICE: (OFFICE, (1.0, 1.0, 1.0)), SIDING: (SIDING, (0.93, 0.92, 0.88)),
-    LOBBY: (LOBBY, (1.0, 1.0, 1.0)),
+    LOBBY: (LOBBY, (1.0, 1.0, 1.0)), DE_TRIM: (DE_TRIM, (1.0, 1.0, 1.0)),
 }
 ROOF_TINTS = {               # per roof material: the colours a building's roof takes (hashed)
     ROOF_FLAT: ((0.85, 0.85, 0.85), (0.62, 0.62, 0.64), (0.95, 0.93, 0.88), (0.45, 0.45, 0.46), (0.75, 0.70, 0.64)),
@@ -909,6 +910,8 @@ class Spec:
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "name", "box_fill",
                  "de_eaves", "de_in", "de_hn", "de_fachwerk", "de_alpine", "de_brick_gables",
                  "de_fire_station", "de_fascia_label", "de_bell_tower", "de_clerestory",
+                 "facade_archetype", "plinth_h", "gf_mode", "upper_floors", "cornice_style",
+                 "wall_rgb", "plinth_rgb", "trim_rgb",
                  "lm_kind", "lm_meta", "interior_subtype", "pp")
 
     def __init__(self, **kw):
@@ -1883,8 +1886,18 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False, gmin=None
         ]
         g0 = float(z0 + (SKIRT_LITE_M if lite else SKIRT_M)) if gmin is None else float(gmin)
         g1 = g0 if gmax is None else float(gmax)
-        trim_mat = mat_idx["bne_bld_fac_white"]
+        de_flag = bool(getattr(spec, "de_in", False))
+        trim_mat = mat_idx[DE_TRIM if de_flag else "bne_bld_fac_white"]
         bal_mat = mat_idx[custom_look(FACADE, (0.76, 0.76, 0.74))]
+        wall_rgb = getattr(spec, "wall_rgb", None)
+        facade_mat = mats[0]
+        if wall_rgb is not None and len(wall_rgb) == 3:
+            facade_mat = (mats[0][0], (int(wall_rgb[0]), int(wall_rgb[1]), int(wall_rgb[2]), int(mats[0][1][3])))
+        plinth_rgb = getattr(spec, "plinth_rgb", None)
+        plinth_rgb_arg = [int(plinth_rgb[0]), int(plinth_rgb[1]), int(plinth_rgb[2])] if plinth_rgb is not None else None
+        trim_rgb = getattr(spec, "trim_rgb", None)
+        trim_rgb_arg = [int(trim_rgb[0]), int(trim_rgb[1]), int(trim_rgb[2])] if trim_rgb is not None else None
+        plinth_h_val = getattr(spec, "plinth_h", None)
         fast._ef.emit_building_walls_3d(
             m,
             np.ascontiguousarray(np.asarray(ring, np.float64)[:, :2]),
@@ -1905,8 +1918,14 @@ def _walls(m, spec, ring, z0, z_eave, mat_idx, lite=False, hole=False, gmin=None
             _interior_subtype(spec),
             consts_3d,
             [float(v) for v in WIN_UV],
-            mats[0], mats[1], trim_mat, bal_mat,
+            facade_mat, mats[1], trim_mat, bal_mat,
             edge_classes, edge_spans,
+            archetype=getattr(spec, "facade_archetype", None),
+            gf_mode=getattr(spec, "gf_mode", None),
+            plinth_h=float(plinth_h_val) if plinth_h_val is not None else None,
+            cornice_style=getattr(spec, "cornice_style", None),
+            plinth_rgb=plinth_rgb_arg,
+            trim_rgb=trim_rgb_arg,
         )
         return
     # each window its own brightness at night (see WIN_CELLS): the bands whose floors start at a hashed cell, near tiles
@@ -6550,6 +6569,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         out = road_clearance(out, carriageways, frame, x0, y0, elev, clear_stats, passages=passages)
     if de_info is not None and out:
         de_enhancer.apply_roof_overhangs(out)
+        de_enhancer.propagate_tile_palettes(out)
     return out
 
 

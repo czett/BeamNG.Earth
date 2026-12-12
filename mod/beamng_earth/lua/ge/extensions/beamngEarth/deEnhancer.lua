@@ -142,6 +142,11 @@ M.BLD_PBR = {
     clearCoatFactor = '0.75',
     clearCoatRoughnessFactor = '0.08',
   },
+  bne_bld_de_trim = {
+    metallicFactor = '0',
+    roughnessFactor = '1',
+    normalMapStrength = '1.15',
+  },
 }
 
 local BLD_PBR_KEYS = {}

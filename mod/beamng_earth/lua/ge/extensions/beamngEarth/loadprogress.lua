@@ -41,8 +41,17 @@ function M.active() return load ~= nil end
 function M.downloadText(net)
   if type(net) ~= 'table' then return nil end
   local act, rate = tonumber(net[1]) or 0, tonumber(net[3]) or 0
-  if act <= 0 then return nil end
-  local s = act == 1 and 'downloading 1 file' or string.format('downloading %d files', act)
+  local pend = math.max(0, math.floor(tonumber(net[6]) or 0))
+  if act <= 0 and pend <= 0 then return nil end
+  local s
+  if act > 0 then
+    s = act == 1 and 'downloading 1 file' or string.format('downloading %d files', act)
+    if pend > 0 then
+      s = s .. string.format(' (%d queued)', pend)
+    end
+  else
+    s = pend == 1 and '1 DEM tile remaining' or string.format('%d DEM tiles remaining', pend)
+  end
   -- what most of them are, and whether the world's own request limit for that source holds them (the user,
   -- 2026-11-11: players with gigabit lines read "1 MB/s" as their connection; it is the photo services' request
   -- limits, many small tiles at a fixed number a second): 'downloading 14 files · satellite photos, rate-limited'
