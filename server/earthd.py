@@ -11168,6 +11168,19 @@ class Connection:
             out["error"] = str(e)[:200]
         self.send(out)
 
+    async def map_details(self, msg):
+        """Cache-only 3D building footprints, local POIs, speed cameras, and DE A/B shields for EarthMap.vue."""
+        out = {"type": "map_details_result", "id": msg.get("id"), "buildings": [], "pois": [], "cameras": [], "shields": []}
+        try:
+            import mapdetails
+            res = await asyncio.get_running_loop().run_in_executor(self.s.place_pool, mapdetails.query, self.s.mapdata, msg)
+            if isinstance(res, dict):
+                out.update(res)
+        except Exception as e:
+            out["error"] = str(e)[:200]
+            log.debug("map_details: %s", out["error"])
+        self.send(out)
+
     async def cache_map(self, msg):
         """The map's cache view {"id", "z", "x0", "y0", "x1", "y1", "mode"?} -> cache_map_result {"id", "z", "x0",
         "y0", "w", "h", "cells" (base64, a level per cell), "gen", "ready", "error"?} (covermap.CoverMap.query)."""
@@ -11889,6 +11902,8 @@ class Connection:
             self.spawn(self.air_traffic(msg))
         elif kind == "debug_map":
             self.spawn(self.debug_map(msg))
+        elif kind == "map_details":             # 3D building footprints, local POIs, cameras, DE A/B shields (mapdetails.py)
+            self.spawn(self.map_details(msg))
         elif kind == "cache_map":               # the map's cache view: what is cached where (covermap.py)
             self.spawn(self.cache_map(msg))
         elif kind == "area_plan":               # the map's picked area: the estimate for its confirm box (areas.py)

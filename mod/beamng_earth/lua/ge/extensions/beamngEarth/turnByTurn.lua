@@ -18,6 +18,8 @@ M.PREFS_FILE = '/settings/beamngEarth_nav.json'
 M.DESIGNS = { 'gmaps_card', 'round_minimap', 'ets_advisor' }
 M.VALID_DESIGNS = { gmaps_card = true, round_minimap = true, ets_advisor = true }
 M.VALID_UNITS = { metric = true, imperial = true }
+M.VALID_THEMES = { auto = true, light = true, dark = true }
+M.VALID_STYLES = { standard = true, hybrid = true, terrain = true }
 M.MINIMAP_SIZE_MIN = 180
 M.MINIMAP_SIZE_MAX = 320
 M.MINIMAP_SIZE_DEFAULT = 236
@@ -59,6 +61,14 @@ local state = {
   hideWorldMarkers = false,
   northUp = false,
   minimapSize = 236,
+  mapTheme = 'auto',
+  mapStyle = 'standard',
+  buildings3d = true,
+  poiPins = true,
+  speedCameras = true,
+  telemetryGrid = false,
+  routeChevrons = true,
+  autoZoom = true,
   prefsLoaded = false,
 
   -- Cached route & maneuvers
@@ -711,6 +721,14 @@ function M.savePrefs(path)
     hideWorldMarkers = state.hideWorldMarkers,
     northUp = state.northUp,
     minimapSize = state.minimapSize,
+    mapTheme = state.mapTheme,
+    mapStyle = state.mapStyle,
+    buildings3d = state.buildings3d,
+    poiPins = state.poiPins,
+    speedCameras = state.speedCameras,
+    telemetryGrid = state.telemetryGrid,
+    routeChevrons = state.routeChevrons,
+    autoZoom = state.autoZoom,
   }
   local ok, res = pcall(write, path or M.PREFS_FILE, out, true)
   return ok and res ~= false
@@ -736,6 +754,14 @@ function M.loadPrefs(path)
   if data.hideWorldMarkers ~= nil then state.hideWorldMarkers = data.hideWorldMarkers == true end
   if data.northUp ~= nil then state.northUp = data.northUp == true end
   if data.minimapSize ~= nil then state.minimapSize = clampMinimapSize(data.minimapSize) end
+  if type(data.mapTheme) == 'string' and M.VALID_THEMES[data.mapTheme] then state.mapTheme = data.mapTheme end
+  if type(data.mapStyle) == 'string' and M.VALID_STYLES[data.mapStyle] then state.mapStyle = data.mapStyle end
+  if data.buildings3d ~= nil then state.buildings3d = data.buildings3d == true end
+  if data.poiPins ~= nil then state.poiPins = data.poiPins == true end
+  if data.speedCameras ~= nil then state.speedCameras = data.speedCameras == true end
+  if data.telemetryGrid ~= nil then state.telemetryGrid = data.telemetryGrid == true end
+  if data.routeChevrons ~= nil then state.routeChevrons = data.routeChevrons == true end
+  if data.autoZoom ~= nil then state.autoZoom = data.autoZoom == true end
   -- Apply world marker preference to gps.lua if loaded
   local okG, gps = pcall(require, 'beamngEarth/gps')
   if okG and gps and gps.setWorldArrows then
@@ -817,6 +843,36 @@ function M.setMinimapSize(size)
   state.minimapSize = clampMinimapSize(size)
   M.savePrefs()
   return state.minimapSize
+end
+
+function M.setMapPref(key, val)
+  ensurePrefs()
+  if key == 'mapTheme' then
+    if type(val) ~= 'string' or not M.VALID_THEMES[val] then return state.mapTheme, false end
+    state.mapTheme = val
+  elseif key == 'mapStyle' then
+    if type(val) ~= 'string' or not M.VALID_STYLES[val] then return state.mapStyle, false end
+    state.mapStyle = val
+  elseif key == 'buildings3d' or key == 'poiPins' or key == 'speedCameras'
+      or key == 'telemetryGrid' or key == 'routeChevrons' or key == 'autoZoom' then
+    state[key] = val == true
+  else
+    return nil, false
+  end
+  M.savePrefs()
+  return state[key], true
+end
+
+local function resolveIsNight()
+  local sky = package.loaded['beamngEarth/sky'] or rawget(_G, 'beamngEarth_sky')
+  if type(sky) == 'table' and type(sky.isNight) == 'function' then
+    local ok, r = pcall(sky.isNight)
+    if ok and type(r) == 'boolean' then return r end
+  end
+  local core = rawget(_G, 'beamngEarth_core')
+  local tod = core and core._state and core._state()
+  if type(tod) == 'table' and type(tod.night) == 'boolean' then return tod.night end
+  return false
 end
 
 -- In-cockpit infotainment setters (Phase B2). resetTrip zeroes Trip A ('a'), B ('b') or both.
@@ -1459,6 +1515,15 @@ function M.hudPayload()
     hideWorldMarkers = state.hideWorldMarkers,
     northUp = state.northUp,
     minimapSize = state.minimapSize,
+    mapTheme = state.mapTheme,
+    mapStyle = state.mapStyle,
+    buildings3d = state.buildings3d,
+    poiPins = state.poiPins,
+    speedCameras = state.speedCameras,
+    telemetryGrid = state.telemetryGrid,
+    routeChevrons = state.routeChevrons,
+    autoZoom = state.autoZoom,
+    isNight = resolveIsNight(),
     maneuver = state.maneuver,
     streetName = state.streetName,
     roadRef = state.roadRef,
@@ -1524,6 +1589,14 @@ function M._resetForTest()
   state.hideWorldMarkers = false
   state.northUp = false
   state.minimapSize = M.MINIMAP_SIZE_DEFAULT
+  state.mapTheme = 'auto'
+  state.mapStyle = 'standard'
+  state.buildings3d = true
+  state.poiPins = true
+  state.speedCameras = true
+  state.telemetryGrid = false
+  state.routeChevrons = true
+  state.autoZoom = true
   state.prefsLoaded = true
   state.chimeSeq = 0
   state.chimeKind = nil

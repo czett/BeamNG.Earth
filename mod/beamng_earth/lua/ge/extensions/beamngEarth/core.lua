@@ -1849,6 +1849,17 @@ local function onMessage(msg)
       M._plantResults = M._plantResults or {}
       M._plantResults[msg.id] = { items = msg.items or {}, error = msg.error }
     end
+  elseif t == 'map_details_result' then      -- 3D building footprints, POIs, cameras, DE shields (settings.uiMapDetails)
+    if msg.id then
+      M._mapDetailsResults = M._mapDetailsResults or {}
+      M._mapDetailsResults[msg.id] = {
+        buildings = msg.buildings or {},
+        pois = msg.pois or {},
+        cameras = msg.cameras or {},
+        shields = msg.shields or {},
+        error = msg.error,
+      }
+    end
   elseif t == 'bldfar_tile' then
     -- far buildings (server buildings.far_tile, --buildings on): render-only, roads.lua
     roads.onFarTile(msg, st.anchorId)
@@ -4430,6 +4441,29 @@ end
 function M.takePlants(id)
   local r = M._plantResults and M._plantResults[id]
   if r then M._plantResults[id] = nil end
+  return r
+end
+function M.requestMapDetails(id, s, w, n, e, z, opts)
+  if not net.isConnected() then return false end
+  opts = opts or {}
+  net.send({
+    type = 'map_details',
+    id = id,
+    s = s,
+    w = w,
+    n = n,
+    e = e,
+    z = z,
+    buildings = opts.buildings ~= false,
+    pois = opts.pois ~= false,
+    cameras = opts.cameras ~= false,
+    shields = opts.shields ~= false,
+  })
+  return true
+end
+function M.takeMapDetails(id)
+  local r = M._mapDetailsResults and M._mapDetailsResults[id]
+  if r then M._mapDetailsResults[id] = nil end
   return r
 end
 -- Console: the plants held nearest the camera.

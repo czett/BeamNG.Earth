@@ -81,6 +81,11 @@ export function setMinimapSize(size) {
   runAction(`beamngEarth_settings and beamngEarth_settings.uiNavSetMinimapSize and beamngEarth_settings.uiNavSetMinimapSize(${n}) or nil`)
 }
 
+export function setMapPref(key, val) {
+  const lit = typeof val === "boolean" ? (val ? "true" : "false") : JSON.stringify(String(val ?? ""))
+  runAction(`beamngEarth_settings and beamngEarth_settings.uiNavSetMapPref and beamngEarth_settings.uiNavSetMapPref(${JSON.stringify(String(key || ""))}, ${lit}) or nil`)
+}
+
 export function resetTrip(which) {
   const w = which === "b" ? "b" : (which === "all" ? "all" : "a")
   runAction(`beamngEarth_turnByTurn and beamngEarth_turnByTurn.resetTrip and beamngEarth_turnByTurn.resetTrip(${JSON.stringify(w)}) or nil`)

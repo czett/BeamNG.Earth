@@ -1,0 +1,160 @@
+// node mod/tests/test_map_apple_ui.mjs
+// Tests for BeamNG Dev Look × Apple map settings persistence, theme switching,
+// 3D building footprints, route chevrons, POI clustering/brand badges, and minimap HUD syntax.
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import * as mt from "../beamng_earth/ui/ui-vue/mods/beamngEarth/maptheme.js"
+import * as mb from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mapbuildings.js"
+import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
+
+// 1. Persisted map & navigation settings
+{
+  const mem = new Map()
+  const storage = {
+    getItem: k => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+  }
+  const def = mt.loadMapSettings(storage)
+  assert.equal(def.theme, "auto")
+  assert.equal(def.style, "standard")
+  assert.equal(def.buildings3d, true)
+  assert.equal(def.poiPins, true)
+  assert.equal(def.speedCameras, true)
+  assert.equal(def.telemetryGrid, false, "Lat/Lon grid defaults OFF")
+  assert.equal(def.routeChevrons, true)
+  assert.equal(def.autoZoom, true)
+  assert.equal(def.chimeEnabled, true)
+  assert.equal(def.units, "metric")
+
+  mt.saveMapSettings(storage, {
+    ...def,
+    theme: "light",
+    style: "hybrid",
+    buildings3d: false,
+    telemetryGrid: true,
+    units: "imperial",
+  })
+  const reloaded = mt.loadMapSettings(storage)
+  assert.equal(reloaded.theme, "light")
+  assert.equal(reloaded.style, "hybrid")
+  assert.equal(reloaded.buildings3d, false)
+  assert.equal(reloaded.telemetryGrid, true)
+  assert.equal(reloaded.units, "imperial")
+
+  // Invalid values are sanitized cleanly
+  const clean = mt.sanitizeMapSettings({ theme: "neon", style: "wireframe", units: "knots", telemetryGrid: "yes" })
+  assert.equal(clean.theme, "auto")
+  assert.equal(clean.style, "standard")
+  assert.equal(clean.units, "metric")
+  assert.equal(clean.telemetryGrid, false)
+
+  // Remote nav prefs merge cleanly
+  const merged = mt.mergeNavPrefs(def, { mapTheme: "dark", mapStyle: "terrain", routeChevrons: false, units: "imperial" })
+  assert.equal(merged.theme, "dark")
+  assert.equal(merged.style, "terrain")
+  assert.equal(merged.routeChevrons, false)
+  assert.equal(merged.units, "imperial")
+}
+
+// 2. Theme switching (Light / Dark / Auto synced with weather & time-of-day)
+{
+  assert.equal(mt.resolveTheme("light", { night: true }), "light")
+  assert.equal(mt.resolveTheme("dark", { night: false }), "dark")
+  assert.equal(mt.resolveTheme("auto", { night: true }), "dark")
+  assert.equal(mt.resolveTheme("auto", { night: false }), "light")
+  assert.equal(mt.resolveTheme("auto", { localTime: "22:15" }), "dark")
+  assert.equal(mt.resolveTheme("auto", { localTime: "13:30" }), "light")
+  assert.equal(mt.resolveTheme("auto", null, true), "dark")
+  assert.equal(mt.resolveTheme("auto", null, false), "light")
+
+  // Map styles
+  assert.equal(mt.mapStyleConfig("standard", "light").tileBase, "map")
+  assert.equal(mt.mapStyleConfig("standard", "dark").tileClass, "tile-standard-dark")
+  assert.equal(mt.mapStyleConfig("hybrid", "dark").tileBase, "sat")
+  assert.equal(mt.mapStyleConfig("hybrid", "light").useLabels, true)
+  assert.equal(mt.mapStyleConfig("terrain", "light").tileClass, "tile-terrain-light")
+
+  // Speed-adaptive auto-zoom & smooth fly-to
+  assert.ok(mt.speedAdaptiveZoom(15) > mt.speedAdaptiveZoom(120))
+  const mid = mt.flyToStep({ lat0: 51, lon0: 7, z0: 12, lat1: 52, dLon: 1, z1: 16, t0: 1000, durationMs: 400 }, 1200)
+  assert.ok(mid.lat > 51.5 && mid.lat < 52 && mid.done === false)
+  const end = mt.flyToStep({ lat0: 51, lon0: 7, z0: 12, lat1: 52, dLon: 1, z1: 16, t0: 1000, durationMs: 400 }, 1500)
+  assert.equal(end.done, true)
+  assert.equal(end.lat, 52)
+  assert.equal(end.z, 16)
+}
+
+// 3. 3D Building footprints & extrusions (z >= 15.5) + route chevrons
+{
+  assert.equal(mb.BUILDING_MIN_Z, 15.5)
+  assert.deepEqual(mb.extrusionOffset(20, 14.5), { dx: 0, dy: 0 }, "no extrusion below z 15.5")
+  const offTall = mb.extrusionOffset(60, 16.5)
+  const offShort = mb.extrusionOffset(8, 16.5)
+  assert.ok(Math.abs(offTall.dy) > Math.abs(offShort.dy), "taller buildings extrude further")
+
+  let fills = 0, strokes = 0, clears = 0
+  const fakeCtx = {
+    clearRect() { clears++ },
+    save() {}, restore() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    fill() { fills++ }, stroke() { strokes++ },
+  }
+  const buildings = [
+    { pts: [[51.500, 7.460], [51.500, 7.461], [51.501, 7.461], [51.501, 7.460]], h: 18, kind: "commercial" },
+    { pts: [[51.502, 7.460], [51.502, 7.461], [51.503, 7.461], [51.503, 7.460]], h: 32, kind: "landmark" },
+  ]
+  const screen = (lat, lon) => ({ x: 400 + (lon - 7.460) * 50000, y: 300 - (lat - 51.500) * 50000 })
+
+  assert.equal(mb.paintBuildings3d(fakeCtx, buildings, { screen, z: 15.0, theme: "light", width: 800, height: 600 }), 0)
+  const drawn = mb.paintBuildings3d(fakeCtx, buildings, { screen, z: 16.2, theme: "dark", width: 800, height: 600 })
+  assert.equal(drawn, 2, "draws visible 3D buildings at z >= 15.5")
+  assert.ok(clears >= 2 && fills > 4 && strokes >= 4)
+
+  // Route chevrons
+  const chevrons = mb.routeChevrons([{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 200 }], 50, 20)
+  assert.ok(chevrons.length >= 6, "generates evenly-spaced route chevrons")
+  assert.equal(chevrons[0].angleDeg, 0)
+  assert.equal(chevrons[chevrons.length - 1].angleDeg, 90)
+}
+
+// 4. POI brand badges & spatial clustering / decluttering
+{
+  assert.equal(poi.poiMeta({ kind: "fuel", name: "Aral Tankstelle" }).color, "#0066B3")
+  assert.equal(poi.poiMeta({ kind: "shop", name: "REWE City" }).label, "REWE")
+  assert.equal(poi.poiMeta({ kind: "camera", name: "Blitzer" }).color, "#EF4444")
+
+  const screen = (lat, lon) => ({ x: 400 + (lon - 7.46) * 10000, y: 300 - (lat - 51.5) * 10000 })
+  const items = [
+    { lat: 51.5000, lon: 7.4600, name: "Aral", kind: "fuel" },
+    { lat: 51.5002, lon: 7.4602, name: "REWE", kind: "shop" },
+    { lat: 51.5001, lon: 7.4601, name: "Hbf", kind: "transit" },
+    { lat: 51.5080, lon: 7.4700, name: "Blitzer B1", kind: "camera" },
+  ]
+
+  // Zoomed out -> dense POIs cluster
+  const clustered = poi.clusterPois(items, { z: 13.0, screen, width: 800, height: 600, poiPins: true, speedCameras: true })
+  assert.ok(clustered.some(m => m.cluster && m.count === 3), "dense POIs cluster below z 15.2")
+  assert.ok(clustered.some(m => !m.cluster && m.kind === "camera"), "isolated camera stays individual")
+
+  // Zoomed in -> expanded individually with decluttered labels
+  const expanded = poi.clusterPois(items, { z: 16.0, screen, width: 800, height: 600, poiPins: true, speedCameras: true })
+  assert.equal(expanded.length, 4)
+  assert.ok(expanded.every(m => !m.cluster))
+
+  // Independent toggles
+  const camsOnly = poi.clusterPois(items, { z: 16.0, screen, width: 800, height: 600, poiPins: false, speedCameras: true })
+  assert.deepEqual(camsOnly.map(m => m.kind), ["camera"])
+  const poisOnly = poi.clusterPois(items, { z: 16.0, screen, width: 800, height: 600, poiPins: true, speedCameras: false })
+  assert.ok(poisOnly.every(m => m.kind !== "camera"))
+}
+
+// 5. In-game minimap / TBT HUD app syntax & theme palette check
+{
+  const appSrc = readFileSync(new URL("../beamng_earth/ui/modules/apps/BeamNGEarthNav/app.js", import.meta.url), "utf8")
+  new Function("angular", appSrc) // Syntax-check app.js
+  assert.match(appSrc, /#1A73E8/, "minimap uses Navigation Blue route")
+  assert.match(appSrc, /bng-nav-route-chev/, "minimap renders directional route chevrons")
+  assert.match(appSrc, /MM_THEMES/, "minimap supports synced Light & Dark themes")
+}
+
+console.log("test_map_apple_ui ok")
