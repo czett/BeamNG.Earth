@@ -595,12 +595,12 @@ end
 -- drawn first, always, and the translucent lines, crossings and gutters over it.
 -- The dirt and gravel strips stay translucent (dirtroad.materials.json, from PR #455): an opacity map on their second
 -- uv fades their sides and open ends into the ground; the server lists them first in a road mesh, the lines over them.
-M.OPAQUE = { 'road_asphalt_2lane', 'italy_cobblestone' }
+M.OPAQUE = { 'road_asphalt_2lane', 'italy_cobblestone', 'bne_cobblestone_pbr' }
 -- The opaque road surfaces cast no sun shadow (from Madderose's PR #41). Translucent, as the stock decal materials are,
 -- they drew none; made opaque (above) they joined the shadow pass: every road tile's mesh drawn into each shadow
 -- cascade every frame (the tiles are dynamic TSStatics, no cached shadow map), for a shadow that fell under the road
 -- itself. The decks' slabs, the curbs and the sidewalks keep theirs.
-M.NO_SHADOW = { 'road_asphalt_2lane', 'italy_cobblestone', 'm_gm_concrete_plain', 'bne_deck_concrete' }
+M.NO_SHADOW = { 'road_asphalt_2lane', 'italy_cobblestone', 'bne_cobblestone_pbr', 'm_gm_concrete_plain', 'bne_deck_concrete' }
 
 function M.loadWalkMaterials(walk)
   if type(walk) == 'table' and walk.townBrick and not M.townBrickLoaded then
@@ -629,8 +629,8 @@ M.SURFACE_PROFILES = {
   autobahn_asphalt  = { material = 'road_asphalt_2lane',    groundType = 'ASPHALT',     friction = 1.00, roughness = 0.14, baseColorFactor = '0.96 0.96 0.98 1' },
   weathered_asphalt = { material = 'road_asphalt_2lane',    groundType = 'ASPHALT_OLD', friction = 0.90, roughness = 0.42, baseColorFactor = '0.84 0.84 0.86 1' },
   concrete          = { material = 'm_gm_concrete_plain',   groundType = 'CONCRETE',    friction = 0.96, roughness = 0.22, baseColorFactor = '0.92 0.92 0.90 1' },
-  paving_stones     = { material = 'italy_cobblestone',     groundType = 'COBBLESTONE', friction = 0.85, roughness = 0.45, baseColorFactor = '0.92 0.90 0.88 1' },
-  cobble            = { material = 'italy_cobblestone',     groundType = 'COBBLESTONE', friction = 0.78, roughness = 0.58, baseColorFactor = '0.90 0.88 0.85 1' },
+  paving_stones     = { material = 'bne_cobblestone_pbr',   groundType = 'COBBLESTONE', friction = 0.85, roughness = 0.45, baseColorFactor = '1 1 1 1' },
+  cobble            = { material = 'bne_cobblestone_pbr',   groundType = 'COBBLESTONE', friction = 0.78, roughness = 0.58, baseColorFactor = '1 1 1 1' },
   gravel            = { material = 'bne_dirt_gravel',       groundType = 'GRAVEL',      friction = 0.72, roughness = 0.68, baseColorFactor = '0.90 0.88 0.84 1' },
   dirt              = { material = 'bne_dirt_variation_01', groundType = 'DIRT',        friction = 0.60, roughness = 0.82, baseColorFactor = '0.82 0.78 0.72 1' },
   mud               = { material = 'm_dirt_road',           groundType = 'MUD',         friction = 0.45, roughness = 0.88, baseColorFactor = '0.70 0.64 0.58 1' },
@@ -656,6 +656,7 @@ M.CLASS_SURFACE_MAP = {
 M.MATERIAL_SURFACE_MAP = {
   road_asphalt_2lane    = 'autobahn_asphalt',
   italy_cobblestone     = 'cobble',
+  bne_cobblestone_pbr   = 'cobble',
   m_gm_concrete_plain   = 'concrete',
   bne_dirt_gravel       = 'gravel',
   bne_dirt_variation_01 = 'dirt',
@@ -668,6 +669,7 @@ M.MATERIAL_SURFACE_MAP = {
 M.MATERIAL_GROUND_TYPES = {
   road_asphalt_2lane    = 'ASPHALT',
   italy_cobblestone     = 'COBBLESTONE',
+  bne_cobblestone_pbr   = 'COBBLESTONE',
   m_gm_concrete_plain   = 'CONCRETE',
   bne_dirt_gravel       = 'GRAVEL',
   bne_dirt_variation_01 = 'DIRT',

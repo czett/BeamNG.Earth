@@ -1348,7 +1348,7 @@ def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rail
                 supported_decks_out=None, roads=()):
     enabled = euguardrails.enabled()
     context_box = exact
-    if enabled and any(euguardrails.is_motorway_mainline(spec) for _, spec, *_ in roads):
+    if enabled and any(euguardrails.needs_outer_guardrail(spec) for _, spec, *_ in roads):
         # Inspect mapped verges and terminals across the tile seam. Ownership
         # remains local, even when the neighbouring rail suppresses a fallback.
         pad = euguardrails.VERGE_CONTEXT_M

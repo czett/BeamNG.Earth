@@ -42,10 +42,10 @@
       <!-- Crisp HiDPI Vector Map (z >= 14.0) + 2D/3D Building Footprints -->
       <canvas v-show="vectorVisible" ref="vectorEl" class="vector-canvas"
               :width="Math.round(w * dpr)" :height="Math.round(h * dpr)"
-              :style="{ width: w + 'px', height: h + 'px' }" />
+              :style="{ width: w + 'px', height: h + 'px', transform: vectorTransform, transformOrigin: '0 0' }" />
       <canvas v-show="buildings3dVisible" ref="buildingsEl" class="buildings-canvas"
               :width="Math.round(w * dpr)" :height="Math.round(h * dpr)"
-              :style="{ width: w + 'px', height: h + 'px' }" />
+              :style="{ width: w + 'px', height: h + 'px', transform: vectorTransform, transformOrigin: '0 0' }" />
       <canvas v-show="debugOn" ref="debugEl" class="debug-canvas" :width="w" :height="h" />
       <canvas v-show="cacheOn" ref="cacheEl" class="cache-canvas" :width="w" :height="h" />
 
@@ -956,11 +956,23 @@ function centreOn(lat, lon, z) {
 // ---- Smooth Fly-To & Inertial Panning ----------------------------------------------------
 let flyAnim = null, flyFrame = 0
 let inertia = null, inertiaFrame = 0
+let targetZoom = null, zoomAnchor = null, zoomAnimFrame = 0, vectorRebuildTimer = null
+const zooming = ref(false)
+const vectorSnapshot = ref(null)
 const nextFrame = window.requestAnimationFrame ? f => window.requestAnimationFrame(f) : f => setTimeout(f, 16)
+
+function stopZoom() {
+  targetZoom = null
+  zoomAnchor = null
+  zooming.value = false
+  if (zoomAnimFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(zoomAnimFrame)
+  zoomAnimFrame = 0
+}
 
 function stopMotion() {
   flyAnim = null
   inertia = null
+  stopZoom()
   if (flyFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(flyFrame)
   if (inertiaFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(inertiaFrame)
   flyFrame = 0
@@ -1215,8 +1227,16 @@ function askMapDetails() {
   })
 }
 
+const vectorTransform = computed(() => {
+  const snap = vectorSnapshot.value
+  const v = view.value
+  if (!snap || (!zooming.value && Math.abs(v.z - snap.z) < 1e-4)) return "none"
+  return mv.subZoomTransform(snap, v.z, screen, w.value, h.value)
+})
+
 function drawVectorAndBuildings() {
   buildingsFrame = null
+  vectorSnapshot.value = { lat: view.value.lat, lon: view.value.lon, z: view.value.z }
   const vcv = vectorEl.value
   if (vcv) {
     const vctx = vcv.getContext("2d")
@@ -1255,11 +1275,24 @@ function queueBuildingsDraw() {
   if (buildingsFrame === null) buildingsFrame = nextFrame(drawVectorAndBuildings) || 1
 }
 
-watch([view, w, h, dpr], () => { scheduleMapDetails(220); nextTick(queueBuildingsDraw) })
+function scheduleVectorRebuild(delayMs = 90) {
+  clearTimeout(vectorRebuildTimer)
+  vectorRebuildTimer = setTimeout(() => { nextTick(queueBuildingsDraw) }, delayMs)
+}
+
+watch([view, w, h, dpr], () => {
+  scheduleMapDetails(220)
+  if (zooming.value) {
+    scheduleVectorRebuild(90)
+  } else {
+    nextTick(queueBuildingsDraw)
+  }
+})
 watch([mapDetailsBuildings, mapDetailsRoads, mapDetailsWater, mapDetailsLanduse, buildings3dVisible, vectorVisible, resolvedTheme, () => mapSettings.value.style], () => nextTick(queueBuildingsDraw))
 watch(() => [mapSettings.value.buildings3d, mapSettings.value.poiPins, mapSettings.value.speedCameras], () => scheduleMapDetails(40))
 onUnmounted(() => {
-  detailsSeq++; clearTimeout(detailsTimer); clearTimeout(detailsPoll)
+  detailsSeq++; clearTimeout(detailsTimer); clearTimeout(detailsPoll); clearTimeout(vectorRebuildTimer)
+  stopZoom()
   if (buildingsFrame !== null && window.cancelAnimationFrame) window.cancelAnimationFrame(buildingsFrame)
 })
 
@@ -1565,16 +1598,45 @@ function onUp(ev) {
   }
 }
 
+function stepContinuousZoom() {
+  zoomAnimFrame = 0
+  if (targetZoom === null) { zooming.value = false; return }
+  const v = view.value
+  const step = mv.smoothZoomStep(v.z, targetZoom, mv.ZOOM_SMOOTH_ALPHA)
+  const anchor = followingPlayer()
+    ? { x: w.value / 2, y: h.value / 2 }
+    : (zoomAnchor || { x: w.value / 2, y: h.value / 2 })
+  view.value = mm.zoomAt(v.lat, v.lon, v.z, step.z, anchor.x, anchor.y, w.value, h.value)
+  if (step.settled) {
+    targetZoom = null
+    zooming.value = false
+    scheduleVectorRebuild(40)
+  } else {
+    zoomAnimFrame = nextFrame(stepContinuousZoom) || 1
+  }
+}
+
 function onWheel(ev) {
-  stopMotion()
+  flyAnim = null
+  inertia = null
+  if (flyFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(flyFrame)
+  if (inertiaFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(inertiaFrame)
+  flyFrame = 0
+  inertiaFrame = 0
   const p = localXY(ev)
   const v = view.value
-  const step = Math.abs(ev.deltaY) < 40 ? 0.35 : 0.65
-  const z2 = v.z + (ev.deltaY < 0 ? step : -step)
-  if (followingPlayer()) { view.value = mm.zoomAt(v.lat, v.lon, v.z, z2, w.value / 2, h.value / 2, w.value, h.value); return }
-  const r = mm.zoomAt(v.lat, v.lon, v.z, z2, p.x, p.y, w.value, h.value)
-  if (Math.abs(p.x - w.value / 2) > 2 || Math.abs(p.y - h.value / 2) > 2) follow.value = false
-  view.value = r
+  const rawDelta = -ev.deltaY * (ev.deltaMode === 1 ? 0.08 : 0.0028)
+  const deltaZ = Math.max(-0.85, Math.min(0.85, rawDelta))
+  const baseZ = targetZoom !== null ? targetZoom : v.z
+  targetZoom = Math.max(mm.MIN_Z, Math.min(mm.MAX_Z, baseZ + deltaZ))
+  if (followingPlayer()) {
+    zoomAnchor = { x: w.value / 2, y: h.value / 2 }
+  } else {
+    zoomAnchor = p
+    if (Math.abs(p.x - w.value / 2) > 2 || Math.abs(p.y - h.value / 2) > 2) follow.value = false
+  }
+  zooming.value = true
+  if (!zoomAnimFrame) zoomAnimFrame = nextFrame(stepContinuousZoom) || 1
 }
 
 function onDblClick(ev) {

@@ -1499,3 +1499,32 @@ class NoRecordTunnels(unittest.TestCase):
                 except OSError:
                     continue
         self.assertEqual(hits, [])
+
+
+class TwinBoreDividerAndClearanceTest(unittest.TestCase):
+    def test_parallel_oneway_bores_emit_center_dividing_wall(self):
+        sp = Spec(7.5, "paved", True, "trunk", oneway=True)
+        xa = np.array([[0.0, 0.0], [100.0, 0.0]])
+        xb = np.array([[0.0, 14.0], [100.0, 14.0]])
+        za = np.array([10.0, 10.0])
+        parts = [("a#0", sp, xa, za, 0.0), ("b#0", sp, xb, za, 0.0)]
+        divs = roads.parallel_bore_dividers(parts, max_sep_m=22.0)
+        self.assertEqual(len(divs), 1)
+        mid = divs[0][2]
+        self.assertAlmostEqual(float(np.median(mid[:, 1])), 7.0, places=2)
+        import roadmesh
+        mesh = roadmesh.tunnel(
+            [{"m": "bne_tunnel", "tl": 11.0, "p": 20, "n": mid.tolist(), "w": 0.6,
+              "tunnel": True, "center_wall_only": True, "fixed": True}],
+            np.zeros(3),
+        )
+        self.assertIsNotNone(mesh)
+        self.assertGreater(len(mesh[1]), 0)
+
+    def test_tunnel_ceiling_clearance_is_at_least_1_2m(self):
+        self.assertGreaterEqual(roads.ARCH_SOIL_MIN, 1.2)
+        sp = Spec(7.5, "paved", True, "trunk", oneway=True)
+        xy = np.array([[0.0, 0.0], [40.0, 0.0]])
+        part = ("t1", sp, xy, np.array([10.0, 10.0]), 0.0)
+        out = roads.arch_raise([part], {"t1": 5.4}, np.array([20.0]), np.array([0.0]), np.array([12.0]))
+        self.assertAlmostEqual(float(out[0]), 10.0 + 5.4 + 1.2)

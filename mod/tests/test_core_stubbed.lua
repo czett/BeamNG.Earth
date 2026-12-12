@@ -1475,4 +1475,28 @@ do
   roads.onDrop = origDrop
   T.check(seen + left == 3, string.format('a road queue split over frames loses nothing (%d handled + %d left)', seen, left))
 end
+
+do
+  -- Velocity-aligned high-speed streaming: forward cone params, queue sorting, zero drainDiv bottleneck
+  T.check(core._netq.drainDiv == 0, 'drainDiv bottleneck is removed (0)')
+  T.check((core._netq.expressMs or 0) >= 4.5, 'expressMs is at least 4.5 ms')
+  local laSlow = core.forwardCorridorParams(10)
+  local laMid = core.forwardCorridorParams(50)
+  local laFast = core.forwardCorridorParams(150)
+  T.check(laSlow == 280.0, 'forwardCorridorParams clamps low speed to 280 m')
+  T.check(math.abs(laMid - 425.0) < 1e-6, 'forwardCorridorParams scales 50 m/s to 425 m')
+  T.check(laFast == 950.0, 'forwardCorridorParams clamps high speed to 950 m')
+
+  local q = {
+    { id = 'behind', x = 0, y = -200 },
+    { id = 'side',   x = 300, y = 0 },
+    { id = 'far_fwd', x = 20, y = 400 },
+    { id = 'near_fwd', x = 10, y = 100 },
+  }
+  core._sortNetQueue(q, 1, 0, 0, 0, 1, 500, nil)
+  T.check(q[1].id == 'near_fwd', 'nearest forward-cone packet ranks #1')
+  T.check(q[2].id == 'far_fwd', 'farther forward-cone packet ranks #2')
+  T.check(q[3].id == 'side', 'side packet ranks after forward cone')
+  T.check(q[4].id == 'behind', 'stale packet behind car (dot < -0.25) ranks last')
+end
 T.done('test_core_stubbed')

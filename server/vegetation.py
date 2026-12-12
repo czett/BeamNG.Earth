@@ -712,6 +712,7 @@ class Vegetation:
                 _mask_roads(c2.layers.get("roads"), road, chm, specs=self._specs, walks=True)
                 _mask_roads(c2.layers.get("roads"), curb, chm, push, clear=TREE_PIT_M, specs=self._specs)
                 _mask_decks(c2.layers.get("roads"), deck, chm, self._specs)
+                _mask_tunnels(c2.layers.get("roads"), deck, chm, self._specs)
                 got = _road_segs(c2.layers.get("roads"), h.shape, chm, CLUMP_ROAD_MARGIN_DEFAULT_M, self._specs,
                                  margins=CLUMP_ROAD_MARGIN_M)
                 if got is not None:
@@ -2019,6 +2020,41 @@ def _mask_corners(road_cells, masks, chm, bounds, urban=None, widths=None, grow=
 
 
 DECK_CLEAR_M = 2.0          # m past a bridge deck's edge (its sidewalks and parapets) no tree stands
+TUNNEL_CLEAR_M = 4.0        # m past a tunnel footprint's edge no tree/shrub spawns (prevents ceiling protrusions)
+
+
+def _mask_tunnels(f, mask, chm, specs, clear=TUNNEL_CLEAR_M):
+    """Mark tunnel footprints + clear buffer on the CHM-grid mask so trees never protrude through tunnel ceilings."""
+    if f is None or not len(f.kind):
+        return
+    import roads as roadsmod
+    try:
+        tspecs = roadsmod.tunnel_specs(f)
+    except Exception as e:
+        log.debug("vegetation: tunnel specs: %s: %s", type(e).__name__, e)
+        return
+    if not any(t is not None for t in tspecs):
+        return
+    n_r, n_c = mask.shape
+    segs, hws = [], []
+    for i, t in enumerate(tspecs):
+        if t is None:
+            continue
+        half_m = t.width / 2 + float(clear)
+        for ring in roadsmod.tunnel_parts(f, i):
+            ring = np.asarray(ring, np.float64)
+            if len(ring) < 2:
+                continue
+            x, y = _to3857(ring[:, 0], ring[:, 1])
+            c, r = (np.asarray(x) - chm.x0) / chm.dx, (chm.y0 - np.asarray(y)) / chm.dy
+            hw = half_m / (chm.dx * max(0.05, dmath.cos(math.radians(float(ring[:, 1].mean())))))
+            if c.max() < -hw or r.max() < -hw or c.min() > n_c + hw or r.min() > n_r + hw:
+                continue
+            segs.append(np.stack([c[:-1], r[:-1], c[1:], r[1:]], axis=1))
+            hws.append(np.full(len(c) - 1, hw))
+    if segs:
+        fast._ef.road_corridors(mask, None, np.ascontiguousarray(np.concatenate(segs), np.float64),
+                                np.ascontiguousarray(np.concatenate(hws), np.float64))
 
 
 def _mask_decks(f, mask, chm, specs):

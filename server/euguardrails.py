@@ -85,8 +85,29 @@ def _near_barrier(q,segments,reach=2.0):
     return bool((dnp.norm(q-a-t[:,None]*d,axis=1)<reach).any())
 
 
+HIGHWAY_GUARDRAIL_CLASSES = ("motorway", "motorway_link", "trunk", "trunk_link")
+
+
 def is_motorway_mainline(spec):
     return spec.cls == 'motorway' and spec.oneway and not spec.link and spec.kind == 'paved'
+
+
+def needs_outer_guardrail(spec):
+    """Emit continuous outer steel W-beam guardrails along motorway, motorway_link, trunk, trunk_link,
+    and maxspeed >= 70 divided arterials where there is no adjacent sidewalk."""
+    if getattr(spec, "kind", None) != "paved":
+        return False
+    if (getattr(spec, "walk", 0.0) or 0.0) > 0.1:
+        return False
+    cls = getattr(spec, "cls", None)
+    if cls in HIGHWAY_GUARDRAIL_CLASSES:
+        return True
+    speed_kmh = getattr(spec, "kmh", None)
+    if speed_kmh is None:
+        speed_kmh = getattr(spec, "maxspeed", 0)
+    if getattr(spec, "oneway", False) and (speed_kmh or 0) >= 70:
+        return True
+    return False
 
 
 def _verge_evidence(rows):
@@ -191,7 +212,7 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
     deck_segments=g._deck_segments(decks)
     result=list(mapped);seen=set()
     for fid,spec,line,*_ in roads:
-        if not is_motorway_mainline(spec):continue
+        if not needs_outer_guardrail(spec):continue
         line=np.asarray(line,float)
         if len(line)<2 or line.shape[1]<3:continue
         identity=(str(fid),tuple(np.round(line[0,:2],2)),tuple(np.round(line[-1,:2],2)))
@@ -206,24 +227,26 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
         stations=(np.arange(count)+.5)*(length/count)
         # Existing source direction is preserved; dir chooses the driving side.
         pts,tans=f._at(line,stations);before,_=f._at(line,stations-1.5);after,_=f._at(line,stations+1.5)
-        side=(1 if country_at(frame,pts[len(pts)//2]) in LEFT_HAND else -1)*(spec.dir or 1)
-        for p,t,a,b in zip(pts,tans,before,after):
-            n=np.array([-t[1],t[0]])*side
-            q=p.copy();q[:2]+=n*(spec.width/2+1.0)
-            if not geotiles.box_owns(box,*q[:2]):continue
-            country=country_at(frame,q)
-            if country not in PROFILES:continue
-            # All carriageways protect against longitudinal overlap and junction closure.
-            if any(not _clear(q+np.r_[t*step,0.],rsegs)for step in (-1.5,0.,1.5)):continue
-            if _verge_covered(q,t[:2],n,evidence):continue
-            if deck_segments is not None and g._relate(q[:2],deck_segments,t[:2]) is not None:continue
-            forward=np.r_[t[:2],(b[2]-a[2])/3.];forward/=max(dnp.norm(forward),1e-9)
-            # The model's smooth side is -local Y; face it toward the road.
-            if side<0:forward=-forward
-            back=np.cross([0,0,1],forward);back/=max(dnp.norm(back),1e-9)
-            up=np.cross(forward,back)
-            lat,lon,_=frame.enu_to_geodetic(q[0],q[1],q[2])
-            q[2]=float(frame.geodetic_to_enu(lat,lon,float(np.asarray(elev(lat,lon))))[2])
-            row=[group_index(country,str(fid)),*map(float,q),math.degrees(dmath.atan2(forward[1],forward[0])),0.,.9,0.,*forward,*back,*up]
-            result.append(row)
+        outer_side=(1 if country_at(frame,pts[len(pts)//2]) in LEFT_HAND else -1)*(spec.dir or 1)
+        sides = (-1, 1) if (spec.cls in ("motorway_link", "trunk_link") or not spec.oneway) else (outer_side,)
+        for side in sides:
+            for p,t,a,b in zip(pts,tans,before,after):
+                n=np.array([-t[1],t[0]])*side
+                q=p.copy();q[:2]+=n*(spec.width/2+1.0)
+                if not geotiles.box_owns(box,*q[:2]):continue
+                country=country_at(frame,q)
+                if country not in PROFILES:continue
+                # All carriageways protect against longitudinal overlap and junction closure.
+                if any(not _clear(q+np.r_[t*step,0.],rsegs)for step in (-1.5,0.,1.5)):continue
+                if _verge_covered(q,t[:2],n,evidence):continue
+                if deck_segments is not None and g._relate(q[:2],deck_segments,t[:2]) is not None:continue
+                forward=np.r_[t[:2],(b[2]-a[2])/3.];forward/=max(dnp.norm(forward),1e-9)
+                # The model's smooth side is -local Y; face it toward the road.
+                if side<0:forward=-forward
+                back=np.cross([0,0,1],forward);back/=max(dnp.norm(back),1e-9)
+                up=np.cross(forward,back)
+                lat,lon,_=frame.enu_to_geodetic(q[0],q[1],q[2])
+                q[2]=float(frame.geodetic_to_enu(lat,lon,float(np.asarray(elev(lat,lon))))[2])
+                row=[group_index(country,str(fid)),*map(float,q),math.degrees(dmath.atan2(forward[1],forward[0])),0.,.9,0.,*forward,*back,*up]
+                result.append(row)
     return sos_access(localize(frame,result),phones,rsegs)

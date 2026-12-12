@@ -68,22 +68,81 @@ export function poiMeta(item) {
   return { kind, label: base.label, color: base.color, icon: POI_ICONS[kind] || POI_ICONS.place }
 }
 
-// Grid-based spatial clustering & decluttering for interactive POI pins.
-// At z >= 15.2 pins are shown individually (decluttered labels); below z 15.2 dense pins cluster into crisp count pills.
-export function clusterPois(items, { z = 14, screen, width = 1280, height = 720, poiPins = true, speedCameras = true } = {}) {
-  if (!Array.isArray(items) || !items.length || typeof screen !== "function") return []
-  const filtered = []
+// Progressive Google-Maps-style zoom tiers & importance scoring.
+export function zoomTierConfig(z) {
+  if (z < 13.0) return { maxTier: 0, maxPins: 25 }
+  if (z < 15.0) return { maxTier: 1, maxPins: 25 }
+  if (z < 16.8) return { maxTier: 2, maxPins: 45 }
+  return { maxTier: 3, maxPins: 70 }
+}
+
+const TIER2_SUBKINDS = new Set(["supermarket", "retail", "restaurant", "cafe", "parking", "mall", "department_store"])
+const TIER3_SUBKINDS = new Set(["atm", "kiosk", "convenience", "bakery", "small_shop", "vending_machine"])
+
+export function poiTierAndScore(item) {
+  if (!item) return { tier: 3, score: 0 }
+  const kind = item.kind || "place"
+  const sub = String(item.subkind || item.category || "").toLowerCase()
+  const imp = Number.isFinite(Number(item.importance)) ? Number(item.importance) : 0
+  const hasBrand = Boolean(item.brand)
+  const hasName = Boolean(item.name && String(item.name).trim())
+
+  // Tier 0: cities & highway interchanges
+  if (item.tier === 0 || kind === "place" || sub === "city" || sub === "town" || sub === "interchange" || sub === "motorway_junction") {
+    return { tier: 0, score: 100 + imp }
+  }
+  // Tier 1: rail stations, major fuel, landmarks, speed cameras
+  if (kind === "landmark" || kind === "transit" || kind === "fuel" || kind === "camera") {
+    const base = kind === "landmark" ? 85 : kind === "transit" ? 80 : kind === "fuel" ? 75 : 70
+    return { tier: 1, score: base + (hasBrand ? 10 : 0) + (hasName ? 3 : 0) + imp }
+  }
+  // Tier 2: supermarkets, retail, restaurants, parking
+  if (kind === "restaurant" || kind === "parking" || kind === "supermarket" || TIER2_SUBKINDS.has(sub) || (kind === "shop" && !TIER3_SUBKINDS.has(sub) && (hasBrand || hasName))) {
+    return { tier: 2, score: 55 + (hasBrand ? 10 : 0) + (hasName ? 3 : 0) + imp }
+  }
+  // Tier 3: EV chargers, ATMs, small shops
+  return { tier: 3, score: (kind === "ev" ? 40 : 30) + (hasBrand ? 8 : 0) + imp }
+}
+
+export function filterPoisByZoom(items, z = 14, { poiPins = true, speedCameras = true } = {}) {
+  if (!Array.isArray(items) || !items.length) return []
+  const { maxTier, maxPins } = zoomTierConfig(z)
+  const out = []
   for (let i = 0; i < items.length; i++) {
     const it = items[i]
     if (!it || !Number.isFinite(Number(it.lat)) || !Number.isFinite(Number(it.lon))) continue
     const isCam = it.kind === "camera"
     if (isCam && !speedCameras) continue
     if (!isCam && !poiPins) continue
+    const { tier, score } = poiTierAndScore(it)
+    if (tier > maxTier) continue
+    out.push({ item: it, score, idx: i })
+  }
+  out.sort((a, b) => (b.score - a.score) || (a.idx - b.idx))
+  return out.slice(0, maxPins).map(e => e.item)
+}
+
+// Grid-based spatial clustering & decluttering for interactive POI pins.
+// At z >= 15.2 pins are shown individually (decluttered labels); below z 15.2 dense pins cluster into crisp count pills.
+export function clusterPois(items, { z = 14, screen, width = 1280, height = 720, poiPins = true, speedCameras = true } = {}) {
+  if (!Array.isArray(items) || !items.length || typeof screen !== "function") return []
+  const { maxTier, maxPins } = zoomTierConfig(z)
+  const candidates = []
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    if (!it || !Number.isFinite(Number(it.lat)) || !Number.isFinite(Number(it.lon))) continue
+    const isCam = it.kind === "camera"
+    if (isCam && !speedCameras) continue
+    if (!isCam && !poiPins) continue
+    const { tier, score } = poiTierAndScore(it)
+    if (tier > maxTier) continue
     const s = screen(Number(it.lat), Number(it.lon))
     if (s.x < -36 || s.y < -36 || s.x > width + 36 || s.y > height + 36) continue
     const meta = poiMeta(it)
-    filtered.push({ ...it, sx: s.x, sy: s.y, color: meta.color, badge: meta.label, icon: meta.icon })
+    candidates.push({ ...it, sx: s.x, sy: s.y, color: meta.color, badge: meta.label, icon: meta.icon, _score: score, _idx: i })
   }
+  candidates.sort((a, b) => (b._score - a._score) || (a._idx - b._idx))
+  const filtered = candidates.slice(0, maxPins)
 
   if (z >= 15.2) {
     return declutterLabels(filtered, width, height)

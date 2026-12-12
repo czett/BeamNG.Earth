@@ -264,6 +264,7 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
     segs = {k: ([], []) for k in ROAD_ORDER}    # kind -> (segments (m, 4) in samples, half widths in samples)
     lawn, verge, grass_verge = ([], []), ([], []), ([], [])
     footpaths = ([], [])
+    tunnel_buf = ([], [])
     seen = set()
     # The rural grass treatment is local to Romania and Hungary.
     eastern = european and 43. < la_c < 50. and 15. < lo_c < 31.
@@ -366,6 +367,9 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
                 roadsmod._rule_value(feats.rules.get("subclass"), i) == "parking_aisle"
             mw = roadsmod.median_width(specs[i])
             ms = roadsmod.median_side(specs[i])
+            for ring in roadsmod.tunnel_parts(feats, i):
+                c, r = to_px(ring[:, 0], ring[:, 1])
+                add(tunnel_buf, np.asarray(c, np.float64), np.asarray(r, np.float64), specs[i].width / 2 + 4.0)
             for ring in (roadsmod.quick_ground_parts if quick else roadsmod.ground_parts)(feats, i):   # not bridges / tunnels
                 if pfr is not None:
                     ring = placement.ring(pfr, feats, i, ring, specs[i], fid)
@@ -441,6 +445,10 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
         out[pavement] = ROAD_MATERIAL["paved"]
     if corner is not None:
         out[corner] = ROAD_MATERIAL["paved"]
+    if tunnel_buf[0]:
+        # Suppress 3D GroundCover grass decals inside tunnel footprints + 4 m buffer (GOLF_ROUGH keeps grass look
+        # without GroundCover decals so grass never protrudes through the tunnel ceiling).
+        out[mask(tunnel_buf) & np.isin(out, (GRASS, LAWN, DRYGRASS, FOREST))] = GOLF_ROUGH
     return out
 
 
@@ -1171,7 +1179,7 @@ def paint_lots(idx, lat, lon, feats_list, us_looks=None):
 # The squares' layers by their look (plazas.paving's material): asphalt and concrete the asphalt layer, flat-topped
 # pavers and red brick their own (in detail mode the block draws them: the squares' mesh is the mesh mode's), setts and
 # cobbles the cobble layer
-PLAZA_LAYER = {"road_asphalt_2lane": ASPHALT, "italy_cobblestone": COBBLE, "italy_sidewalk_tiles": PAVERS,
+PLAZA_LAYER = {"road_asphalt_2lane": ASPHALT, "italy_cobblestone": COBBLE, "bne_cobblestone_pbr": COBBLE, "italy_sidewalk_tiles": PAVERS,
                "bne_sidewalk_brick": BRICK}
 
 

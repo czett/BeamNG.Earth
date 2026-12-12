@@ -132,15 +132,44 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
     { lat: 51.5080, lon: 7.4700, name: "Blitzer B1", kind: "camera" },
   ]
 
-  // Zoomed out -> dense POIs cluster
+  // Zoomed out (13.0..15.0) -> tier 1 items (fuel, transit, camera) cluster; tier 2 shop filtered out
   const clustered = poi.clusterPois(items, { z: 13.0, screen, width: 800, height: 600, poiPins: true, speedCameras: true })
-  assert.ok(clustered.some(m => m.cluster && m.count === 3), "dense POIs cluster below z 15.2")
+  assert.ok(clustered.some(m => m.cluster && m.count === 2), "tier-1 POIs cluster below z 15.2")
   assert.ok(clustered.some(m => !m.cluster && m.kind === "camera"), "isolated camera stays individual")
 
-  // Zoomed in -> expanded individually with decluttered labels
+  // Zoomed in (15.0..16.8) -> tier 2 supermarkets/retail included and expanded individually
   const expanded = poi.clusterPois(items, { z: 16.0, screen, width: 800, height: 600, poiPins: true, speedCameras: true })
   assert.equal(expanded.length, 4)
   assert.ok(expanded.every(m => !m.cluster))
+
+  // Progressive zoom tiers & caps (<= 25, <= 45, <= 70)
+  const many = [
+    { lat: 51.5, lon: 7.46, name: "Dortmund", kind: "place", subkind: "city" },
+    ...Array.from({ length: 40 }, (_, i) => ({ lat: 51.5, lon: 7.46 + i * 0.0001, name: `Station ${i}`, kind: "transit" })),
+    ...Array.from({ length: 40 }, (_, i) => ({ lat: 51.5, lon: 7.46 + i * 0.0001, name: `REWE ${i}`, kind: "shop", subkind: "supermarket" })),
+    ...Array.from({ length: 40 }, (_, i) => ({ lat: 51.5, lon: 7.46 + i * 0.0001, name: `EV ${i}`, kind: "ev" })),
+  ]
+  const t0 = poi.filterPoisByZoom(many, 11.5)
+  assert.equal(t0.length, 1, "z < 13.0 shows cities/interchanges only")
+  const t1 = poi.filterPoisByZoom(many, 14.0)
+  assert.equal(t1.length, 25, "13.0..15.0 caps at 25 pins")
+  assert.ok(t1.every(it => it.kind === "place" || it.kind === "transit"))
+  const t2 = poi.filterPoisByZoom(many, 15.8)
+  assert.equal(t2.length, 45, "15.0..16.8 caps at 45 pins")
+  assert.ok(t2.every(it => it.kind !== "ev"))
+  const t3 = poi.filterPoisByZoom(many, 17.2)
+  assert.equal(t3.length, 70, "z >= 16.8 reveals EV/ATM/small shops up to 70 pins")
+
+  // Smooth continuous inertia zoom & sub-zoom matrix transform
+  assert.equal(mv.ZOOM_SMOOTH_ALPHA, 0.22)
+  const step1 = mv.smoothZoomStep(14.0, 16.0)
+  assert.equal(step1.settled, false)
+  assert.ok(Math.abs(step1.z - 14.44) < 1e-6)
+  const stepDone = mv.smoothZoomStep(15.999, 16.0)
+  assert.equal(stepDone.settled, true)
+  assert.equal(stepDone.z, 16.0)
+  const mat = mv.subZoomTransform({ lat: 51.5, lon: 7.46, z: 15.0 }, 16.0, () => ({ x: 400, y: 300 }), 800, 600)
+  assert.ok(mat.startsWith("matrix(2.000000, 0, 0, 2.000000,"), `expected 2x scale matrix, got ${mat}`)
 
   // Independent toggles
   const camsOnly = poi.clusterPois(items, { z: 16.0, screen, width: 800, height: 600, poiPins: false, speedCameras: true })

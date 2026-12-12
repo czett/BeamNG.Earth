@@ -2,6 +2,23 @@
 // Renders water, landuse/parks, railways, cased roads, and decluttered street name labels in Apple Maps Light & Dark palettes.
 
 export const VECTOR_MIN_Z = 14.0
+export const ZOOM_SMOOTH_ALPHA = 0.22
+
+export function smoothZoomStep(curZ, targetZ, alpha = ZOOM_SMOOTH_ALPHA) {
+  const dz = targetZ - curZ
+  if (Math.abs(dz) < 0.002) return { z: targetZ, settled: true }
+  return { z: curZ + dz * alpha, settled: false }
+}
+
+export function subZoomTransform(snap, curZ, screenFn, w, h) {
+  if (!snap || typeof screenFn !== "function") return "none"
+  const scale = Math.pow(2, curZ - snap.z)
+  if (!Number.isFinite(scale) || Math.abs(scale - 1) < 1e-4) return "none"
+  const p1 = screenFn(snap.lat, snap.lon)
+  const tx = p1.x - scale * (w * 0.5)
+  const ty = p1.y - scale * (h * 0.5)
+  return `matrix(${scale.toFixed(6)}, 0, 0, ${scale.toFixed(6)}, ${tx.toFixed(2)}, ${ty.toFixed(2)})`
+}
 
 const THEMES = {
   light: {

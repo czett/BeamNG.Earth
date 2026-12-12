@@ -3300,6 +3300,60 @@ def _retaining_walls(walls, origin, P, T, UV, M, nv):
     return nv
 
 
+def _center_dividing_wall(P, T, UV, M, nv, mid, u, z, th, origin, half_w=0.30):
+    """Solid concrete center dividing wall / pier between parallel one-way twin tunnel bores."""
+    k = len(mid)
+    if k < 2:
+        return nv
+    along = np.concatenate(([0.0], np.cumsum(dnp.hypot(*np.diff(mid, axis=0).T))))
+    left_xy = (mid + u * half_w) - origin[:2]
+    right_xy = (mid - u * half_w) - origin[:2]
+    z_bot = z - origin[2] - 0.1
+    z_top = z - origin[2] + th
+
+    # Left wall face (+u), Right wall face (-u), Top cap (+z)
+    for (xy, sgn) in ((left_xy, 1.0), (right_xy, -1.0)):
+        bot = np.c_[xy, z_bot]
+        top = np.c_[xy, z_top]
+        P.append(np.concatenate([bot, top]))
+        UV.append(np.column_stack((np.concatenate((along, along)) / 4.0,
+                                   np.concatenate((np.zeros(k), np.full(k, th))) / 4.0)))
+        i = np.arange(k - 1)
+        A, A1, B, B1 = nv + i, nv + i + 1, nv + k + i, nv + k + i + 1
+        tri = np.concatenate([np.stack([A, A1, B1], 1), np.stack([A, B1, B], 1)])
+        T.append(tri if sgn > 0 else tri[:, ::-1])
+        M.append(0)
+        nv += 2 * k
+
+    # Top cap connecting left_top to right_top
+    ltop = np.c_[left_xy, z_top]
+    rtop = np.c_[right_xy, z_top]
+    P.append(np.concatenate([ltop, rtop]))
+    UV.append(np.column_stack((np.concatenate((along, along)) / 4.0,
+                               np.concatenate((np.zeros(k), np.full(k, 2 * half_w))) / 4.0)))
+    i = np.arange(k - 1)
+    A, A1, B, B1 = nv + i, nv + i + 1, nv + k + i, nv + k + i + 1
+    T.append(np.concatenate([np.stack([A, B, B1], 1), np.stack([A, B1, A1], 1)]))
+    M.append(0)
+    nv += 2 * k
+
+    # End caps at start and end
+    for at, flip in ((0, True), (k - 1, False)):
+        q = np.array([
+            [left_xy[at, 0], left_xy[at, 1], z_bot[at]],
+            [right_xy[at, 0], right_xy[at, 1], z_bot[at]],
+            [right_xy[at, 0], right_xy[at, 1], z_top[at]],
+            [left_xy[at, 0], left_xy[at, 1], z_top[at]],
+        ], np.float64)
+        P.append(q)
+        UV.append(np.array([[0, 0], [2 * half_w, 0], [2 * half_w, th], [0, th]], np.float64) / 4.0)
+        tri = np.array([[nv, nv + 1, nv + 2], [nv, nv + 2, nv + 3]], np.int64)
+        T.append(tri[:, ::-1] if flip else tri)
+        M.append(0)
+        nv += 4
+    return nv
+
+
 def tunnel(chunks, origin, walls=()):
     """The tunnels of a tile as one colliding mesh: around every "tunnel" chunk (its road surface: a deck, deck()
     makes its slab) a tube of concrete (TUNNEL_SIDE) faced inwards: shoulders, walls and a vault TUNNEL_H over the
@@ -3336,6 +3390,9 @@ def tunnel(chunks, origin, walls=()):
         stone = low and not c.get("concrete")
         mat = 3 if stone else 5                               # (its portal faces: 2, the stone in daylight; a full
                                                             # tube's inside: 5, TUNNEL_INNER)
+        if c.get("center_wall_only"):
+            nv = _center_dividing_wall(P, T, UV, M, nv, mid, u, z, th, origin)
+            continue
         sec = _tunnel_section(hw, th, low, box=low and not stone and portals.ON)    # (a major road's low tube: a box)
         if c.get("row"):
             # (a kerb TUBE_KERB_M high along each wall. t1g, BNE_ROADSYS=surface: the one tube round a row of underwater bores, roads.bore_rows: its shoulders
@@ -3385,6 +3442,8 @@ def tunnel(chunks, origin, walls=()):
         # the lamps: under the vault along both lines, every other step, faced down (a long tunnel's; not under an arch)
         if not low:
             nv = _tunnel_lamps(P, T, UV, M, nv, mid, u, z, hw, origin)
+        if c.get("center_wall"):
+            nv = _center_dividing_wall(P, T, UV, M, nv, mid, u, z, th, origin)
         fits = c.get("fit") or (None, None)
         new_portal = portals.ON
         if new_portal and not low and c.get("ground") is not None and len(c["ground"]) == len(c["n"]) and k >= 2:
