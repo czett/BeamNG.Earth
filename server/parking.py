@@ -641,6 +641,9 @@ def finish_markings(frame, tx, ty, md, elev, items=None, marks=(), separate_bays
     return drop_covered(marks, blockers + rings) + lot_markings(rings, box, z_at, blockers)
 
 
+LOT_ROAD_GRID_M = 24.0      # m: the curbed streets' bucket size (a lot asks its own and the buckets round it)
+
+
 def _lot_curb_cut_segments_from_polys(lot_polys, roads_list, existing_access=(), cut_half_w=2.5):
     """Synthesize perpendicular crossing segments `[(pts (2, 2), half_w)]` where paved `amenity=parking`
     polygons abut a curbed street without a nearby mapped `service` / `parking_aisle` / `driveway` crossing."""
@@ -660,6 +663,16 @@ def _lot_curb_cut_segments_from_polys(lot_polys, roads_list, existing_access=(),
         curbed.append((sp.width * 0.5, ww, reach, xy, xy.min(0) - reach, xy.max(0) + reach))
     if not curbed:
         return []
+
+    # (a city centre's tile: every lot against every curbed street, every ring sample in its own Python pass, was
+    # quadratic; the grid asks only the streets round each lot, the samples one vector pass each)
+    import spatialgrid
+    grid = None
+    if len(curbed) >= spatialgrid.GRAIN:
+        grid = spatialgrid.BoxGrid(LOT_ROAD_GRID_M)
+        for rec in curbed:
+            grid.add_line(rec[3], rec)
+        grid_reach = max(rec[2] for rec in curbed)
 
     access_pts = []
     for ln, _ in existing_access or ():
@@ -683,29 +696,38 @@ def _lot_curb_cut_segments_from_polys(lot_polys, roads_list, existing_access=(),
         mid_pts = 0.5 * (edges_a + edges_b)
         # Prefer street-facing edge midpoints on parallel edges before polygon corners.
         samples = np.vstack([mid_pts, ring])
-        for hw, ww, reach, xy, xlo, xhi in curbed:
+        cands = (grid.near(rlo[0] - grid_reach, rlo[1] - grid_reach, rhi[0] + grid_reach, rhi[1] + grid_reach)
+                 if grid is not None else curbed)
+        for hw, ww, reach, xy, xlo, xhi in cands:
             if (rhi < xlo).any() or (rlo > xhi).any():
                 continue
             a, b = xy[:-1], xy[1:]
             d = b - a
             L2 = np.maximum((d * d).sum(1), 1e-12)
+            # (every sample's nearest segment in one pass: (samples, segments))
+            rel = samples[:, None, :] - a[None, :, :]
+            t = np.clip((rel * d[None]).sum(-1) / L2[None], 0.0, 1.0)
+            q = a[None] + t[:, :, None] * d[None]
+            dist = dnp.hypot(samples[:, None, 0] - q[..., 0], samples[:, None, 1] - q[..., 1])
+            k = np.argmin(dist, axis=1)
+            dk_all = dist[np.arange(len(samples)), k]
+            ok = np.flatnonzero((hw - 0.5 <= dk_all) & (dk_all <= reach))
+            if not len(ok):
+                continue
             best = None
-            for pt in samples:
-                t = np.clip(((pt[0] - a[:, 0]) * d[:, 0] + (pt[1] - a[:, 1]) * d[:, 1]) / L2, 0.0, 1.0)
-                q = a + t[:, None] * d
-                dist = dnp.hypot(pt[0] - q[:, 0], pt[1] - q[:, 1])
-                k = int(np.argmin(dist))
-                dk = float(dist[k])
-                if hw - 0.5 <= dk <= reach and (best is None or dk < best[0] - 1e-3):
-                    seg = d[k]
-                    sl = max(float(dnp.hypot(seg[0], seg[1])), 1e-9)
-                    tang = seg / sl
-                    away = pt - q[k]
-                    nlen = max(float(dnp.hypot(away[0], away[1])), 1e-9)
-                    nrm = away / nlen
-                    if abs(float(dnp.dot(nrm, tang))) > 0.7:
-                        continue
-                    best = (dk, q[k], nrm)
+            for si in ok:       # (the samples' own order: a midpoint preferred over a corner within 1 mm)
+                dk = float(dk_all[si])
+                if best is not None and not dk < best[0] - 1e-3:
+                    continue
+                seg = d[k[si]]
+                sl = max(float(dnp.hypot(seg[0], seg[1])), 1e-9)
+                tang = seg / sl
+                away = samples[si] - q[si, k[si]]
+                nlen = max(float(dnp.hypot(away[0], away[1])), 1e-9)
+                nrm = away / nlen
+                if abs(float(dnp.dot(nrm, tang))) > 0.7:
+                    continue
+                best = (dk, q[si, k[si]], nrm)
             if best is None:
                 continue
             _, q_hit, nrm = best

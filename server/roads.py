@@ -7076,22 +7076,55 @@ def _extend_access_lines(lines, reach_m=3.0):
     return out
 
 
-def _side_street_end_cuts(run, fid, walk_w, roads_list, at_j0, at_j1, caps):
-    """Add flush `Absenkung` curb cuts at non-junction capped ends where a cut sidewalk meets a curbless side street."""
+CURB_CUT_GRID_M = 24.0      # m: the side streets' bucket size (a walk end asks its own bucket and those round it)
+CURB_CUT_INDEX_MIN = 48     # roads below which the tile's walks scan them all (a rural tile's few)
+
+
+def _curb_cut_index(roads_list):
+    """A spatialgrid.BoxGrid of the curbless side streets a cut sidewalk's capped end may meet, or None when the tile
+    has too few of them for an index to pay (a rural tile). Items: (fid, spec, centreline xy); reach: the widest
+    carriageway's half width (how far from itself a road's exact test may still take a walk end)."""
+    import spatialgrid
+    grid = spatialgrid.BoxGrid(CURB_CUT_GRID_M)
+    for rfid, sp, rpts, _lon in roads_list:
+        if len(rpts) < 2 or sp.kind not in BUILT or has_sidewalks(sp):
+            continue
+        xy = np.asarray(rpts, np.float64)[:, :2]
+        grid.add_line(xy, (rfid, sp, xy))
+    if len(grid) < spatialgrid.GRAIN:
+        return None
+    grid.reach = max(float(sp.width) * 0.5 for _rfid, sp, _xy in grid)
+    return grid
+
+
+def _side_street_end_cuts(run, fid, walk_w, roads_list, at_j0, at_j1, caps, index=None):
+    """Add flush `Absenkung` curb cuts at non-junction capped ends where a cut sidewalk meets a curbless side street.
+    index: the tile's _curb_cut_index (None: ask every road, a rural tile's few)."""
     if not ((caps[0] and not at_j0) or (caps[1] and not at_j1)) or len(run) < 2:
         return []
     length = float(np.sum(dnp.hypot(*np.diff(run[:, :2], axis=0).T)))
     if length < 0.4:
         return []
+    reach = max(float(walk_w), 1.5) + 1.0
+    if index is not None:
+        near = index.near_point
+        ask = reach + index.reach
+        plain = None
+    else:
+        near = None
+        ask = 0.0
+        plain = [(rfid, sp, np.asarray(pts, np.float64)[:, :2]) for rfid, sp, pts, _lon in roads_list
+                 if len(pts) >= 2 and sp.kind in BUILT and not has_sidewalks(sp)]
     cuts = []
     for is_start, end_pt in ((True, run[0, :2]), (False, run[-1, :2])):
         if (is_start and (not caps[0] or at_j0)) or (not is_start and (not caps[1] or at_j1)):
             continue
-        for rfid, sp, rpts, _ in roads_list:
-            if rfid == fid or len(rpts) < 2 or sp.kind not in BUILT or has_sidewalks(sp):
+        cands = near(end_pt[0], end_pt[1], ask) if near is not None else plain
+        for rfid, sp, line in cands:
+            if rfid == fid or len(line) < 2:
                 continue
-            d_min = _seg_dist_min(np.asarray(rpts, np.float64)[:, :2], end_pt)
-            if d_min <= sp.width * 0.5 + max(walk_w, 1.5) + 1.0:
+            d_min = _seg_dist_min(line, end_pt)
+            if d_min <= sp.width * 0.5 + reach:
                 cuts.append((0.0, min(0.4, length * 0.35)) if is_start else (max(0.0, length - 0.4), length))
                 break
     return cuts
@@ -16745,6 +16778,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             access_lines = access_lines + _pk._lot_curb_cut_segments_from_polys(
                 parking_lots, roads, existing_access=access_lines
             )
+        cut_index = _curb_cut_index(roads) if len(roads) > CURB_CUT_INDEX_MIN else None
         if v2_walks:                            # (sidewalks v2: driveways, parking aisles & lots a walk crosses)
             drive_lines = access_lines
             kerb_of = road_rolls(seen, country, widths)
@@ -16808,7 +16842,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         ramps = _merge_drives(ramps + drives_on(curb_v1, run0, drives0))
                     if not rn.get("median") and roads:
                         run_len = float(np.sum(dnp.hypot(*np.diff(curb_v1[:, :2], axis=0).T)))
-                        end_cuts = _side_street_end_cuts(run, fid, w, roads, at_j0, at_j1, caps)
+                        end_cuts = _side_street_end_cuts(run, fid, w, roads, at_j0, at_j1, caps, index=cut_index)
                         if end_cuts:
                             ramps = _merge_drives(ramps + [(max(0.0, a), min(run_len, b)) for a, b in end_cuts])
                 walks.append({"pts": run, "side": side, "caps": caps, "ramps": ramps, "w": w, "fid": fid,
@@ -16827,7 +16861,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     run_drives = drives_on(curb, curb0, drives0)
                     if not rn.get("median"):
                         run_len = float(np.sum(dnp.hypot(*np.diff(curb[:, :2], axis=0).T)))
-                        end_cuts = _side_street_end_cuts(run, fid, w, roads, at_j0, at_j1, caps)
+                        end_cuts = _side_street_end_cuts(run, fid, w, roads, at_j0, at_j1, caps, index=cut_index)
                         if end_cuts:
                             run_drives = _merge_drives(run_drives + [(max(0.0, a), min(run_len, b)) for a, b in end_cuts])
                     walks[-1]["drives"] = run_drives
