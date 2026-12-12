@@ -38,6 +38,85 @@ local M = {}
 -- Applied on UV1 (detailMapUseUV = 1), which the server writes as world-locked (x, y) / DETAIL_M, so
 -- the grain is continuous across tiles; detailScale 0.5 0.5 = one repeat per 2 * DETAIL_M = 4 m.
 M.DETAIL_MAP = '/art/beamngEarth/detail_ground.dds'
+M.BIOME_DIR = '/art/beamngEarth/biomes/'
+-- Procedural 512x512 BC7/BC5/BC4 biome PBR micro-detail sets (tools/make_biome_detail_textures.py):
+-- mip-faded to neutral by ~180 m so close-up ground stays crisp at ~0 ms CPU overhead.
+M.BIOMES = {
+  arid_limestone = { colorStrength = '0.85', normalStrength = '0.85', roughnessStrength = '0.65', scale = '0.5 0.5' },
+  mediterranean_balkan = { colorStrength = '0.78', normalStrength = '0.75', roughnessStrength = '0.60', scale = '0.5 0.5' },
+  temperate_eu = { colorStrength = '0.72', normalStrength = '0.70', roughnessStrength = '0.55', scale = '0.5 0.5' },
+  arid_desert = { colorStrength = '0.80', normalStrength = '0.80', roughnessStrength = '0.60', scale = '0.5 0.5' },
+}
+local activeBiome = nil
+local biomeOk = {}
+local hasDetail
+
+function M.resolveBiome(lat, lon, koppen)
+  lat, lon = tonumber(lat), tonumber(lon)
+  local k = tonumber(koppen)
+  if lat and lon then
+    -- Levant / MENA limestone hills (Palestine/Israel/Jordan/Lebanon/Syria/Egypt/Gulf)
+    if lat >= 28.0 and lat <= 37.5 and lon >= 33.5 and lon <= 45.0 then
+      return (k == 4 or k == 5) and lat < 30.5 and 'arid_desert' or 'arid_limestone'
+    end
+    -- Mediterranean / Balkan (Bulgaria, Greece, Balkans, Italy, Iberia)
+    if lat >= 34.5 and lat <= 46.5 and lon >= -10.0 and lon <= 31.0 then
+      return 'mediterranean_balkan'
+    end
+  end
+  -- Koppen-Geiger fallback: 4=BWh, 5=BWk -> arid_desert; 6=BSh, 7=BSk -> arid_limestone;
+  -- 8=Csa, 9=Csb -> mediterranean_balkan; otherwise temperate_eu.
+  if k == 4 or k == 5 then return 'arid_desert' end
+  if k == 6 or k == 7 then return 'arid_limestone' end
+  if k == 8 or k == 9 then return 'mediterranean_balkan' end
+  return 'temperate_eu'
+end
+
+function M.setBiome(biome)
+  if type(biome) == 'string' and M.BIOMES[biome] then
+    activeBiome = biome
+  else
+    activeBiome = nil
+  end
+  return activeBiome
+end
+
+function M.activeBiome() return activeBiome end
+
+local function biomeMaps(biome)
+  if not biome or not M.BIOMES[biome] then return nil end
+  local cached = biomeOk[biome]
+  if cached ~= nil then return cached or nil end
+  local b = M.BIOME_DIR .. biome .. '_b.dds'
+  local n = M.BIOME_DIR .. biome .. '_n.dds'
+  local r = M.BIOME_DIR .. biome .. '_r.dds'
+  if FS and FS:fileExists(b) and FS:fileExists(n) and FS:fileExists(r) then
+    biomeOk[biome] = { b = b, n = n, r = r, cfg = M.BIOMES[biome] }
+    return biomeOk[biome]
+  end
+  biomeOk[biome] = false
+  return nil
+end
+
+local function applyDetailMaps(m, detail, v15)
+  if not detail then return end
+  local bm = v15 and biomeMaps(activeBiome) or nil
+  if bm then
+    m:setField('detailMap', 0, bm.b)
+    m:setField('detailMapUseUV', 0, '1')
+    m:setField('detailScale', 0, bm.cfg.scale)
+    m:setField('detailBaseColorMapStrength', 0, bm.cfg.colorStrength)
+    m:setField('detailNormalMap', 0, bm.n)
+    m:setField('normalDetailMapUseUV', 0, '1')
+    m:setField('detailNormalMapStrength', 0, bm.cfg.normalStrength)
+    m:setField('roughnessDetailMap', 0, bm.r)
+    m:setField('roughnessDetailMapUseUV', 0, '1')
+    m:setField('detailRoughnessMapStrength', 0, bm.cfg.roughnessStrength)
+  elseif hasDetail() then
+    m:setField('detailMap', 0, M.DETAIL_MAP)
+    for _, f in ipairs(M.DETAIL_FIELDS) do m:setField(f[1], 0, f[2]) end
+  end
+end
 
 -- Material fields (setField(name, 0, value)). colorMap is the field the in-game probe verified
 -- (p_sat.lua, a version-1.0 Material). useAnisotropic sharpens the imagery at grazing angles
@@ -150,6 +229,7 @@ local function setTexture(m, texture, detail)
   end
   m:setField('version', 0, '1.5')
   m:setField('baseColorMap', 0, texture)
+  applyDetailMaps(m, detail, true)
   if on then
     m:setField('activeLayers', 0, '2')
     m:setField('opacityMap', 1, mask)
@@ -179,7 +259,7 @@ local function warnOnce(key, text)
   log('W', 'beamngEarth', text)
 end
 
-local function hasDetail()
+hasDetail = function()
   if not detailChecked then
     detailChecked = true
     detailOk = FS:fileExists(M.DETAIL_MAP) and true or false
@@ -231,10 +311,8 @@ function M.create(name, texture, detail)
       fallback = true
     end
     for _, f in ipairs(M.FIELDS) do m:setField(f[1], 0, f[2]) end
-    if detail and hasDetail() then
-      m:setField('detailMap', 0, M.DETAIL_MAP)
-      for _, f in ipairs(M.DETAIL_FIELDS) do m:setField(f[1], 0, f[2]) end
-    end
+    local v15 = tostring(m:getField('version', 0)) == '1.5'
+    applyDetailMaps(m, detail, v15)
     m.canSave = false
     m:registerObject(name)
   end
@@ -414,6 +492,8 @@ function M.clearAll()
   mats, delQ, queued, nMats = {}, {}, {}, 0
   retexQ, rqH, rqT, retexWant, retexAt = {}, 1, 0, {}, {}
   detailChecked = false
+  activeBiome = nil
+  biomeOk = {}
   srgbOf, nSrgb = {}, 0
   userPath = nil
 end

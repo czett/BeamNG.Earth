@@ -82,6 +82,8 @@ FACADE_TINTS = ("bne_bld_fac_white", "bne_bld_fac_cream", "bne_bld_fac_sand", "b
 REGION_FACADE_TINTS = {
     "mediterranean": ("bne_bld_fac_cream", "bne_bld_fac_sand", "bne_bld_fac_ochre", "bne_bld_fac_terracotta",
                       "bne_bld_fac_salmon", "bne_bld_fac_yellow", "bne_bld_fac_white", "bne_bld_fac_ochre"),
+    "levant_mena": ("bne_bld_fac_cream", "bne_bld_fac_sand", "bne_bld_fac_white", "bne_bld_fac_cream",
+                    "bne_bld_fac_sand"),
     "latin_america": ("bne_bld_fac_white", "bne_bld_fac_cream", "bne_bld_fac_ochre", "bne_bld_fac_terracotta",
                       "bne_bld_fac_salmon", "bne_bld_fac_yellow", "bne_bld_fac_blue", "bne_bld_fac_green",
                       "bne_bld_fac_rose"),
@@ -909,7 +911,7 @@ class Spec:
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "name", "box_fill",
                  "de_eaves", "de_in", "de_hn", "de_fachwerk", "de_alpine", "de_brick_gables",
                  "de_fire_station", "de_fascia_label", "de_bell_tower", "de_clerestory",
-                 "lm_kind", "lm_meta", "interior_subtype", "pp")
+                 "lm_kind", "lm_meta", "interior_subtype", "pp", "region_pack", "parapet")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -962,6 +964,8 @@ STYLES = {
                     attached=0.3, barn_red=0.7),
     "mediterranean": Style("mediterranean", 0.08, ((STUCCO, 0.85),), 0.0, 0.35, 0.5, (_CLAY,), pitch=22.0,
                            paint=0.1, wall_tints=(0, 1, 2, 3, 4, 5), attached=0.8, stone=0.4),
+    "levant_mena": Style("levant_mena", 0.02, ((STUCCO, 0.85),), 0.0, 0.92, 0.2, (_CLAY,), pitch=18.0,
+                         paint=0.0, wall_tints=(0, 1, 2), attached=0.0, stone=0.55),
     "latin_america": Style("latin_america", 0.25, ((STUCCO, 0.9),), 0.02, 0.7, 0.3, (_CLAY, (ROOF_METAL, (0, 1))),
                            pitch=22.0, paint=0.0, wall_tints=(0, 1, 2, 3, 5, 6, 7, 8, 9, 10)),
     "east_asia": Style("east_asia", 0.08, ((SIDING, 0.5), (STUCCO, 0.3)), 0.0, 0.35, 0.5,
@@ -999,6 +1003,9 @@ def region_style(lat, lon):
         return STYLES["nordic"]
     if 46.0 <= lat <= 72.0 and -11.0 <= lon <= 32.0:
         return STYLES["europe_north"]
+    import region_packs
+    if region_packs.resolve_region_pack(lat, lon).id == "levant_mena":
+        return STYLES["levant_mena"]
     if 30.0 <= lat < 46.0 and -10.0 <= lon <= 40.0:             # southern Europe, North Africa's coast, Levant
         return STYLES["mediterranean"]
     if 20.0 <= lat <= 46.0 and 100.0 <= lon <= 146.0:           # China, Korea, Japan, Taiwan
@@ -1108,6 +1115,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     if attrs.get("pier"):           # a quay structure alongside one (ships.pier_alongside): a low deck
         return ships.pier_spec(ring, seed)
     style = region_style(lat, lon)
+    import region_packs
+    rpack = region_packs.resolve_region_pack(lat, lon)
     _, _, hl, hw = oriented_box(ring)
     box_fill = area / max(4 * hl * hw, 1e-6)
     cls = (attrs.get("class") or "").lower()
@@ -1381,7 +1390,9 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         elif shed and area < 80:
             roof = "gabled" if seed > 0.4 else "flat"
         elif detached_house:
-            if style.flat and _hash01(seed, "flat roof") < style.flat:
+            if rpack.id == "levant_mena" and (town or dense or rpack.default_roof_shape == "flat"):
+                roof = "flat"
+            elif style.flat and _hash01(seed, "flat roof") < style.flat:
                 roof = "flat"
             else:
                 roof = "gabled" if seed < 1.0 - style.hipped else "hipped"
@@ -1516,6 +1527,10 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                     facade = PAINT_TINTS[int(_hash01(seed, "pc") * len(PAINT_TINTS))]
                 if ep in ERA_BAND:
                     band = ERA_BAND[ep]
+                elif rpack.id == "east_asia" and _hash01(seed, "ea_panel") < rpack.concrete_panel_bias:
+                    band = BAND_PANEL
+                elif rpack.id == "balkan_med" and not (cls in HOUSE_CLASSES) and _hash01(seed, "bm_panel") < rpack.concrete_panel_bias:
+                    band = BAND_PANEL
                 elif row or cls in HOUSE_CLASSES or roof != "flat":
                     band = BAND_SASH if seed < 0.7 else BAND_PANEL
                 else:
@@ -1765,7 +1780,9 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                 de_fire_station=True if fire_station else None,
                 de_fascia_label="Feuerwehr" if fire_station else None,
                 de_bell_tower=True if bell_tower else None,
-                de_clerestory=True if (is_school or is_sports_hall) else None)
+                de_clerestory=True if (is_school or is_sports_hall) else None,
+                region_pack=rpack.id,
+                parapet=bool(roof == "flat" and rpack.parapet_on_flat))
     if skel:
         spec.pitch = skel_pitch
     spec = francehouses.adapt(spec, attrs, lat, lon)
@@ -1959,7 +1976,9 @@ def _cornice(m, spec, ring, z_eave, mat_idx):
     """A box moulding round a flat roof's edge (row houses' cornices, parapets), the plain white plaster; with the lip's
     inner face above the roof (seen from on the roof it was missing: the user's report, 2026-10-14). In Rust
     (earthfast.bld_cornice)."""
-    mat = de_enhancer.cornice_look(spec, mat_idx) if de_enhancer.is_de_spec(spec) else mat_idx["bne_bld_fac_white"]
+    mat = (de_enhancer.cornice_look(spec, mat_idx) if de_enhancer.is_de_spec(spec)
+           else mat_idx["bne_bld_fac_cream"] if getattr(spec, "region_pack", None) == "levant_mena"
+           else mat_idx["bne_bld_fac_white"])
     _bld.bld_cornice(m, np.asarray(ring, np.float64), float(z_eave), mat,
                      float(CORNICE_OUT_M), float(CORNICE_DOWN_M), float(CORNICE_UP_M))
 
@@ -3358,6 +3377,17 @@ def build_parts(specs_and_ground, lite=False, max_verts=MAX_MESH_VERTS, with_lod
             if o is not None:
                 cur_lite.append(o)
     flush()
+    if not lite and parts and any(getattr(item[0], "region_pack", None) in ("levant_mena", "balkan_med", "east_asia")
+                                  for item in specs_and_ground):
+        import rooftop_props
+        rprops = rooftop_props.build_tile_rooftop_props(specs_and_ground)
+        if rprops is not None:
+            first = parts[0]
+            if len(first[0]) + len(rprops[0]) <= max_verts:
+                merged = _concat([first[:6], rprops])
+                parts[0] = merged + (first[6],) if len(first) > 6 else merged
+            else:
+                parts.append(rprops + (None,) if make_lod else rprops)
     return parts
 
 
@@ -3719,7 +3749,8 @@ def build(specs_and_ground, lite=False, de_detail=None):
         if mh > 0.5:                                  # a part standing on another / over a street: its underside
             _bld.bld_lid(bm, np.asarray(ring, np.float64), float(z0), None, True, mat_idx[spec.facade])
         _roof(bm, spec, ring, z_eave, mat_idx, lite)
-        if spec.roof == "flat" and not spec.plain and spec.floors <= 6 and not lite:
+        if spec.roof == "flat" and not lite and (
+                (not spec.plain and spec.floors <= 6) or (getattr(spec, "parapet", False) and spec.floors <= 12)):
             _cornice(bm, spec, ring, z_eave, mat_idx)
         if not lite and not spec.holes:               # (roof clutter scattered over a yard would float)
             _clutter(bm, spec, ring, z_eave, mat_idx)

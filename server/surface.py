@@ -133,6 +133,22 @@ def lawns(lat, lon):
     return out.reshape(lat.shape) if lat.ndim else out[0]
 
 
+def biome_rock_slope_deg(lat=None, lon=None, koppen=None):
+    """Slope threshold (degrees) where steep ground transitions to rock for the local PBR biome."""
+    if lat is None or lon is None:
+        return ROCK_SLOPE_DEG
+    try:
+        import region_packs
+        la = float(np.nanmean(lat)) if np.ndim(lat) else float(lat)
+        lo = float(np.nanmean(lon)) if np.ndim(lon) else float(lon)
+        if not (math.isfinite(la) and math.isfinite(lo)):
+            return ROCK_SLOPE_DEG
+        pack = region_packs.resolve_region_pack(la, lo, koppen=koppen)
+        return float(pack.rock_slope_deg)
+    except Exception:
+        return ROCK_SLOPE_DEG
+
+
 def classify(classes, u, square, lat=None, lon=None):
     """WorldCover materials, including lawns, dry grass, sandy shores and steep rock."""
     import climate
@@ -145,9 +161,10 @@ def classify(classes, u, square, lat=None, lon=None):
             grid = climate._load()
     else:
         lat = lon = None
+    rock_deg = biome_rock_slope_deg(lat, lon)
     return fast._ef.landcover_classify(classes, np.asarray(u, np.float64), square, lat, lon, grid, climate.RES, _LUT,
                                        (LAWN, DRYGRASS, SAND, ROCK, SNOW), DRY_KOPPEN,
-                                       dmath.tan(math.radians(ROCK_SLOPE_DEG)),
+                                       dmath.tan(math.radians(rock_deg)),
                                        (LAWN_PATCH_M, LAWN_SHARE_DRY, LAWN_SHARE_HUMID), beaches.grid_distances())
 
 

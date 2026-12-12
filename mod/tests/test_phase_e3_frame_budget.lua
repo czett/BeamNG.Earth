@@ -153,11 +153,11 @@ T.check(nightlights.status().lights == 4, 'stepLights finishes creating all 4 li
 
 nightlights.reset()
 
--- 5. trees.lua microGrid reactivation respects 1.5 ms budget and preserves 420 m culling
+-- 5. trees.lua microGrid reactivation respects 1.0 ms budget and preserves 420 m culling
 trees.clear()
 trees.EVERY_N = 1
 T.check(trees.MAX_MICRO_PROP_M == 420, 'trees preserves 420 m MAX_MICRO_PROP_M')
-T.check(trees.MICRO_ACTIVATE_BUDGET_MS == 1.5, 'trees MICRO_ACTIVATE_BUDGET_MS is 1.5')
+T.check(trees.MICRO_ACTIVATE_BUDGET_MS == 1.0, 'trees MICRO_ACTIVATE_BUDGET_MS is 1.0')
 
 stepMs = 0.6
 local nearKeys = { 'p0_0', 'p0_1', 'p1_0', 'p1_1', 'p-1_0', 'p-1_1' }
