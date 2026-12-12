@@ -2586,5 +2586,44 @@ class MergedSurfaceTest(unittest.TestCase):
         self.assertEqual(str(f.attrs["osm_surface"][0]), "grass", "the layer's own column unchanged")
 
 
+class HighSpeedStreamingCobbleGuardrailTest(unittest.TestCase):
+    def test_forward_corridor_lookahead_and_cone_priority(self):
+        self.assertEqual(roads.forward_corridor_lookahead(10.0), 280.0)
+        self.assertAlmostEqual(roads.forward_corridor_lookahead(50.0), 425.0)
+        self.assertEqual(roads.forward_corridor_lookahead(150.0), 950.0)
+        frame = geodesy.EnuFrame(51.5104, 7.5221)
+        import geotiles
+        gx, gy = geotiles.tile_of(51.5104, 7.5221)
+        keys = [(gx, gy + 2), (gx + 2, gy), (gx, gy - 1), (gx, gy - 2)]
+        ordered, urgent = roads.GeoTracker.rank_forward_corridor(frame, (0.0, 0.0), (0.0, 40.0), keys)
+        self.assertIn((gx, gy - 1), urgent)
+        self.assertLess(ordered.index((gx, gy - 1)), ordered.index((gx, gy + 2)))
+        self.assertEqual(ordered[-1], (gx, gy + 2))
+
+    def test_cobblestone_pbr_uv_tiling(self):
+        self.assertEqual(roads.LOOK["cobble"]["m"], "bne_cobblestone_pbr")
+        self.assertAlmostEqual(roads.LOOK["cobble"]["tl"], 3.0)
+        self.assertAlmostEqual(roads.LOOK["cobble"]["strip"], 3.0)
+        f = features([[(-200, 0), (200, 0)]], ["residential"], surfaces=[(0, "cobblestone")])
+        chunks = roads.build_tile(FRAME, 0, 0, [f], flat, lambda la, lo: np.ones(np.shape(la), bool))
+        cob = [c for c in chunks if c["m"] == "bne_cobblestone_pbr"]
+        self.assertTrue(cob, "cobblestone road emits bne_cobblestone_pbr strips even with ROADS_IN_GROUND")
+        self.assertTrue(all(abs(c["tl"] - 3.0) < 1e-6 for c in cob))
+
+    def test_outer_guardrails_for_highways_and_divided_arterials(self):
+        import euguardrails
+        mk = lambda cls, oneway=True, walk=0.0, kmh=100: roads.Spec(
+            7.5, "paved", False, cls, oneway, walk, 1, kmh, 0.0, 0.0, 2, "asphalt",
+            cls.endswith("_link"), "both", False, False, "", False, "default"
+        )
+        self.assertTrue(euguardrails.needs_outer_guardrail(mk("motorway")))
+        self.assertTrue(euguardrails.needs_outer_guardrail(mk("motorway_link")))
+        self.assertTrue(euguardrails.needs_outer_guardrail(mk("trunk")))
+        self.assertTrue(euguardrails.needs_outer_guardrail(mk("trunk_link")))
+        self.assertTrue(euguardrails.needs_outer_guardrail(mk("primary", oneway=True, kmh=70)))
+        self.assertFalse(euguardrails.needs_outer_guardrail(mk("primary", oneway=True, kmh=50)))
+        self.assertFalse(euguardrails.needs_outer_guardrail(mk("trunk", oneway=True, walk=1.8)))
+
+
 if __name__ == "__main__":
     unittest.main()

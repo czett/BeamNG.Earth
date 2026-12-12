@@ -234,5 +234,33 @@
       }
     ],
     "doubleSided": false
+  },
+  "bne_cobblestone_pbr": {
+    "name": "bne_cobblestone_pbr",
+    "mapTo": "bne_cobblestone_pbr",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "c8b7a6d5-4e3f-4a21-9b8c-7d6e5f4a3b2c",
+    "groundType": "COBBLESTONE",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/bne_cobble_pbr_b.dds",
+        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/bne_cobble_pbr_n.dds",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/bne_cobble_pbr_r.dds",
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "useAnisotropic": true
+      },
+      {},
+      {},
+      {}
+    ],
+    "doubleSided": false
   }
 }

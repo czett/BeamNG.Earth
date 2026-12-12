@@ -131,10 +131,8 @@ BUILT = {"paved", "cobble"}
 # surface kind -> DecalRoad look (stock materials, loaded by the mod from the official levels)
 LOOK = {
     "paved": {"m": "road_asphalt_2lane", "tl": 11.0, "p": 20},
-    # Italy's cobblestone (a mesh material with groundType COBBLESTONE): a DecalRoad stretches its
-    # texture across the whole width, so cobbled roads are drawn as parallel strips of about
-    # "strip" m with a square texture repeat, which keeps the stones their size
-    "cobble": {"m": "italy_cobblestone", "tl": 2.5, "p": 20, "strip": 2.5},
+    # Crisp PBR cobblestone material with ~3.0 m world-space UV tiling
+    "cobble": {"m": "bne_cobblestone_pbr", "tl": 3.0, "p": 20, "strip": 3.0},
     "gravel": {"m": "m_dirt_road", "tl": 88.0, "p": 21},
     "dirt": {"m": "m_dirt_road", "tl": 88.0, "p": 21},
 }
@@ -226,11 +224,11 @@ SURFACE_PROFILES = {
     },
     "paving_stones": {
         "profile": "paving_stones", "groundType": "COBBLESTONE",
-        "friction": 0.85, "roughness": 0.45, "wear": 0.35, "m": "italy_cobblestone",
+        "friction": 0.85, "roughness": 0.45, "wear": 0.35, "m": "bne_cobblestone_pbr",
     },
     "cobble": {
         "profile": "cobble", "groundType": "COBBLESTONE",
-        "friction": 0.78, "roughness": 0.58, "wear": 0.45, "m": "italy_cobblestone",
+        "friction": 0.78, "roughness": 0.58, "wear": 0.45, "m": "bne_cobblestone_pbr",
     },
     "gravel": {
         "profile": "gravel", "groundType": "GRAVEL",
@@ -12446,15 +12444,13 @@ def _spare_mouth_ground(mask, parts, n_own, x0, y0, square, heights, mouths, sub
 
 
 ARCH_SIDE_M = 1.0           # m beside a low arch's tube its soil is raised too
-ARCH_SOIL_MIN = 0.6         # m of ground kept over a low arch's vault (arch_raise)
+ARCH_SOIL_MIN = 1.2         # m of ground kept over a tunnel roof slab (arch_raise)
 
 
 def arch_raise(parts, heights, px, py, z, mouths=None, handover_parts=None):
-    """z (ground heights at the anchor-frame points px, py) raised over the low arches among parts (TunnelProfiles
-    parts; heights: their tubes, TunnelProfiles.heights) to ARCH_SOIL_MIN over the vault, beside it too, but for
-    their mouths (LOW_HOLE_M, cut there by tunnel_hole_mask): the ground dipping into a low tube near its mouths
-    made one-sided terrain triangles from the road's level up to the soil, seen as dark wedges in the opening from
-    outside (Central Park, 2026-10-17). Pure."""
+    """z (ground heights at the anchor-frame points px, py) raised over tunnel roofs (TunnelProfiles
+    parts; heights: their tubes, TunnelProfiles.heights) to ARCH_SOIL_MIN (+1.2 m) over the roof slab, beside it too,
+    but for their mouths (LOW_HOLE_M, cut there by tunnel_hole_mask). Pure."""
     import fast
     import roadmesh
     base = np.ascontiguousarray(z, np.float64)
@@ -12465,7 +12461,7 @@ def arch_raise(parts, heights, px, py, z, mouths=None, handover_parts=None):
     py = np.ascontiguousarray(py, np.float64)
     for fid, spec, xy, zf, _lon in parts:
         th = (heights or {}).get(fid)
-        if th is None or th >= roadmesh.TUNNEL_H - 0.05:
+        if th is None:
             continue
         xy = np.asarray(xy, np.float64)
         zf = np.asarray(zf, np.float64)
@@ -13823,6 +13819,46 @@ def twin_tunnels(parts):
     return out
 
 
+def parallel_bore_dividers(parts, skip=(), max_sep_m=22.0):
+    """Parallel one-way tunnel bores separated by <= max_sep_m (default 22 m) not already paired in `skip`:
+    returns [(i, j, midline (k, 3))] for emitting a solid concrete center dividing wall / pier structure."""
+    taken, out = set(skip or ()), []
+    for i, (fa, sa, xa, za, _) in enumerate(parts):
+        if i in taken or not getattr(sa, "oneway", False) or len(xa) < 2:
+            continue
+        xa = np.asarray(xa, np.float64)
+        sj = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xa, axis=0).T))]
+        if sj[-1] < 1.0:
+            continue
+        ss = np.linspace(0.0, sj[-1], max(2, int(sj[-1] / TWIN_STEP_M) + 1))
+        P = np.c_[dnp.interp(ss, sj, xa[:, 0]), dnp.interp(ss, sj, xa[:, 1])]
+        Z = dnp.interp(ss, sj, np.asarray(za, np.float64))
+        for j in range(i + 1, len(parts)):
+            fb, sb, xb, zb, _ = parts[j]
+            if j in taken or not getattr(sb, "oneway", False) or len(xb) < 2:
+                continue
+            xb = np.asarray(xb, np.float64)
+            if _tunnel_road(fa) == _tunnel_road(fb) or _goes_on(xa, xb):
+                continue
+            d, q = _line_near(P, xb)
+            near = d <= float(max_sep_m)
+            if near.mean() < TWIN_SHARE:
+                continue
+            tb = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xb, axis=0).T))]
+            _, qb = _line_near(q, xb)
+            sb_at = np.array([tb[k] + dnp.hypot(*(qb[n] - xb[k])) for n, k in enumerate(
+                [int(np.argmin(dnp.hypot(*(xb[:-1] - p).T) + dnp.hypot(*(xb[1:] - p).T))) for p in qb])])
+            zq = dnp.interp(sb_at, tb, np.asarray(zb, np.float64))
+            if np.abs(Z[near] - zq[near]).max() > TWIN_DZ_M:
+                continue
+            mid = np.c_[(P + q) / 2, (Z + zq) / 2]
+            k0, k1 = int(np.flatnonzero(near)[0]), int(np.flatnonzero(near)[-1])
+            out.append((i, j, mid[k0:k1 + 1]))
+            taken.update((i, j))
+            break
+    return out
+
+
 def bore_rows(parts, subsea):
     """(BNE_ROADSYS=surface, UNDERWATER_BOX, t1g) Rows of three or more side-by-side bores among the solved underwater
     parts of `parts` ([(fid, spec, xy, z, lon)]; subsea: their part ids, TunnelProfiles.subsea): [(members (their
@@ -13957,6 +13993,10 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True):
                                                         shell_lanes if wet else None, height, transitions):
             fid, spec = parts[q][:2]
             look = {**TUNNEL, "tunnel": True, "tube_only": True}
+            if not row and len(members) == 2:
+                sa, sb = parts[members[0]][1], parts[members[1]][1]
+                if getattr(sa, "oneway", False) and getattr(sb, "oneway", False):
+                    look["center_wall"] = True
             if shared and row:
                 look["row"] = True
             if wet:
@@ -13976,6 +14016,13 @@ def _tunnel_chunks(tunnels, cells, exact, terrain_paint=True):
             if str(parts[i][0]).split("#")[0] in subsea and str(parts[j][0]).split("#")[0] in subsea:
                 twin_floors[parts[i][0]] = tuple(np.ascontiguousarray(np.c_[parts[q][2], parts[q][3]]) for q in (i, j))
             shared_job((i, j), i, mid, width, False)
+    # Parallel one-way tunnel bores separated by <= 22 m that were not merged into a single tube still get a
+    # solid concrete center dividing wall / pier structure between them.
+    for i, j, mid in parallel_bore_dividers(parts, skip=twinned, max_sep_m=22.0):
+        if len(mid) >= 2:
+            fid, spec = parts[i][:2]
+            ends = (mid[0, :2], mid[-1, :2])
+            jobs.append((fid, ends, [({**TUNNEL, "tunnel": True, "center_wall_only": True}, 0.6, mid)], spec))
     for n, (fid, spec, xy, z, lon) in enumerate(parts):
         pts = np.c_[xy, z]
         # A covered road needs its own colliding floor even when its mapped surface normally belongs to the
@@ -16126,8 +16173,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         v3["lane_memo"] = {}
     for k_road, (fid, spec, pts, _) in enumerate(roads):
         # the carriageway painted into the ground (surface.photo_roads); a dirt or gravel road's strip over it
-        # (DIRT_LOOK)
-        if ROADS_IN_GROUND and not (DIRT_STRIPS and spec.kind in DIRT_LOOK):
+        # (DIRT_LOOK), and cobblestone/sett/paving_stones strips with crisp 3.0 m PBR UV tiling
+        if ROADS_IN_GROUND and not (DIRT_STRIPS and spec.kind in DIRT_LOOK) and spec.kind != "cobble":
             continue
         if rough(spec):
             continue
@@ -17578,6 +17625,16 @@ def _geo_shape_message(conn, message, pool, files, snapshots):
 _SwapPrior = namedtuple("_SwapPrior", "aid info shown need follow skin_h")
 
 
+FORWARD_CONE_DEG = 38.0
+FORWARD_CONE_COS = math.cos(math.radians(FORWARD_CONE_DEG))
+BEHIND_DOT_THRESHOLD = -0.25
+
+
+def forward_corridor_lookahead(speed_mps):
+    """Speed-scaled forward lookahead corridor: clamp(speed_mps * 8.5, 280.0, 950.0)."""
+    return max(280.0, min(950.0, float(speed_mps or 0.0) * 8.5))
+
+
 class GeoTracker:
     """Per connection: the road geotiles the mod has. Single-pass Rust GeoTracker fast path (`road_geo`) with
     `shorts`/`short_due` exponential backoff (3..120 s) and `route_xy` corridor prioritization (`CORRIDOR_MS = 22.0`)."""
@@ -17937,9 +17994,10 @@ class GeoTracker:
                     and (dk not in self.sent or dk not in self.skins)):
                 seen_k.add(dk)
                 collected.append((dk, dk not in self.sent, dk not in self.skins, "auto" if dk not in self.sent else None))
+        lookahead_m = forward_corridor_lookahead(s)
         ranked_keys, urgent_keys = self.rank_forward_corridor(
             frame, (float(x), float(y)), velocity, [item[0] for item in collected],
-            deck_keys=deck_keys, corridor_m=1200.0, view=view,
+            deck_keys=deck_keys, corridor_m=lookahead_m, view=view,
         )
         by_key = {item[0]: item for item in collected}
         ordered = [by_key[k] for k in ranked_keys if k in by_key]
@@ -17962,16 +18020,18 @@ class GeoTracker:
             self._forget_left_shorts(now)
 
     @staticmethod
-    def rank_forward_corridor(frame, pos, vel, keys, deck_keys=(), corridor_m=1200.0, view=None):
-        """Strictly rank road geotile keys so upcoming bridges and the 0..corridor_m forward driving corridor
-        always precede peripheral behind/side ring tiles, regardless of speed.
-        Returns (ordered_keys, urgent_key_set)."""
+    def rank_forward_corridor(frame, pos, vel, keys, deck_keys=(), corridor_m=None, view=None):
+        """Strictly rank road geotile keys so upcoming bridges and the ±38° speed-scaled forward lookahead
+        corridor (clamp(speed_mps * 8.5, 280.0, 950.0)) always precede side/behind ring tiles, deprioritizing
+        stale tiles behind the car (dot < -0.25). Returns (ordered_keys, urgent_key_set)."""
         if not keys:
             return [], set()
         import geotiles
         px, py = float(pos[0]), float(pos[1])
         vx, vy = (float(vel[0]), float(vel[1])) if vel else (0.0, 0.0)
         sp = math.hypot(vx, vy)
+        if corridor_m is None:
+            corridor_m = forward_corridor_lookahead(sp)
         hx = hy = None
         if sp >= 1.5:
             hx, hy = vx / sp, vy / sp
@@ -17999,18 +18059,20 @@ class GeoTracker:
             if hx is not None:
                 along = dx * hx + dy * hy
                 cross = abs(dx * hy - dy * hx)
-                # Forward driving corridor: 0..corridor_m ahead (plus half-tile overlap behind bumper)
-                if -140.0 <= along <= float(corridor_m) and cross <= max(280.0, 0.45 * max(along, 0.0) + 180.0):
+                dot = (along / dist) if dist > 1e-3 else 1.0
+                # Forward ±38° heading cone within speed-scaled lookahead corridor
+                if dot >= FORWARD_CONE_COS and -140.0 <= along <= float(corridor_m):
                     urgent.add(k)
                     scored.append((1, max(0.0, along), cross, idx, k))
-                elif dist <= 320.0 and along >= -200.0:
+                elif dist <= 280.0 and dot >= BEHIND_DOT_THRESHOLD:
                     scored.append((2, dist, cross, idx, k))
+                elif dot >= BEHIND_DOT_THRESHOLD:
+                    scored.append((3, dist, cross, idx, k))
                 else:
-                    # Peripheral ring: side before behind, nearer first
-                    behind_pen = 1 if along < -140.0 else 0
-                    scored.append((3 + behind_pen, dist, cross, idx, k))
+                    # Stale tiles behind the car (dot < -0.25): strictly deprioritized
+                    scored.append((4, dist, cross, idx, k))
             else:
-                if dist <= 320.0:
+                if dist <= 280.0:
                     urgent.add(k)
                     scored.append((1, dist, 0.0, idx, k))
                 else:

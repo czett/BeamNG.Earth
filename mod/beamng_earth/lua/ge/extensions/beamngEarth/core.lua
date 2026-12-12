@@ -1240,9 +1240,9 @@ end
 -- (onUpdate: the server's messages a frame, up to a budget; on M: core.lua is at Lua's 200-locals limit)
 -- In the loading cover coverMs a frame (and coverDecode times net's decode share): every message at once there made
 -- single 230-470 ms frames of tile imports at loads and teleports (Windows, game perf report 2026-11-12, #5).
-M._netq = { q = {}, head = 1, rq = {}, rhead = 1, urq = {}, uhead = 1, cost = {}, budgetMs = 2.0, busyMs = 4.5, busyN = 24, drainDiv = 24,
+M._netq = { q = {}, head = 1, rq = {}, rhead = 1, urq = {}, uhead = 1, cost = {}, budgetMs = 2.0, busyMs = 4.5, expressMs = 4.5, busyN = 24, drainDiv = 0,
   coverMs = 24.0, coverDecode = 4,
-  qShare = 0.35,        -- share of the per-frame budget reserved for the general queue (veg_tile, navgraph, far buildings)
+  qShare = 0.25,        -- share of the per-frame budget reserved for the general queue when road queue is clear
   -- navgraph: the AI graph is one message that must not wait behind a saturated tile queue
   roadPrio = { roads_tile = true, roads_scenery = true, roads_skin = true, roads_exact = true, roads_drop = true, navgraph = true },
   -- handled at once, ahead of the queue: the terrain's and the UI's answers (a player on dev.151, 2026-11-03: holds for
@@ -1302,6 +1302,63 @@ function M._loadCover()
   end
   return true
 end
+function M.forwardCorridorParams(speedMps)
+  local lookaheadM = math.max(280.0, math.min(950.0, (tonumber(speedMps) or 0) * 8.5))
+  return lookaheadM, 0.788010753606722, -0.25 -- cos(38 deg), behind dot threshold
+end
+
+function M._msgWorldPos(msg, anchor)
+  if type(msg) ~= 'table' then return nil, nil end
+  if type(msg.x) == 'number' and type(msg.y) == 'number' then
+    return msg.x, msg.y
+  end
+  if msg.key and geotile and geotile.isKey and geotile.isKey(msg.key) and anchor and anchor.geodeticToWorld then
+    local z, gx, gy = geotile.parse(msg.key)
+    if z then
+      local lat, lon = geotile.centre(z, gx, gy)
+      local wx, wy = anchor:geodeticToWorld(lat, lon, 0)
+      if type(wx) == 'number' and type(wy) == 'number' then return wx, wy end
+    end
+  end
+  return nil, nil
+end
+
+function M._scoreNetMsg(msg, px, py, hx, hy, lookaheadM, anchor)
+  local wx, wy = M._msgWorldPos(msg, anchor)
+  if not wx then return 1, 0 end
+  local dx, dy = wx - px, wy - py
+  local dist = math.sqrt(dx * dx + dy * dy)
+  if dist < 1e-3 then return 0, 0 end
+  local along = dx * hx + dy * hy
+  local dot = along / dist
+  if dot >= 0.788010753606722 and along <= lookaheadM then
+    return 1, along
+  elseif dot >= -0.25 then
+    return 2, dist
+  else
+    return 3, dist
+  end
+end
+
+function M._sortNetQueue(q, head, px, py, hx, hy, lookaheadM, anchor)
+  local n = #q - head + 1
+  if n <= 1 or not hx then return end
+  local items = {}
+  for i = head, #q do
+    local msg = q[i]
+    local tier, metric = M._scoreNetMsg(msg, px, py, hx, hy, lookaheadM, anchor)
+    items[#items + 1] = { msg = msg, tier = tier, metric = metric, idx = i }
+  end
+  table.sort(items, function(a, b)
+    if a.tier ~= b.tier then return a.tier < b.tier end
+    if a.metric ~= b.metric then return a.metric < b.metric end
+    return a.idx < b.idx
+  end)
+  for k = 1, #items do
+    q[head + k - 1] = items[k].msg
+  end
+end
+
 function M.netCosts() return M._netq.cost end      -- {type = {n, ms, max}}: probes
 function M.netBacklog()
   local nq = M._netq
@@ -3561,14 +3618,22 @@ local function onUpdate(dtReal, dtSim)
     local urq = nq.urq
     local uwait = urq and (#urq - uhead + 1) or 0
     local waiting = uwait + (#nq.rq - nq.rhead + 1) + (#nq.q - nq.head + 1)
-    local budget = cover and nq.coverMs or ((waiting >= nq.busyN) and nq.busyMs or nq.budgetMs)
-    -- (and at least 1/drainDiv of what waits: under a fixed budget a slower PC's backlog grew for the whole drive)
-    local minN, done = math.ceil(waiting / nq.drainDiv), 0
+    local fps = (dtReal and dtReal > 0) and (1 / dtReal) or (frameMs0 > 0 and (1000 / frameMs0) or 60)
+    local expressBudget = (fps > 45) and math.max(nq.expressMs or 4.5, nq.busyMs) or ((waiting >= nq.busyN) and nq.busyMs or nq.budgetMs)
+    local budget = cover and nq.coverMs or expressBudget
+    local minN, done = (nq.drainDiv and nq.drainDiv > 0) and math.ceil(waiting / nq.drainDiv) or 1, 0
     local n0 = hitchClock()
-    -- (the road queue must not starve the rest: the trees' veg tiles, the AI road graph and the far buildings wait in
-    -- nq.q, and a saturated road queue held them back for the whole drive; a share of the budget is theirs)
-    local qWait = #nq.q - nq.head + 1
-    local rqBudget = (qWait > 0 and nq.qShare) and budget * (1 - nq.qShare) or budget
+    -- Two-stage packet priority: Road/Marking/Tunnel/Guardrail (urq + rq) drain on the express lane FIRST,
+    -- sorted by forward ±38° heading cone alignment; secondary scenery (nq.q) drains after.
+    local pl = st.player
+    if pl and (pl.speed or 0) >= 1.5 and pl.vx and pl.vy then
+      local sp = pl.speed
+      local hx, hy = pl.vx / sp, pl.vy / sp
+      local lookaheadM = M.forwardCorridorParams(sp)
+      M._sortNetQueue(nq.rq, nq.rhead, pl.x, pl.y, hx, hy, lookaheadM, st.anchor)
+      M._sortNetQueue(nq.q, nq.head, pl.x, pl.y, hx, hy, lookaheadM, st.anchor)
+    end
+    local rqBudget = budget
     -- Drain urgent bridge / navgraph messages first before peripheral road tiles.
     if urq then
       while uhead <= #urq do

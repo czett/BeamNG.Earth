@@ -1145,18 +1145,24 @@ class TileInfo:
 
 
 def warm_cell_key(frame, key, x, y, vx, vy):
-    """warm_roads' order of the cells round the car (m): the distance to the cell's middle, WARM_BEHIND_K times as far
-    behind the car (moving); above HIGH_SPEED_WARM_V lateral distance also counts extra."""
+    """warm_roads' order of the cells round the car (m): forward ±38° lookahead corridor
+    (clamp(v * 8.5, 280, 950)) ranks first, side cells next, behind cells (dot < -0.25) last."""
     cla, clo = key.center()
     cx, cy, _ = frame.geodetic_to_enu(cla, clo, 0.0)
     dx, dy = float(cx) - x, float(cy) - y
     d = math.hypot(dx, dy)
     v = math.hypot(vx, vy)
-    if v > 1.0 and dx * vx + dy * vy < 0:
-        d *= WARM_BEHIND_K
-    elif v > HIGH_SPEED_WARM_V:
-        side = abs(dx * vy - dy * vx) / v
-        d += side * 1.5
+    if v > 1.0 and d > 1e-3:
+        along = (dx * vx + dy * vy) / v
+        dot = along / d
+        lookahead_m = max(280.0, min(950.0, v * 8.5))
+        if dot < -0.25:
+            d *= WARM_BEHIND_K
+        elif dot >= 0.788010753606722 and along <= lookahead_m:
+            return d * 0.5
+        elif v > HIGH_SPEED_WARM_V:
+            side = abs(dx * vy - dy * vx) / v
+            d += side * 1.5
     return d
 
 

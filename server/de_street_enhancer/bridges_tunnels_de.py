@@ -883,32 +883,53 @@ def bake(mb, plan: BridgeTunnelPlan | None, ground=None, uv_map: dict | None = N
             uv_rect=conc_uv,
         )
 
-    # 4. Concrete tunnel portal facades (left/right buttress + top lintel)
+    # 4. Concrete tunnel portal facades (left/right buttress, extended headwall, and flared cut-slope wing-walls)
     for pt in plan.portals:
         ax = np.array([float(pt.along[0]), float(pt.along[1]), 0.0], dtype=np.float64)
         ay = np.array([float(pt.normal[0]), float(pt.normal[1]), 0.0], dtype=np.float64)
         px, py = float(pt.xy[0]), float(pt.xy[1])
         z0 = float(pt.z_floor)
-        pillar_w = 0.95
-        portal_d = 1.40
+        pillar_w = 1.05
+        portal_d = 1.60
+        headwall_h = 2.00
         # Side concrete portal piers
         for sgn in (-1.0, 1.0):
             off = sgn * (pt.half_width_m + 0.5 * pillar_w)
             _emit_prism(
                 mb,
-                np.array([px + ay[0] * off, py + ay[1] * off, z0 + 0.5 * (pt.height_m + 1.2)], dtype=np.float64),
+                np.array([px + ay[0] * off, py + ay[1] * off, z0 + 0.5 * (pt.height_m + headwall_h)], dtype=np.float64),
                 ax, ay, axis_z,
-                0.5 * portal_d, 0.5 * pillar_w, 0.5 * (pt.height_m + 1.2),
+                0.5 * portal_d, 0.5 * pillar_w, 0.5 * (pt.height_m + headwall_h),
                 mat_idx=atlas_mat,
                 uv_rect=conc_uv,
                 skip_bottom=True,
             )
-        # Overhead portal headwall / lintel
+            # Flared wing-walls extending smoothly outward into the surrounding cut slope
+            for tier, (out_d, lat_extra, w_len, w_h) in enumerate((
+                (2.2, 1.35, 2.8, pt.height_m * 0.85),
+                (4.4, 2.55, 2.8, pt.height_m * 0.55),
+                (6.4, 3.60, 2.4, pt.height_m * 0.35),
+            )):
+                wx = px - ax[0] * out_d + ay[0] * (sgn * (pt.half_width_m + pillar_w + lat_extra))
+                wy = py - ax[1] * out_d + ay[1] * (sgn * (pt.half_width_m + pillar_w + lat_extra))
+                zg_w = _sample_ground_one(ground, wx, wy, z0)
+                z_base = min(z0, zg_w) - 0.8
+                tot_h = max(1.2, (z0 + w_h) - z_base)
+                _emit_prism(
+                    mb,
+                    np.array([wx, wy, z_base + 0.5 * tot_h], dtype=np.float64),
+                    ax, ay, axis_z,
+                    0.5 * w_len, 0.45, 0.5 * tot_h,
+                    mat_idx=atlas_mat,
+                    uv_rect=conc_uv,
+                    skip_bottom=True,
+                )
+        # Extended overhead portal headwall / lintel into cut slope
         _emit_prism(
             mb,
-            np.array([px, py, z0 + pt.height_m + 0.65], dtype=np.float64),
+            np.array([px, py, z0 + pt.height_m + 0.5 * headwall_h], dtype=np.float64),
             ax, ay, axis_z,
-            0.5 * portal_d, pt.half_width_m + pillar_w, 0.65,
+            0.5 * (portal_d + 0.4), pt.half_width_m + pillar_w + 1.8, 0.5 * headwall_h,
             mat_idx=atlas_mat,
             uv_rect=conc_uv,
         )
