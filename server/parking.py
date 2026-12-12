@@ -639,3 +639,95 @@ def finish_markings(frame, tx, ty, md, elev, items=None, marks=(), separate_bays
         return frame.geodetic_to_enu(la, lo, np.asarray(elev(la, lo), np.float64))[2]
 
     return drop_covered(marks, blockers + rings) + lot_markings(rings, box, z_at, blockers)
+
+
+def _lot_curb_cut_segments_from_polys(lot_polys, roads_list, existing_access=(), cut_half_w=2.5):
+    """Synthesize perpendicular crossing segments `[(pts (2, 2), half_w)]` where paved `amenity=parking`
+    polygons abut a curbed street without a nearby mapped `service` / `parking_aisle` / `driveway` crossing."""
+    if not lot_polys or not roads_list:
+        return []
+    import roads as roadsmod
+
+    curbed = []
+    for _fid, sp, pts, _lon in roads_list:
+        if len(pts) < 2 or not roadsmod.has_sidewalks(sp):
+            continue
+        xy = np.asarray(pts, np.float64)[:, :2]
+        ww = float(getattr(sp, "walk", 0.0) or 0.0)
+        if getattr(sp, "street", None) is not None:
+            ww = max([ww] + [w.width + w.setback for _, w in sp.street.walks()])
+        reach = sp.width * 0.5 + ww + 3.0
+        curbed.append((sp.width * 0.5, ww, reach, xy, xy.min(0) - reach, xy.max(0) + reach))
+    if not curbed:
+        return []
+
+    access_pts = []
+    for ln, _ in existing_access or ():
+        arr = np.asarray(ln, np.float64)
+        if len(arr) >= 2:
+            access_pts.append(arr[0, :2])
+            access_pts.append(arr[-1, :2])
+    access_arr = np.asarray(access_pts, np.float64).reshape(-1, 2) if access_pts else None
+
+    out = []
+    for poly in lot_polys:
+        ring = np.asarray(poly, np.float64)
+        if ring.ndim != 2 or len(ring) < 3:
+            continue
+        ring = ring[:, :2]
+        if not np.isfinite(ring).all():
+            continue
+        rlo, rhi = ring.min(0), ring.max(0)
+        edges_a = ring
+        edges_b = np.roll(ring, -1, axis=0)
+        mid_pts = 0.5 * (edges_a + edges_b)
+        # Prefer street-facing edge midpoints on parallel edges before polygon corners.
+        samples = np.vstack([mid_pts, ring])
+        for hw, ww, reach, xy, xlo, xhi in curbed:
+            if (rhi < xlo).any() or (rlo > xhi).any():
+                continue
+            a, b = xy[:-1], xy[1:]
+            d = b - a
+            L2 = np.maximum((d * d).sum(1), 1e-12)
+            best = None
+            for pt in samples:
+                t = np.clip(((pt[0] - a[:, 0]) * d[:, 0] + (pt[1] - a[:, 1]) * d[:, 1]) / L2, 0.0, 1.0)
+                q = a + t[:, None] * d
+                dist = dnp.hypot(pt[0] - q[:, 0], pt[1] - q[:, 1])
+                k = int(np.argmin(dist))
+                dk = float(dist[k])
+                if hw - 0.5 <= dk <= reach and (best is None or dk < best[0] - 1e-3):
+                    seg = d[k]
+                    sl = max(float(dnp.hypot(seg[0], seg[1])), 1e-9)
+                    tang = seg / sl
+                    away = pt - q[k]
+                    nlen = max(float(dnp.hypot(away[0], away[1])), 1e-9)
+                    nrm = away / nlen
+                    if abs(float(dnp.dot(nrm, tang))) > 0.7:
+                        continue
+                    best = (dk, q[k], nrm)
+            if best is None:
+                continue
+            _, q_hit, nrm = best
+            if access_arr is not None and len(access_arr):
+                if float(np.min(dnp.hypot(access_arr[:, 0] - q_hit[0], access_arr[:, 1] - q_hit[1]))) < 12.0:
+                    continue
+            # Span cleanly across the curb and sidewalk belt into the lot edge.
+            p_in = q_hit + nrm * max(0.0, hw - 1.0)
+            p_out = q_hit + nrm * (hw + max(ww, 1.5) + 2.5)
+            out.append((np.vstack([p_in, p_out]), float(cut_half_w)))
+    return out
+
+
+def lot_curb_cut_polys(frame, tx, ty, md):
+    """Fetch paved `amenity=parking` polygon rings (excluding street-side bays) for tile curb cuts."""
+    import roads
+    if md is None:
+        return []
+    try:
+        feats = [md.cell(k, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
+                 for k in roads.cells_of_tile(frame, tx, ty, margin=24.0)]
+        bays = []
+        return lot_rings(frame, feats, paved_only=True, bay_rings=bays)
+    except Exception:
+        return []

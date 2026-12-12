@@ -49,6 +49,44 @@ CURVE_BOTH_SIDES_DEG = 90.0
 COUNTDOWN_DISTANCES = ((150.0, 3), (100.0, 2), (50.0, 1))
 EXISTING_SIGN_DEDUP_M = 25.0
 ENDPOINT_JOIN_M = 3.5
+ROADSIDE_SIGN_OFFSET_M = 0.65
+MIN_PHYSICAL_MEDIAN_M = 1.2
+
+
+def _has_physical_widened_median(sp) -> bool:
+    """Return True only when `sp` is part of a divided carriageway with a physical widened median."""
+    if not bool(getattr(sp, "oneway", False)):
+        return False
+    med = getattr(sp, "median", None)
+    if isinstance(med, bool):
+        return med
+    if med is None:
+        return False
+    try:
+        rw = float(getattr(sp, "width", 0.0) or 0.0)
+        return float(med) - rw >= MIN_PHYSICAL_MEDIAN_M
+    except (TypeError, ValueError):
+        return False
+
+
+def _clears_all_carriageways(
+    x: float,
+    y: float,
+    entries: list,
+    min_edge_clear_m: float = ROADSIDE_SIGN_OFFSET_M,
+) -> bool:
+    """Return True iff `(x, y)` sits outside `half_width + min_edge_clear_m` of every carriageway in `entries`."""
+    px, py = float(x), float(y)
+    for _fid, sp, pts, seg, _seg_l, _cum, _total in entries:
+        rw = float(getattr(sp, "width", 5.0) or 5.0)
+        req = rw * 0.5 + float(min_edge_clear_m)
+        a = pts[:-1]
+        l2 = np.maximum((seg * seg).sum(1), 1e-12)
+        t = np.clip(((px - a[:, 0]) * seg[:, 0] + (py - a[:, 1]) * seg[:, 1]) / l2, 0.0, 1.0)
+        q = a + t[:, None] * seg
+        if float(np.min(np.hypot(px - q[:, 0], py - q[:, 1]))) < req - 1e-6:
+            return False
+    return True
 
 
 def _finite_2d(pts, min_pts: int = 2) -> np.ndarray | None:
@@ -394,6 +432,8 @@ def _plan_chevrons(entries, box, frame, existing_signs) -> list[tuple[float, flo
                 cx, cy = float(c_pos[0]), float(c_pos[1])
                 if not _in_box(box, cx, cy):
                     continue
+                if not _clears_all_carriageways(cx, cy, entries, ROADSIDE_SIGN_OFFSET_M):
+                    continue
                 if not germany.de_at(frame, cx, cy)[0]:
                     continue
                 if _has_nearby_osm(existing_signs, cx, cy, code):
@@ -451,9 +491,9 @@ def _plan_dead_ends(entries, box, frame, existing_signs, noexit_fids, noexit_pts
             pos, tang = _sample_along(pts, seg, seg_l, cum, s_in)
             travel = -tang
         right_n = np.array([travel[1], -travel[0]], dtype=np.float64)
-        spos = pos + right_n * (hw + 0.65)
+        spos = pos + right_n * (hw + ROADSIDE_SIGN_OFFSET_M)
         cx, cy = float(spos[0]), float(spos[1])
-        if not _in_box(box, cx, cy) or not germany.de_at(frame, cx, cy)[0]:
+        if not _in_box(box, cx, cy) or not _clears_all_carriageways(cx, cy, entries, ROADSIDE_SIGN_OFFSET_M) or not germany.de_at(frame, cx, cy)[0]:
             continue
         if _has_nearby_osm(existing_signs, cx, cy, "DE:357"):
             continue
@@ -491,9 +531,9 @@ def _plan_living_streets(entries, box, frame, existing_signs) -> list[tuple[floa
             ends.append((pos, -tang))
         for pos, travel in ends:
             right_n = np.array([travel[1], -travel[0]], dtype=np.float64)
-            spos = pos + right_n * (hw + 0.60)
+            spos = pos + right_n * (hw + ROADSIDE_SIGN_OFFSET_M)
             cx, cy = float(spos[0]), float(spos[1])
-            if not _in_box(box, cx, cy) or not germany.de_at(frame, cx, cy)[0]:
+            if not _in_box(box, cx, cy) or not _clears_all_carriageways(cx, cy, entries, ROADSIDE_SIGN_OFFSET_M) or not germany.de_at(frame, cx, cy)[0]:
                 continue
             if _has_nearby_osm(existing_signs, cx, cy, "DE:325.1"):
                 continue
@@ -551,7 +591,7 @@ def _plan_level_crossing_beacons(
                     right_n = np.array([travel[1], -travel[0]], dtype=np.float64)
                     spos = pos + right_n * (hw + 0.75)
                     cx, cy = float(spos[0]), float(spos[1])
-                    if not _in_box(box, cx, cy) or not germany.de_at(frame, cx, cy)[0]:
+                    if not _in_box(box, cx, cy) or not _clears_all_carriageways(cx, cy, entries, ROADSIDE_SIGN_OFFSET_M) or not germany.de_at(frame, cx, cy)[0]:
                         continue
                     if _has_nearby_osm(existing_signs, cx, cy, "DE:156"):
                         continue
@@ -613,9 +653,9 @@ def _plan_zebra_crossings(
             pos, tang = _sample_along(pts, seg, seg_l, cum, s_at)
             travel = tang * t_sign
             right_n = np.array([travel[1], -travel[0]], dtype=np.float64)
-            spos = pos + right_n * (hw + 0.65)
+            spos = pos + right_n * (hw + ROADSIDE_SIGN_OFFSET_M)
             cx, cy = float(spos[0]), float(spos[1])
-            if not _in_box(box, cx, cy) or not germany.de_at(frame, cx, cy)[0]:
+            if not _in_box(box, cx, cy) or not _clears_all_carriageways(cx, cy, entries, ROADSIDE_SIGN_OFFSET_M) or not germany.de_at(frame, cx, cy)[0]:
                 continue
             if _has_nearby_osm(existing_signs, cx, cy, "DE:350"):
                 continue
@@ -759,7 +799,7 @@ def plan_autobahn_exit_signs(
             offset = hw + (0.90 if kind == "gore_arrow" else 1.40)
             spos = pos + right_n * offset
             cx, cy = float(spos[0]), float(spos[1])
-            if not _in_box(box, cx, cy) or not germany.de_at(frame, cx, cy)[0]:
+            if not _in_box(box, cx, cy) or not _clears_all_carriageways(cx, cy, entries, ROADSIDE_SIGN_OFFSET_M) or not germany.de_at(frame, cx, cy)[0]:
                 continue
             dedup_k = (kind, round(cx), jname, jref)
             if dedup_k in seen_keys:
@@ -913,9 +953,9 @@ def plan_bridge_nameplates(
             pos, tang = _sample_along(pts, seg, seg_l, cum, s_at)
             travel = tang * t_sign
             right_n = np.array([travel[1], -travel[0]], dtype=np.float64)
-            spos = pos + right_n * (hw + 0.65)
+            spos = pos + right_n * (hw + ROADSIDE_SIGN_OFFSET_M)
             cx, cy = float(spos[0]), float(spos[1])
-            if not _in_box(box, cx, cy) or not germany.de_at(frame, cx, cy)[0]:
+            if not _in_box(box, cx, cy) or not _clears_all_carriageways(cx, cy, entries, ROADSIDE_SIGN_OFFSET_M) or not germany.de_at(frame, cx, cy)[0]:
                 continue
             k = (bname, round(cx / 10.0), round(cy / 10.0))
             if k in seen:
@@ -1351,33 +1391,44 @@ def _plan_traffic_calming_signs(
     existing_signs: list[tuple[float, float, set[str]]],
     calming_pts: list[tuple[float, float, str]],
 ) -> list[tuple[float, float, float, float, dict]]:
-    """Plan `DE:222` keep-right signs on `traffic_calming=island`/`choker` splitter heads."""
+    """Plan `DE:222` keep-right signs only on divided carriageways backed by a physical widened median."""
     out: list[tuple[float, float, float, float, dict]] = []
     for px, py, tc_kind in calming_pts:
+        if tc_kind != "island":
+            continue
         hit = _snap_point_to_road(px, py, entries, max_dist_m=15.0, skip_motorway=True)
         if hit is None:
             continue
         _fid, sp, _pts, _seg, _seg_l, _cum, _total, _s_hit, pos, tang, _d = hit
+        if not _has_physical_widened_median(sp):
+            continue
         if not _in_box(box, float(pos[0]), float(pos[1])) or not germany.de_at(frame, float(pos[0]), float(pos[1]))[0]:
             continue
-        is_oneway = bool(getattr(sp, "oneway", False))
-        # Place DE:222 at the splitter island head(s) facing approaching drivers.
-        head_off = 3.2 if tc_kind == "island" else 1.8
-        approaches = [(-tang, -head_off)] if is_oneway else [(-tang, -head_off), (tang, head_off)]
-        for face_dir, along_off in approaches:
-            sx = float(pos[0] + tang[0] * along_off)
-            sy = float(pos[1] + tang[1] * along_off)
-            if not _in_box(box, sx, sy):
-                continue
-            if _has_nearby_osm(existing_signs, sx, sy, "DE:222"):
-                continue
-            out.append((
-                sx,
-                sy,
-                float(face_dir[0]),
-                float(face_dir[1]),
-                {"traffic_sign": "DE:222", "bne:calming": tc_kind},
-            ))
+        rw = float(getattr(sp, "width", 6.5) or 6.5)
+        hw = rw * 0.5
+        med_val = getattr(sp, "median", None)
+        med_gap = float(med_val) - rw if (med_val is not None and not isinstance(med_val, bool)) else 2.0
+        rw_dir = int(getattr(sp, "dir", 0) or 0)
+        travel = -tang if rw_dir < 0 else tang
+        # Place DE:222 onto the physical median (left of travel direction for right-hand traffic), never on the carriageway centerline.
+        median_left = np.array([-travel[1], travel[0]], dtype=np.float64)
+        lat_off = hw + max(ROADSIDE_SIGN_OFFSET_M, min(1.0, med_gap * 0.5))
+        head_off = 3.2
+        base_pos = pos + median_left * lat_off - travel * head_off
+        sx, sy = float(base_pos[0]), float(base_pos[1])
+        if not _in_box(box, sx, sy):
+            continue
+        if not _clears_all_carriageways(sx, sy, entries, ROADSIDE_SIGN_OFFSET_M):
+            continue
+        if _has_nearby_osm(existing_signs, sx, sy, "DE:222"):
+            continue
+        out.append((
+            sx,
+            sy,
+            float(travel[0]),
+            float(travel[1]),
+            {"traffic_sign": "DE:222", "bne:calming": tc_kind},
+        ))
     return out
 
 
@@ -1392,7 +1443,7 @@ def plan_calming_islands(
     level: str = "medium",
     fast_pass: bool = False,
 ) -> list[dict]:
-    """Plan paved median splitter islands for `traffic_calming=island` and `traffic_calming=choker`."""
+    """Plan paved median splitter islands only when a physical widened median separates carriageways."""
     if fast_pass or not near_roads or frame is None:
         return []
     if not _box_in_germany(frame, box):
@@ -1408,24 +1459,34 @@ def plan_calming_islands(
 
     islands_out: list[dict] = []
     for px, py, tc_kind in cpts:
+        if tc_kind != "island":
+            continue
         hit = _snap_point_to_road(px, py, entries, max_dist_m=15.0, skip_motorway=True)
         if hit is None:
             continue
         fid, sp, _pts, _seg, _seg_l, _cum, _total, _s_hit, pos, tang, _d = hit
+        if not _has_physical_widened_median(sp):
+            continue
         if not _in_box(box, float(pos[0]), float(pos[1])) or not germany.de_at(frame, float(pos[0]), float(pos[1]))[0]:
             continue
         rw = float(getattr(sp, "width", 6.5) or 6.5)
         hw = rw * 0.5
-        right_n = np.array([tang[1], -tang[0]], dtype=np.float64)
-        half_len = 3.5 if tc_kind == "island" else 2.0
-        isl_hw = min(0.85, max(0.42, hw * 0.22)) if tc_kind == "island" else min(0.65, max(0.35, hw * 0.16))
-        cz = _sample_z(ground, float(pos[0]), float(pos[1]))
+        med_val = getattr(sp, "median", None)
+        med_gap = float(med_val) - rw if (med_val is not None and not isinstance(med_val, bool)) else 2.0
+        rw_dir = int(getattr(sp, "dir", 0) or 0)
+        travel = -tang if rw_dir < 0 else tang
+        median_left = np.array([-travel[1], travel[0]], dtype=np.float64)
+        right_n = np.array([travel[1], -travel[0]], dtype=np.float64)
+        center = pos + median_left * (hw + max(0.75, min(1.5, med_gap * 0.5)))
+        half_len = 3.5
+        isl_hw = min(0.85, max(0.42, med_gap * 0.25))
+        cz = _sample_z(ground, float(center[0]), float(center[1]))
 
         # Elongated tapered splitter island polygon (counter-clockwise).
         st = np.linspace(-half_len, half_len, 9)
         taper = 1.0 - 0.55 * (np.abs(st) / half_len) ** 2
         w_prof = isl_hw * taper
-        spine = pos[None, :] + st[:, None] * tang[None, :]
+        spine = center[None, :] + st[:, None] * travel[None, :]
         left_pts = spine - right_n[None, :] * w_prof[:, None]
         right_pts = spine + right_n[None, :] * w_prof[:, None]
         outline_xy = np.vstack([right_pts, left_pts[::-1]])
@@ -1436,15 +1497,15 @@ def plan_calming_islands(
         if area < 0:
             outline_xy = outline_xy[::-1]
         outline = [[float(q[0]), float(q[1]), cz] for q in outline_xy]
-        nose = pos - tang * (half_len - 0.3)
+        nose = center - travel * (half_len - 0.3)
         islands_out.append({
             "kind": tc_kind,
             "fid": fid,
-            "x": float(pos[0]),
-            "y": float(pos[1]),
+            "x": float(center[0]),
+            "y": float(center[1]),
             "z": cz,
-            "tx": float(tang[0]),
-            "ty": float(tang[1]),
+            "tx": float(travel[0]),
+            "ty": float(travel[1]),
             "length_m": float(2.0 * half_len),
             "half_width_m": float(isl_hw),
             "outline": outline,

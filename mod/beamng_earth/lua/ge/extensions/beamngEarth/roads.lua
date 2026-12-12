@@ -410,6 +410,8 @@ function M.evictMicroTiles(px, py)
   local halfTile = (M.TILE_M or 256) * 0.5
   local maxR = M.MAX_MICRO_PROP_M + halfTile
   local maxR2 = maxR * maxR
+  local evictR = maxR + 24
+  local evictR2 = evictR * evictR
   local evicted, activated = 0, 0
 
   -- 1) Evict active micro-tiles beyond MAX_MICRO_PROP_M + halfTile
@@ -489,7 +491,7 @@ function M.evictMicroTiles(px, py)
     else
       local dx, dy = px - t.cx, py - t.cy
       local d2 = dx * dx + dy * dy
-      if d2 > maxR2 then
+      if d2 > evictR2 then
         updateMicroVisibility(t, d2, halfTile, deEnh, true)
         releaseMicroTile(key, t)
         toEvict = toEvict or {}
@@ -949,6 +951,7 @@ local function dropTile(key)
     deTileDropped[key] = nil
     M._deEnh.release(key)
   end
+  if M._deEnh.releaseBuildingTile then M._deEnh.releaseBuildingTile(key) end
   if M._roofMat then M._roofMat.release(key) end
   -- and its meshes not made yet (from KyzoFox's 1.5.4, PR #64): a tile sent again under the same key left its old
   -- walkQ / held / createQ entries, which were then made for the new tile from pooled shape paths that had just been
@@ -3953,7 +3956,11 @@ local function processWalkEntry(q, gov, lane)
     local deEnh = M._deEnh
     local isBld = not q.b3dmr and q.what:match('^bld[234]?$') ~= nil
     if isBld and M._roofMat and M._roofMat.ensureReady then
-      M._roofMat.ensureReady(q.key, gov)
+      M._roofMat.ensureReady(q.key, gov, math.huge)
+    end
+    if isBld and deEnh and deEnh.retainBuildingTile and deEnh.isEnabled and deEnh.isEnabled() then
+      deEnh.retainBuildingTile(q.key)
+      if deEnh.ensureBuildingMaterialsReady then deEnh.ensureBuildingMaterialsReady() end
     end
     if (q.what == 'destreets' or q.what == 'deshops') and deEnh.ensureReady then
       deEnh.ensureReady(q.key, gov)

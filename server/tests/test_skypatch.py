@@ -336,6 +336,8 @@ class InteriorPatchTest(unittest.TestCase):
             self.assertEqual(once.count(skypatch.INTERIOR_ANCHOR_HELPERS), 1)
             self.assertEqual(once.count(skypatch.INTERIOR_ANCHOR_CALL), 1)
             self.assertIn("void bneInteriorApply(inout Material material, VtxOut vtx)", once)
+            self.assertIn("isfinite", once)
+            self.assertNotIn("pow(", once)
             flag = os.path.join(mod, *skypatch.INTERIOR_FLAG.split("/"))
             with open(flag) as fh:
                 self.assertEqual(fh.read(), skypatch.INTERIOR_FLAG_TEXT)

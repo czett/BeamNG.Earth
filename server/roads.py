@@ -4820,6 +4820,9 @@ def _measured_widths(feats, specs, widths):
         # Historic streets can be one shared lane between close building fronts. Rejecting these measurements
         # kept a default carriageway wider than the street itself.
         minimum = 3.0 if sp.cls in {"residential", "living_street", "unclassified", "tertiary"} else 0.6 * dflt
+        if sp.street is not None and not sp.oneway and sp.urban and sp.cls != "living_street":
+            two_way_floor = min(float(sp.width), max(europewalks.TWO_WAY_MIN_W, CAP_LANE_M * float(sp.lanes or 2)))
+            minimum = max(minimum, two_way_floor)
         if m is not None and minimum <= m[0] <= MEASURE_MAX * dflt:
             if sp.street is None:
                 out[j] = sp._replace(width=m[0], walk=m[1])
@@ -4943,13 +4946,23 @@ def _wall_capped(feats, specs, widths):
             floor = max(floor, CAP_TWO_WAY_M)
         if sp.lanes:
             floor = max(floor, CAP_LANE_M * float(sp.lanes))
+        if sp.street is not None and not sp.oneway and sp.urban and sp.cls != "living_street":
+            two_way_floor = min(float(sp.width), max(europewalks.TWO_WAY_MIN_W, CAP_LANE_M * float(sp.lanes or 2)))
+            if row is None or row - 2.0 * roadwidth.CLEAR_SLACK_M >= two_way_floor:
+                floor = max(floor, two_way_floor)
         cw = room - 2.0 * outer
         if cw < floor:
             cw = max(floor, min(room, sp.width))    # (its sidewalks past the walls: the carriageway first)
+        if sp.street is not None and not sp.oneway and sp.urban and cw >= sp.width - CAP_MIN_DW:
+            out[j] = europewalks.fit_walks_to_room(sp, room, floor)
+            continue
         if cw >= sp.width - CAP_MIN_DW:
             continue
-        out[j] = (sp._replace(width=cw) if sp.street is None else
-                  europewalks.finish_width(sp, cw))
+        if sp.street is not None and not sp.oneway and sp.urban and cw < sp.width:
+            out[j] = europewalks.fit_walks_to_room(sp, room, floor)
+        else:
+            out[j] = (sp._replace(width=cw) if sp.street is None else
+                      europewalks.finish_width(sp, cw))
     return out
 
 
@@ -7032,6 +7045,58 @@ def is_driveway(feats, i, spec):
                 _rule_value(feats.rules.get("subclass"), i) == "driveway")
 
 
+def is_curb_cut_road(feats, i, spec):
+    """Whether feature i should trigger an automatic flush curb cut (`Absenkung`) across curbed sidewalks:
+    any built curbless `service` way (`driveway`, `parking_aisle`, unnamed entrance) or `track`."""
+    if is_driveway(feats, i, spec):
+        return True
+    if spec is None or spec.kind not in BUILT or has_sidewalks(spec):
+        return False
+    return spec.cls in ("service", "track")
+
+
+def _extend_access_lines(lines, reach_m=3.0):
+    """Extend endpoints of access road polylines slightly along end tangents so terminal-node driveways and
+    parking aisles still intersect adjacent sidewalk centerlines for flush curb cuts."""
+    out = []
+    for ln, hw in lines or ():
+        arr = np.asarray(ln, np.float64)[:, :2]
+        if len(arr) < 2:
+            continue
+        ext = arr.copy()
+        d0 = arr[1] - arr[0]
+        l0 = float(dnp.hypot(d0[0], d0[1]))
+        if l0 > 1e-6:
+            ext[0] = arr[0] - (d0 / l0) * reach_m
+        d1 = arr[-1] - arr[-2]
+        l1 = float(dnp.hypot(d1[0], d1[1]))
+        if l1 > 1e-6:
+            ext[-1] = arr[-1] + (d1 / l1) * reach_m
+        out.append((ext, float(hw)))
+    return out
+
+
+def _side_street_end_cuts(run, fid, walk_w, roads_list, at_j0, at_j1, caps):
+    """Add flush `Absenkung` curb cuts at non-junction capped ends where a cut sidewalk meets a curbless side street."""
+    if not ((caps[0] and not at_j0) or (caps[1] and not at_j1)) or len(run) < 2:
+        return []
+    length = float(np.sum(dnp.hypot(*np.diff(run[:, :2], axis=0).T)))
+    if length < 0.4:
+        return []
+    cuts = []
+    for is_start, end_pt in ((True, run[0, :2]), (False, run[-1, :2])):
+        if (is_start and (not caps[0] or at_j0)) or (not is_start and (not caps[1] or at_j1)):
+            continue
+        for rfid, sp, rpts, _ in roads_list:
+            if rfid == fid or len(rpts) < 2 or sp.kind not in BUILT or has_sidewalks(sp):
+                continue
+            d_min = _seg_dist_min(np.asarray(rpts, np.float64)[:, :2], end_pt)
+            if d_min <= sp.width * 0.5 + max(walk_w, 1.5) + 1.0:
+                cuts.append((0.0, min(0.4, length * 0.35)) if is_start else (max(0.0, length - 0.4), length))
+                break
+    return cuts
+
+
 def limited_access(spec):
     """A road no pedestrian walks beside whatever the land cover says: a motorway's or trunk's ramp (a ramp has few
     junctions, so _arterial's spacing rule read it as a town street: a cloverleaf's ramps had a sidewalk each), or a
@@ -7823,6 +7888,12 @@ def _drape_walks_v2(frame, elev, walks, ground):
     def nominal(wk, roll):
         roll = np.clip(np.asarray(roll, np.float64), 0.0, 1.0)
         h = float(wk.get("height", wk.get("h", sidewalks.CURB_H)))
+        if wk.get("europe"):
+            if h < sidewalks.EU_REVEAL_MIN:  # (a low edge keeps its own height)
+                f = np.full(len(roll), h)
+                return f, f, f
+            return (np.full(len(roll), h), np.full(len(roll), sidewalks.EU_REVEAL_MIN),
+                    np.full(len(roll), sidewalks.EU_REVEAL_MAX))
         if h < sidewalks.REVEAL_MIN:        # (a low edge keeps its own height)
             f = np.full(len(roll), h)
             return f, f, f
@@ -15864,7 +15935,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                clearance_out=None, development=None, pole_profile=None, signs=None,
                sign_obstacles=None, roadside_jobs=None, towns=None, mapped_poles=None, de_on=False, de_routes=(),
                driveways_out=None, mapped_lamps=None, wear=None, cover_fn=None, sheet_marks=None, v3=None,
-               drive=None, street_names_out=None):
+               drive=None, street_names_out=None, parking_lots=None):
     """The chunks of one tile. cells: the mapgeom.Features of the "roads" layer of every cell touching
     the tile; elev(lat, lon) -> metres (the DEM); urban_fn: as road_specs. Features in several cells are
     taken once (by id). The carriageways, then each road's sidewalks / gutters / markings (extras), cut
@@ -16449,10 +16520,12 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         built_m = np.array([s2.kind in BUILT for _f2, s2, _p2, _l2 in roads], bool)
         ring_m = np.array([f2 in ring_dir for f2 in fids_l], bool)
         width_a = np.array([s2.width for _f2, s2, _p2, _l2 in roads], np.float64)
-        # (sidewalks v2: the driveways cut no walk, it runs on across them with a lowered kerb: drives below)
+        # (sidewalks v2: driveways, parking_aisle, and service accesses keep continuous lowered Absenkung kerbs)
         v2_on = walks is not None and _sw_v2()
-        drive_m = np.array([v2_on and f2 in seen and is_driveway(seen[f2][0], seen[f2][1], s2)
+        drive_m = np.array([v2_on and f2 in seen and is_curb_cut_road(seen[f2][0], seen[f2][1], s2)
                             for f2, s2, _p2, _l2 in roads], bool)
+        access_m = np.array([f2 in seen and is_curb_cut_road(seen[f2][0], seen[f2][1], s2)
+                             for f2, s2, _p2, _l2 in roads], bool)
         sw_m = np.array([bool(has_sidewalks(s2)) for _f2, s2, _p2, _l2 in roads], bool)
         walk_a = np.array([s2.walk if sw else 0.0 for (_f2, s2, _p2, _l2), sw in zip(roads, sw_m.tolist())],
                           np.float64)
@@ -16664,8 +16737,16 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     if mats and mats[0] == mats[-1]:
                         wk["town_mat"] = mats[0]
             wear_lines = {fid: line for fid, _sp, line, _lon in roads}
-        if v2_walks:                            # (sidewalks v2: the driveways a walk crosses, each road's kerb)
-            drive_lines = [(p2[:, :2], s2.width / 2) for (_f2, s2, p2, _l2), d in zip(roads, drive_m.tolist()) if d]
+        access_lines = _extend_access_lines(
+            [(p2[:, :2], s2.width / 2) for (_f2, s2, p2, _l2), d in zip(roads, access_m.tolist()) if d]
+        ) if roads else []
+        if parking_lots:
+            import parking as _pk
+            access_lines = access_lines + _pk._lot_curb_cut_segments_from_polys(
+                parking_lots, roads, existing_access=access_lines
+            )
+        if v2_walks:                            # (sidewalks v2: driveways, parking aisles & lots a walk crosses)
+            drive_lines = access_lines
             kerb_of = road_rolls(seen, country, widths)
         for rn in runs_near:
             fid, side, w, run0 = rn["fid"], rn["side"], rn["w"], rn["pts"]
@@ -16675,7 +16756,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             if v2_walks and not detached and not rn.get("mapped"):
                 if not rn.get("median") and (fid, side) in side_materials:
                     v2_extra["town_mat"] = side_materials[fid, side]
-                v2_extra["roll"] = 0.0 if rn.get("median") else kerb_of(fid)
+                k_roll = 0.0 if rn.get("median") else kerb_of(fid)
+                if k_roll == 0.0 and not rn.get("median") and (european_walks or footway is not None):
+                    k_roll = _sw.EU_URBAN_ROLL
+                v2_extra["roll"] = k_roll
                 v2_extra["minor"] = fid in seen and seen[fid][2] is not None and seen[fid][2].cls in DRIVE_CLASSES
                 # (the curb line of the whole run: the drives' stations along it, a piece's bent ends' mitres)
                 tangents = (None, None)
@@ -16685,6 +16769,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 n0 = _sw.normals_2d(np.asarray(run0, np.float64)[:, :2])
                 curb0, _ = _sw.run_geometry(run0, side, w)
                 drives0 = [] if rn.get("median") else walk_drives(run0, drive_lines, curb0)
+            else:
+                curb0 = None
+                drives0 = [] if (rn.get("median") or detached or rn.get("mapped") or not access_lines) else \
+                    walk_drives(run0, access_lines)
             if footway is not None:
                 style = {"surface": footway.surface, "height": footway.height, "europe": True, "detached": detached}
                 if rn.get("mapped"):
@@ -16714,6 +16802,15 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         last and not at_j1 and not _on_box(run[-1], walk_box))
                 rl = [r for key in rn.get("ramp_keys", [(fid, side)]) for r in jramps.get(key, [])]
                 ramps = [] if detached else junctions.ramp_ranges(run, rl)
+                if not v2_extra and not detached:
+                    curb_v1, _ = _sw.run_geometry(run, side, w)
+                    if drives0:
+                        ramps = _merge_drives(ramps + drives_on(curb_v1, run0, drives0))
+                    if not rn.get("median") and roads:
+                        run_len = float(np.sum(dnp.hypot(*np.diff(curb_v1[:, :2], axis=0).T)))
+                        end_cuts = _side_street_end_cuts(run, fid, w, roads, at_j0, at_j1, caps)
+                        if end_cuts:
+                            ramps = _merge_drives(ramps + [(max(0.0, a), min(run_len, b)) for a, b in end_cuts])
                 walks.append({"pts": run, "side": side, "caps": caps, "ramps": ramps, "w": w, "fid": fid,
                               "median": rn.get("median", False), **style, **v2_extra})
                 if v2_extra:
@@ -16727,7 +16824,13 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                     walks[-1]["end_n"] = tuple(ends)
                     walks[-1]["junction"] = (at_j0, at_j1)
                     curb, _ = _sw.run_geometry(run, side, w, walks[-1]["end_n"])
-                    walks[-1]["drives"] = drives_on(curb, curb0, drives0)
+                    run_drives = drives_on(curb, curb0, drives0)
+                    if not rn.get("median"):
+                        run_len = float(np.sum(dnp.hypot(*np.diff(curb[:, :2], axis=0).T)))
+                        end_cuts = _side_street_end_cuts(run, fid, w, roads, at_j0, at_j1, caps)
+                        if end_cuts:
+                            run_drives = _merge_drives(run_drives + [(max(0.0, a), min(run_len, b)) for a, b in end_cuts])
+                    walks[-1]["drives"] = run_drives
                     if not rn.get("median") and fid in wear_lines:
                         walks[-1]["marks"] = fast._ef.town_marks(wear_lines[fid], curb, str(fid), side)
                 if not rn.get("median") and not detached:

@@ -509,7 +509,7 @@ def _controlled_here(arms, signals=None):
     return all(a[1].urban for a in arms) or (signals is not None and _is_signalled(arms, signals))
 
 
-SIGN_CLEAR_M = 0.6          # m a junction sign stands clear of every carriageway's edge
+SIGN_CLEAR_M = 0.65         # m a junction sign stands clear of every carriageway's edge
 
 
 def _off_carriageways(c, u, right, along, out, lines, group=G_SIGNAL, base_z=0.0, ground=None, clearance=None,

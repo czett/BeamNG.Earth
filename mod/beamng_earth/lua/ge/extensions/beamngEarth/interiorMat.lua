@@ -71,6 +71,15 @@ local function flushReload(m, name)
   end
 end
 
+local function setFieldIfChanged(m, k, val)
+  local cur = type(m.getField) == 'function' and m:getField(k, 0) or nil
+  if cur ~= val then
+    m:setField(k, 0, val)
+    return true
+  end
+  return false
+end
+
 function M.apply()
   if not M.patchActive() then return false end  -- the 100% graceful unpatched fallback: touch nothing
   if active then return true end
@@ -85,10 +94,13 @@ function M.apply()
         local v = m:getField(k, 0)
         orig[k] = (v ~= nil and v ~= '') and v or false
       end
+      local changed = false
       for k, v in pairs(fields) do
-        m:setField(k, 0, v)
+        if setFieldIfChanged(m, k, v) then changed = true end
       end
-      flushReload(m, name)
+      if changed then
+        flushReload(m, name)
+      end
     end
   end
   active = true
@@ -101,10 +113,13 @@ function M.restore()
     for name, orig in pairs(saved) do
       local m = scenetree.findObject(name)
       if m then
+        local changed = false
         for k, v in pairs(orig) do
-          m:setField(k, 0, v == false and '' or v)
+          if setFieldIfChanged(m, k, v == false and '' or v) then changed = true end
         end
-        flushReload(m, name)
+        if changed then
+          flushReload(m, name)
+        end
         n = n + 1
       end
     end

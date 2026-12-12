@@ -809,7 +809,7 @@
       "border_rgb": [0, 38, 100],
       "emblem": "dm_wave",
       "wikidatas": ["Q266572"],
-      "aliases": ["dm", "dm-drogerie markt", "dm drogerie", "dm drogeriemarkt"],
+      "aliases": ["dm", "dm-drogerie markt", "dm drogerie", "dm drogeriemarkt", "dm-markt", "dm markt", "dm drogerie-markt"],
       "categories": ["drugstore", "pharmacy", "cosmetics"],
       "weight": 1.0,
       "illuminated": true,

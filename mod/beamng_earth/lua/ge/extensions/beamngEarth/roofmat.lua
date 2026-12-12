@@ -75,34 +75,48 @@ local function queueMake(name, def)
   pendingMakeSet[name] = item
 end
 
-local function applyMaterialFields(m, name, def)
+local function setFieldIfChanged(m, k, v)
+  local want = tostring(v)
+  local cur = type(m.getField) == 'function' and m:getField(k, 0) or nil
+  if cur ~= want then
+    m:setField(k, 0, want)
+    return true
+  end
+  return false
+end
+
+local function applyMaterialFields(m, name, def, isNew)
+  local dirty = isNew == true
   for _, f in ipairs(M.FIELDS) do
-    m:setField(f[1], 0, f[2])
+    if setFieldIfChanged(m, f[1], f[2]) then dirty = true end
   end
   local tex = type(def) == 'table' and def.texture or nil
   if tex and hasFile(tex) then
-    m:setField('baseColorMap', 0, tex)
-    m:setField('colorMap', 0, tex)
-    m:setField('diffuseColor', 0, '1 1 1 1')
+    if setFieldIfChanged(m, 'baseColorMap', tex) then dirty = true end
+    if setFieldIfChanged(m, 'colorMap', tex) then dirty = true end
+    if setFieldIfChanged(m, 'diffuseColor', '1 1 1 1') then dirty = true end
   else
-    m:setField('baseColorMap', 0, '')
-    m:setField('colorMap', 0, '')
-    m:setField('diffuseColor', 0, M.FALLBACK_COLOR)
+    if setFieldIfChanged(m, 'baseColorMap', '') then dirty = true end
+    if setFieldIfChanged(m, 'colorMap', '') then dirty = true end
+    if setFieldIfChanged(m, 'diffuseColor', M.FALLBACK_COLOR) then dirty = true end
   end
   local dnm = (type(def) == 'table' and def.detailNormalMap) or M.DEFAULT_DETAIL_NORMAL
   if dnm and hasFile(dnm) then
-    m:setField('detailNormalMap', 0, dnm)
+    if setFieldIfChanged(m, 'detailNormalMap', dnm) then dirty = true end
   else
-    m:setField('detailNormalMap', 0, '')
+    if setFieldIfChanged(m, 'detailNormalMap', '') then dirty = true end
   end
   if type(def) == 'table' and def.detailNormalMapStrength then
-    m:setField('detailNormalMapStrength', 0, tostring(def.detailNormalMapStrength))
+    if setFieldIfChanged(m, 'detailNormalMapStrength', def.detailNormalMapStrength) then dirty = true end
   end
   if type(def) == 'table' and def.roughnessFactor then
-    m:setField('roughnessFactor', 0, tostring(def.roughnessFactor))
+    if setFieldIfChanged(m, 'roughnessFactor', def.roughnessFactor) then dirty = true end
   end
-  if type(m.flush) == 'function' then m:flush() end
-  if type(m.reload) == 'function' then m:reload() end
+  if dirty and not isNew then
+    if type(m.flush) == 'function' then m:flush() end
+    if type(m.reload) == 'function' then m:reload() end
+  end
+  return dirty
 end
 
 local function makeMaterial(name, def)
@@ -117,10 +131,12 @@ local function makeMaterial(name, def)
     if not m then return nil end
     m:setField('mapTo', 0, name)
     m.canSave = false
-    applyMaterialFields(m, name, def)
+    applyMaterialFields(m, name, def, true)
     m:registerObject(name)
+    if type(m.flush) == 'function' then m:flush() end
+    if type(m.reload) == 'function' then m:reload() end
   else
-    applyMaterialFields(m, name, def)
+    applyMaterialFields(m, name, def, false)
   end
   if not createdMats[name] then
     createdMats[name] = true
@@ -175,9 +191,15 @@ function M.retain(tileKey, roofFaces, gov, keepOnMerge)
         if not prevSet[name] then
           entry.refs = entry.refs + 1
         end
-        local changed = (entry.texture ~= def.texture) or (entry.detailNormalMap ~= def.detailNormalMap)
+        local dnm = def.detailNormalMap or M.DEFAULT_DETAIL_NORMAL
+        local dnmStr = def.detailNormalMapStrength ~= nil and tostring(def.detailNormalMapStrength) or nil
+        local roughStr = def.roughnessFactor ~= nil and tostring(def.roughnessFactor) or nil
+        local changed = (entry.texture ~= def.texture) or (entry.detailNormalMap ~= dnm)
+          or (entry.detailNormalMapStrength ~= dnmStr) or (entry.roughnessFactor ~= roughStr)
         entry.texture = def.texture
-        entry.detailNormalMap = def.detailNormalMap or M.DEFAULT_DETAIL_NORMAL
+        entry.detailNormalMap = dnm
+        entry.detailNormalMapStrength = dnmStr
+        entry.roughnessFactor = roughStr
         entry.slot = slotNum
         entry.slotSerial = tonumber(def.slotSerial) or entry.slotSerial
         entry.session = def.session or session
@@ -232,14 +254,15 @@ function M.ensureReady(tileKey, gov, budgetMs)
   if not list or #list == 0 then return 0 end
   local timer = makeFrameTimer()
   local budget = budgetMs or M.SLOT_BUDGET_MS
+  local unlimited = budget == math.huge
   local realized = 0
   for _, name in ipairs(list) do
-    if realized > 0 and timer() >= budget then break end
+    if not unlimited and realized > 0 and timer() >= budget then break end
     local entry = mats[name]
     if entry and entry.refs > 0 then
       local queued = pendingMakeSet[name]
       if queued then
-        if gov and gov.try and not gov:try('material') then break end
+        if not unlimited and gov and gov.try and not gov:try('material') then break end
         pendingMakeSet[name] = nil
         for i = #pendingMake, 1, -1 do
           if pendingMake[i] == queued then
@@ -252,7 +275,7 @@ function M.ensureReady(tileKey, gov, budgetMs)
         if gov and gov.charge then gov:charge('material', math.max(0, timer() - t0)) end
         realized = realized + 1
       elseif scenetree and type(scenetree.findObject) == 'function' and not scenetree.findObject(name) and entry.def then
-        if gov and gov.try and not gov:try('material') then break end
+        if not unlimited and gov and gov.try and not gov:try('material') then break end
         local t0 = timer()
         makeMaterial(name, entry.def)
         if gov and gov.charge then gov:charge('material', math.max(0, timer() - t0)) end

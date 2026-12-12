@@ -671,19 +671,19 @@ def _plan_driveway_aprons(
         zs = _sample_z(ground, [r0[0], r1[0], r2[0], r3[0], a2[0], a3[0]], [r0[1], r1[1], r2[1], r3[1], a2[1], a3[1]])
         ramp = ApronQuad(
             corners=(
-                (float(r0[0]), float(r0[1]), float(zs[0]) + 0.020),
-                (float(r1[0]), float(r1[1]), float(zs[1]) + 0.020),
-                (float(r2[0]), float(r2[1]), float(zs[2]) + 0.085),
-                (float(r3[0]), float(r3[1]), float(zs[3]) + 0.085),
+                (float(r0[0]), float(r0[1]), float(zs[0]) + 0.005),
+                (float(r1[0]), float(r1[1]), float(zs[1]) + 0.005),
+                (float(r2[0]), float(r2[1]), float(zs[2]) + 0.012),
+                (float(r3[0]), float(r3[1]), float(zs[3]) + 0.012),
             ),
             kind="kerb_ramp",
         )
         apron = ApronQuad(
             corners=(
-                (float(r3[0]), float(r3[1]), float(zs[3]) + 0.085),
-                (float(r2[0]), float(r2[1]), float(zs[2]) + 0.085),
-                (float(a2[0]), float(a2[1]), float(zs[4]) + 0.035),
-                (float(a3[0]), float(a3[1]), float(zs[5]) + 0.035),
+                (float(r3[0]), float(r3[1]), float(zs[3]) + 0.012),
+                (float(r2[0]), float(r2[1]), float(zs[2]) + 0.012),
+                (float(a2[0]), float(a2[1]), float(zs[4]) + 0.008),
+                (float(a3[0]), float(a3[1]), float(zs[5]) + 0.008),
             ),
             kind="asphalt",
         )

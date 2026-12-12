@@ -52,7 +52,8 @@ def prepare_commercial_fascias(
     level, fast_pass = de_enhancer.normalize_detail(de_detail)
     box = roadsmod.tile_bbox(tx, ty)
     x0, y0, x1, y1 = box[:4]
-    cells = roadsmod.cells_of_tile(frame, tx, ty, 35.0)
+    margin_m = float(getattr(classifier, "TILE_POI_MARGIN_M", 48.0))
+    cells = roadsmod.cells_of_tile(frame, tx, ty, margin_m)
     tile_pois = classifier.load_tile_pois(md, frame, cells, x0, y0, box=box)
     near_road_lines = []
     if md is not None:
@@ -66,16 +67,41 @@ def prepare_commercial_fascias(
                 continue
         if road_layers:
             import buildings as buildingsmod
-            near_road_lines = buildingsmod.road_lines(
+            import mapgeom
+            size_m = max(float(x1 - x0), float(y1 - y0))
+            near_road_lines = list(buildingsmod.road_lines(
                 frame,
                 road_layers,
                 float(x0),
                 float(y0),
-                margin=35.0,
-                size=max(float(x1 - x0), float(y1 - y0)),
+                margin=margin_m,
+                size=size_m,
                 classes=buildingsmod.THROUGH_CLASSES | {"pedestrian", "service"},
                 skip_sub=("parking_aisle",),
-            )
+            ))
+            # Also retain parking_aisle centerlines separately so setback supermarkets match their lot entrance wall.
+            for rl in road_layers:
+                if rl is None or len(rl.kind) == 0:
+                    continue
+                cls_col = rl.attrs.get("class")
+                sub_col = rl.attrs.get("subclass")
+                if cls_col is None or sub_col is None:
+                    continue
+                bb = rl.boxes(frame)
+                near_idx = np.flatnonzero(
+                    (bb[:, 2] - x0 >= -margin_m) & (bb[:, 0] - x0 <= size_m + margin_m)
+                    & (bb[:, 3] - y0 >= -margin_m) & (bb[:, 1] - y0 <= size_m + margin_m)
+                )
+                aisle_lls = [
+                    np.asarray(rl.lonlat[rl.coord_off[rl.ring_off[rl.part_off[i]]]:rl.coord_off[rl.ring_off[rl.part_off[i + 1]]]], np.float64)
+                    for i in near_idx.tolist()
+                    if str(sub_col[i] or "").lower() == "parking_aisle"
+                ]
+                aisle_lls = [ll for ll in aisle_lls if len(ll) >= 2]
+                for en in (mapgeom.enu_rings(rl, frame, aisle_lls) if aisle_lls else ()):
+                    xy = np.stack([en[:, 0] - float(x0), en[:, 1] - float(y0)], 1)
+                    if np.isfinite(xy).all() and len(xy) >= 2:
+                        near_road_lines.append({"cls": "service", "sub": "parking_aisle", "pts": xy})
     targets, suppress_ids = classifier.classify_commercial_buildings(
         items,
         tile_pois,

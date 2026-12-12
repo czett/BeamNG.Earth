@@ -67,6 +67,7 @@ local pendingDel = {}    -- matName -> true
 local pendingMake = {}   -- ordered array of { name, def }
 local pendingMakeSet = {} -- matName -> entry in pendingMake
 local createdMats = {}   -- matName -> true for every live Material created/adopted in scenetree
+local bldTiles = {}        -- tileKey -> true (live building tiles keeping BLD_PBR + interiorMat active)
 local savedBldPbr = {}   -- matName -> { field -> origVal_or_false }
 local pbrApplied = {}    -- matName -> true once checked/applied in current pbr cycle
 local savedDuskShop = nil
@@ -77,12 +78,16 @@ local lastDuskCheck = -1e9
 local settingsMod = nil
 local nightlightsMod = nil
 local interiorMatMod = nil
-local function withInteriorMat(fn)
+local function getInteriorMat()
   if interiorMatMod == nil then
     local ok, im = pcall(require, 'beamngEarth/interiorMat')
     interiorMatMod = (ok and type(im) == 'table') and im or false
   end
-  if interiorMatMod ~= false and type(interiorMatMod[fn]) == 'function' then interiorMatMod[fn]() end
+  return interiorMatMod
+end
+local function withInteriorMat(fn)
+  local im = getInteriorMat()
+  if im ~= false and type(im[fn]) == 'function' then im[fn]() end
 end
 local sweepBuf = {}
 local session = nil
@@ -251,7 +256,17 @@ function M.isDusk(isNight)
 end
 
 local function hasActiveTiles()
-  return next(byTile) ~= nil
+  return next(byTile) ~= nil or next(bldTiles) ~= nil
+end
+
+local function setFieldIfChanged(m, k, val)
+  local want = tostring(val)
+  local cur = type(m.getField) == 'function' and m:getField(k, 0) or nil
+  if cur ~= want then
+    m:setField(k, 0, want)
+    return true
+  end
+  return false
 end
 
 local function applyBldPbr(elapsed, budgetMs)
@@ -259,11 +274,15 @@ local function applyBldPbr(elapsed, budgetMs)
   if not scenetree or type(scenetree.findObject) ~= 'function' then return end
   local timer = elapsed or makeFrameTimer()
   local budget = budgetMs or M.SLOT_BUDGET_MS
+  local unlimited = budget == math.huge
+  local im = getInteriorMat()
+  local imPatched = im ~= false and type(im.patchActive) == 'function' and im.patchActive() == true
+  local imFields = imPatched and type(im.FIELDS) == 'table' and im.FIELDS or nil
   local done = 0
   local allDone = true
   for _, matName in ipairs(BLD_PBR_KEYS) do
     if not pbrApplied[matName] then
-      if done > 0 and timer() >= budget then
+      if not unlimited and done > 0 and timer() >= budget then
         allDone = false
         break
       end
@@ -279,15 +298,21 @@ local function applyBldPbr(elapsed, budgetMs)
             orig[k] = (v ~= nil and v ~= '') and v or false
           end
         end
+        local over = imFields and imFields[matName] or nil
+        local changed = false
         for k, v in pairs(fields) do
-          m:setField(k, 0, v)
+          if not (over and over[k] ~= nil) then
+            if setFieldIfChanged(m, k, v) then changed = true end
+          end
         end
-        pcall(m.flush, m)
-        pcall(m.reload, m)
+        if changed then
+          pcall(m.flush, m)
+          pcall(m.reload, m)
+        end
         done = done + 1
       end
       pbrApplied[matName] = true
-      if timer() >= budget then
+      if not unlimited and timer() >= budget then
         for _, rem in ipairs(BLD_PBR_KEYS) do
           if not pbrApplied[rem] then allDone = false; break end
         end
@@ -318,11 +343,14 @@ local function restoreBldPbr(elapsed, budgetMs)
     if done > 0 and timer() >= budget then break end
     local m = scenetree.findObject(matName)
     if m then
+      local changed = false
       for k, v in pairs(orig) do
-        m:setField(k, 0, v == false and '' or v)
+        if setFieldIfChanged(m, k, v == false and '' or v) then changed = true end
       end
-      pcall(m.flush, m)
-      pcall(m.reload, m)
+      if changed then
+        pcall(m.flush, m)
+        pcall(m.reload, m)
+      end
       done = done + 1
     end
     toClear[#toClear + 1] = matName
@@ -467,15 +495,18 @@ function M.syncNightGlow(sunElevDeg, isNight, budgetMs)
   local function setScaled(name, color, baseNits)
     local m = scenetree.findObject(name)
     if not m then return end
+    local changed = false
     if active then
-      m:setField('emissiveFactor', 0, color)
-      m:setField('emissiveIntensityNits', 0, tostring(M.scaledNits(baseNits, scale)))
+      if setFieldIfChanged(m, 'emissiveFactor', color) then changed = true end
+      if setFieldIfChanged(m, 'emissiveIntensityNits', tostring(M.scaledNits(baseNits, scale))) then changed = true end
     else
-      m:setField('emissiveFactor', 0, '0 0 0')
-      m:setField('emissiveIntensityNits', 0, '-1')
+      if setFieldIfChanged(m, 'emissiveFactor', '0 0 0') then changed = true end
+      if setFieldIfChanged(m, 'emissiveIntensityNits', '-1') then changed = true end
     end
-    pcall(m.flush, m)
-    pcall(m.reload, m)
+    if changed then
+      pcall(m.flush, m)
+      pcall(m.reload, m)
+    end
     updated = updated + 1
   end
   for name, entry in pairs(mats) do
@@ -489,6 +520,25 @@ function M.syncNightGlow(sunElevDeg, isNight, budgetMs)
     setScaled('bne_bld_facade', M.DUSK_GLOW_COLOR, M.NIGHT_RES_WIN_NITS)
   end
   return updated
+end
+
+function M.ensureBuildingMaterialsReady()
+  if M.isEnabled() and hasActiveTiles() then
+    applyBldPbr(nil, math.huge)
+  end
+end
+
+function M.retainBuildingTile(tileKey)
+  if type(tileKey) ~= 'string' then return end
+  bldTiles[tileKey] = true
+end
+
+function M.releaseBuildingTile(tileKey, skipSync)
+  if type(tileKey) ~= 'string' or not bldTiles[tileKey] then return end
+  bldTiles[tileKey] = nil
+  if not skipSync then
+    M.syncBuildingMaterials(nil, M.SLOT_BUDGET_MS)
+  end
 end
 
 function M.syncBuildingMaterials(elapsed, budgetMs)
@@ -535,31 +585,36 @@ local function makeMaterial(name, def)
 
   local m = scenetree.findObject(name)
   if m then
-    m:setField('mapTo', 0, name)
-    m:setField('version', 0, '1.5')
-    for _, f in ipairs(M.FIELDS) do m:setField(f[1], 0, f[2]) end
-    if exists then
-      m:setField('diffuseColor', 0, '1 1 1 1')
-      m:setField('baseColorMap', 0, tex)
-      m:setField('colorMap', 0, tex)
-      if hasEmap then
-        m:setField('emissiveMap', 0, emap)
-      else
-        m:setField('emissiveMap', 0, '')
-      end
-      m:setField('emissiveFactor', 0, '0 0 0')
-      m:setField('emissiveIntensityNits', 0, '-1')
-    else
-      m:setField('baseColorMap', 0, '')
-      m:setField('colorMap', 0, '')
-      m:setField('emissiveMap', 0, '')
-      m:setField('emissiveFactor', 0, '0 0 0')
-      m:setField('emissiveIntensityNits', 0, '-1')
-      m:setField('baseColorFactor', 0, M.FALLBACK_COLOR)
-      m:setField('diffuseColor', 0, M.FALLBACK_COLOR)
+    local dirty = false
+    if setFieldIfChanged(m, 'mapTo', name) then dirty = true end
+    if setFieldIfChanged(m, 'version', '1.5') then dirty = true end
+    for _, f in ipairs(M.FIELDS) do
+      if setFieldIfChanged(m, f[1], f[2]) then dirty = true end
     end
-    pcall(m.flush, m)
-    pcall(m.reload, m)
+    if exists then
+      if setFieldIfChanged(m, 'diffuseColor', '1 1 1 1') then dirty = true end
+      if setFieldIfChanged(m, 'baseColorMap', tex) then dirty = true end
+      if setFieldIfChanged(m, 'colorMap', tex) then dirty = true end
+      if hasEmap then
+        if setFieldIfChanged(m, 'emissiveMap', emap) then dirty = true end
+      else
+        if setFieldIfChanged(m, 'emissiveMap', '') then dirty = true end
+      end
+      if setFieldIfChanged(m, 'emissiveFactor', '0 0 0') then dirty = true end
+      if setFieldIfChanged(m, 'emissiveIntensityNits', '-1') then dirty = true end
+    else
+      if setFieldIfChanged(m, 'baseColorMap', '') then dirty = true end
+      if setFieldIfChanged(m, 'colorMap', '') then dirty = true end
+      if setFieldIfChanged(m, 'emissiveMap', '') then dirty = true end
+      if setFieldIfChanged(m, 'emissiveFactor', '0 0 0') then dirty = true end
+      if setFieldIfChanged(m, 'emissiveIntensityNits', '-1') then dirty = true end
+      if setFieldIfChanged(m, 'baseColorFactor', M.FALLBACK_COLOR) then dirty = true end
+      if setFieldIfChanged(m, 'diffuseColor', M.FALLBACK_COLOR) then dirty = true end
+    end
+    if dirty then
+      pcall(m.flush, m)
+      pcall(m.reload, m)
+    end
     if not createdMats[name] then
       createdMats[name] = true
       M.count = M.count + 1
@@ -942,7 +997,7 @@ function M.clearAll()
     local m = scenetree and type(scenetree.findObject) == 'function' and scenetree.findObject(name) or nil
     if m then m:delete() end
   end
-  mats, byTile, pendingDel, pendingMake, pendingMakeSet, createdMats, M.count = {}, {}, {}, {}, {}, {}, 0
+  mats, byTile, bldTiles, pendingDel, pendingMake, pendingMakeSet, createdMats, M.count = {}, {}, {}, {}, {}, {}, {}, 0
   lastDuskCheck = -1e9
   restoreBldPbr(nil, math.huge)
 end

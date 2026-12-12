@@ -14,6 +14,9 @@ VILLAGE_WIDTH = dict(primary=6.1, secondary=5.8, tertiary=5.2, unclassified=4.9,
                      residential=4.6, living_street=4.0)
 PLACE_RADIUS = dict(city=7200., town=3200., village=1250., hamlet=650.)
 LOW_EDGE_HEIGHT = .045
+URBAN_CURB_H = .085
+TWO_WAY_MIN_W = 5.5
+WALK_MIN_W = .85
 
 # Defaults for unknown surfaces, weighted by repetition. Reference photos
 # inform the palette; these weights are scenery choices, not survey statistics.
@@ -139,6 +142,18 @@ def grassy_verges(country, lon, lat):
     return country in {"RO", "HU"} and _locality(country, lon, lat)[1] not in {"city", "town"}
 
 
+def fit_walks_to_room(spec, room, min_carriageway, min_walk=WALK_MIN_W):
+    """Preserve two-way carriageway lanes first, shrinking attached sidewalks before narrowing lanes."""
+    cw = max(min_carriageway, min(float(spec.width), float(room) - 2.0 * min_walk))
+    edge = spec.street
+    if edge is None:
+        return spec._replace(width=cw)
+    avail = max(min_walk, (float(room) - cw) / 2.0)
+    left = edge.left._replace(width=min(edge.left.width, avail)) if (edge.left and edge.left.setback == 0.) else edge.left
+    right = edge.right._replace(width=min(edge.right.width, avail)) if (edge.right and edge.right.setback == 0.) else edge.right
+    return finish_width(spec._replace(street=edge._replace(left=left, right=right)), cw)
+
+
 def finish_width(spec, width, *, measured_walk=None):
     """Use only spare space already present in a known or measured carriageway."""
     import parking
@@ -236,6 +251,8 @@ def plan(spec, country, lon, lat, name, sidewalk, mapped_width, frontage, infer)
                 width = VILLAGE_WIDTH[spec.cls]
         elif spec.urban:
             width -= roads.assumed_parking(spec)
+            if not spec.oneway and spec.cls != "living_street":
+                width = max(width, min(spec.width, TWO_WAY_MIN_W))
 
     if village:
         left, right = village_walks(spec, country, raw, frontage, infer)
@@ -247,7 +264,7 @@ def plan(spec, country, lon, lat, name, sidewalk, mapped_width, frontage, infer)
             sides = (1, -1) if raw != "yes" or abs(frontage[0] - frontage[1]) < .3 else (
                 1 if frontage[0] > frontage[1] else -1,)
         walk = (Walk(1.45, 1.25, .035, "asphalt") if detached else
-                Walk(1.95 if spec.cls in {"primary", "secondary"} else 1.65, 0., .13, surface))
+                Walk(1.95 if spec.cls in {"primary", "secondary"} else 1.65, 0., URBAN_CURB_H, surface))
         sides = sides or ()
         left, right = (walk if side in sides else None for side in (1, -1))
     street = Street(left, right, 0., village)

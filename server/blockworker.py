@@ -2138,6 +2138,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  # street-side parking rows, streetparking.plaza_bay_cuts)
                                  walk_cuts=fuel_cuts + (streetparking.plaza_bay_cuts(frame, tx, ty, _s.md)
                                                         if walks is not None and _s.md is not None else []),
+                                 parking_lots=(parkingmod.lot_curb_cut_polys(frame, tx, ty, _s.md)
+                                               if walks is not None and _s.md is not None else None),
                                  props=props, lines=lines, wires=wires, town=town, park=park,
                                  left_hand=left_hand, mph=mph, buried=buried, lamp_region=lamp_region, country=country,
                                  structures=buildingsmod.centres(items, tx, ty) if items else (),

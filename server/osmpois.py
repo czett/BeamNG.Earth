@@ -78,6 +78,11 @@ _OSM_TO_CATEGORY = {
     "convenience": "convenience_store",
     "chemist": "drugstore",
     "cosmetics": "drugstore",
+    "perfumery": "drugstore",
+    "variety_goods": "discount_store",
+    "discount": "discount_store",
+    "general": "supermarket",
+    "health_food": "grocery",
     "pharmacy": "pharmacy",
     "books": "bookshop",
     "florist": "florist",
@@ -486,7 +491,7 @@ def _extract_layer_osm_pois(feats, cell_key) -> list[dict]:
     tags_arr = attrs.get("tags")
     cls_arr = attrs.get("class")
     name_arr = attrs.get("name")
-    brand_arr = attrs.get("brand_name")
+    brand_arr = attrs.get("brand_name") if attrs.get("brand_name") is not None else attrs.get("brand")
     qid_arr = attrs.get("brand_wikidata")
     tax_arr = attrs.get("taxonomy")
     bcat_arr = attrs.get("basic_category")
@@ -626,7 +631,7 @@ def load_tile_osm_pois(md, frame, cells, box=None, x0: float = 0.0, y0: float = 
             if not in_de[i]:
                 continue
             wx, wy = float(e[i]), float(n[i])
-            if (bx0 - 35.0) <= wx <= (bx1 + 35.0) and (by0 - 35.0) <= wy <= (by1 + 35.0):
+            if (bx0 - 48.0) <= wx <= (bx1 + 48.0) and (by0 - 48.0) <= wy <= (by1 + 48.0):
                 kept.append(r)
         return kept
 
@@ -723,6 +728,7 @@ def _osm_row_to_candidate(row: dict):
         norm.get("name") or None,
         cat,
         lat=norm["lat"],
+        lon=norm["lon"],
     )
     if brand_spec is None or not label:
         fallback_lbl = norm.get("name") or norm.get("brand") or cat.replace("_", " ").title()

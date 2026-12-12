@@ -5342,7 +5342,7 @@ def _split_passages(items, split, seg, half, frame, x0, y0, elev, count, drop):
 CENTRE_PREFILTER_M = 1.0       # m of slack for Features.outer_centres (cumulative sums: within ~1e-5 m of the exact mean)
 
 
-PART_OWN = ("roof_shape", "facade_color", "roof_color", "roof_height", "facade_material", "roof_material",
+PART_OWN = ("class", "roof_shape", "facade_color", "roof_color", "roof_height", "facade_material", "roof_material",
             "roof_direction", "roof_orientation", "roof_levels", "roof_angle",
             "num_floors", "min_floor", "name", "ridge_az", "denomination", "historic", "tower:type")
 
@@ -6186,8 +6186,10 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     p_rlev = pat.get("roof_levels")
                     if p_rlev is None or (isinstance(p_rlev, float) and not np.isfinite(p_rlev)):
                         p_rlev = at.get("roof_levels")
-                    attrs.append({"class": at["class"], "height": ph, "num_floors": eff_nf,
-                                  "min_floor": p_f0, "name": pat.get("name"),
+                    p_cls = pat.get("class") or at["class"]
+                    p_name = pat.get("name") or (at.get("name") if pmh <= 0.5 else None)
+                    attrs.append({"class": p_cls, "height": ph, "num_floors": eff_nf,
+                                  "min_floor": p_f0, "name": p_name,
                                   "roof_shape": p_rshape, "roof_levels": p_rlev,
                                   "building_height": top, "_part_min": pmh, "_masonry_colour": masonry_c,
                                   "_facade_color_inherited": p_finh,

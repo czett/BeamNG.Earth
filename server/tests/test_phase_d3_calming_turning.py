@@ -36,11 +36,13 @@ class _FakeFrame:
 
 
 class _FakeSpec:
-    def __init__(self, cls="residential", width=6.5, oneway=False, kind="paved"):
+    def __init__(self, cls="residential", width=6.5, oneway=False, kind="paved", median=None, dir=1):
         self.cls = cls
         self.width = width
         self.oneway = oneway
         self.kind = kind
+        self.median = median
+        self.dir = dir
         self.bridge = False
         self.tunnel = False
 
@@ -96,7 +98,7 @@ class TestPhaseD3CalmingTurning(unittest.TestCase):
         self.assertEqual(parsed_sub[0]["role"], "mand.keep_right")
 
     def test_traffic_calming_island_and_choker_emit_de222_and_island_geometry(self):
-        # Road running east-west through (0, 0)
+        # Undivided 7 m residential street without a physical widened median must NOT get centerline DE:222 or a mid-road obstacle.
         pts = np.asarray([[-80.0, 0.0], [80.0, 0.0]], dtype=np.float64)
         la_isl, lo_isl, _ = self.frame.enu_to_geodetic(-20.0, 0.0, 0.0)
         la_chk, lo_chk, _ = self.frame.enu_to_geodetic(35.0, 0.0, 0.0)
@@ -109,24 +111,34 @@ class TestPhaseD3CalmingTurning(unittest.TestCase):
             ],
         )
         md = _FakeMapData({"roads": r_feats})
-        near_roads = [("w1", _FakeSpec(cls="residential", width=7.0, oneway=False), pts)]
+        near_undivided = [("w1", _FakeSpec(cls="residential", width=7.0, oneway=False), pts)]
+        syn_u = sto_signs.synthetic_sign_nodes(md, self.frame, self.box, near_undivided)
+        self.assertEqual([s for s in syn_u if s[2].get("traffic_sign") == "DE:222"], [])
+        self.assertEqual(
+            sto_signs.plan_calming_islands(
+                md, self.frame, self.box, near_undivided, ground=lambda x, y: np.zeros_like(np.asarray(x, dtype=np.float64))
+            ),
+            [],
+        )
 
-        syn = sto_signs.synthetic_sign_nodes(md, self.frame, self.box, near_roads)
-        de222 = [s for s in syn if s[2].get("traffic_sign") == "DE:222"]
-        # Two-way road -> 2 approaches per calming point = 4 DE:222 signs
-        self.assertEqual(len(de222), 4)
-        calming_types = {s[2].get("bne:calming") for s in de222}
-        self.assertEqual(calming_types, {"island", "choker"})
+        # Divided carriageway with a physical widened median places DE:222 and splitter on the median side (never on the lane centerline).
+        near_divided = [("w1", _FakeSpec(cls="residential", width=4.0, oneway=True, median=10.0), pts)]
+        syn_d = sto_signs.synthetic_sign_nodes(md, self.frame, self.box, near_divided)
+        de222 = [s for s in syn_d if s[2].get("traffic_sign") == "DE:222"]
+        self.assertEqual(len(de222), 1)
+        self.assertEqual(de222[0][2].get("bne:calming"), "island")
+        ex, ny, _ = self.frame.geodetic_to_enu(de222[0][1], de222[0][0], 0.0)
+        self.assertGreaterEqual(abs(float(ny)), 2.0 + 0.65)
 
         islands = sto_signs.plan_calming_islands(
-            md, self.frame, self.box, near_roads, ground=lambda x, y: np.zeros_like(np.asarray(x, dtype=np.float64))
+            md, self.frame, self.box, near_divided, ground=lambda x, y: np.zeros_like(np.asarray(x, dtype=np.float64))
         )
-        self.assertEqual(len(islands), 2)
-        for isl in islands:
-            self.assertIn(isl["kind"], ("island", "choker"))
-            self.assertGreaterEqual(len(isl["outline"]), 6)
-            self.assertEqual(len(isl["sign_xy"]), 3)
-            self.assertGreater(isl["half_width_m"], 0.3)
+        self.assertEqual(len(islands), 1)
+        isl = islands[0]
+        self.assertEqual(isl["kind"], "island")
+        self.assertGreaterEqual(len(isl["outline"]), 6)
+        self.assertEqual(len(isl["sign_xy"]), 3)
+        self.assertGreater(isl["half_width_m"], 0.3)
 
     def test_traffic_calming_dedup_respects_existing_osm_de222(self):
         pts = np.asarray([[-80.0, 0.0], [80.0, 0.0]], dtype=np.float64)
@@ -138,7 +150,7 @@ class TestPhaseD3CalmingTurning(unittest.TestCase):
             sign_nodes=[(float(lo_isl), float(la_isl), {"traffic_sign": "DE:222"})],
         )
         md = _FakeMapData({"roads": r_feats})
-        near_roads = [("w1", _FakeSpec(cls="residential", width=7.0, oneway=False), pts)]
+        near_roads = [("w1", _FakeSpec(cls="residential", width=4.0, oneway=True, median=10.0), pts)]
         syn = sto_signs.synthetic_sign_nodes(md, self.frame, self.box, near_roads)
         de222 = [s for s in syn if s[2].get("traffic_sign") == "DE:222"]
         self.assertEqual(len(de222), 0)
@@ -182,7 +194,7 @@ class TestPhaseD3CalmingTurning(unittest.TestCase):
             ],
         )
         md = _FakeMapData({"roads": r_feats})
-        near_roads = [("w1", _FakeSpec(cls="residential", width=6.0), pts)]
+        near_roads = [("w1", _FakeSpec(cls="residential", width=4.0, oneway=True, median=10.0), pts)]
 
         res = hooks.build_calming_and_turning(md, self.frame, 0, 0, self.box, near_roads)
         self.assertEqual(len(res["calming_islands"]), 1)

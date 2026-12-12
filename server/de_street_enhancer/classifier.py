@@ -53,9 +53,20 @@ RETAIL_CATEGORIES = frozenset({
     "fueling_station",
     "fuel",
     "department_store",
+    "department_stores",
     "retail",
     "shop",
     "commercial",
+    "variety_store",
+    "variety_goods",
+    "discount",
+    "beverages",
+    "cosmetics",
+    "cosmetics_store",
+    "health_and_beauty",
+    "beauty_supply",
+    "bakery_and_pastry",
+    "grocery_store",
     "butcher",
     "bookshop",
     "florist",
@@ -78,6 +89,8 @@ RETAIL_CATEGORIES = frozenset({
 
 COMMERCIAL_SHOP_ASSIGN_SHARE = 0.78
 MAX_POI_MATCH_M = 12.0
+MAX_POI_INWARD_M = 45.0
+TILE_POI_MARGIN_M = 48.0
 MAX_ROAD_FALLBACK_M = 85.0
 COURTYARD_RAY_CLEAR_M = 1.6
 MIN_SHOP_WALL_M = 2.6
@@ -118,7 +131,7 @@ _AWNING_CATS = frozenset({"bakery", "pastry_shop", "butcher", "cafe", "ice_cream
 _AWNING_KEYS = frozenset({"baeckerei", "backwerk", "kamps", "metzgerei"})
 _BRACKET_CATS = frozenset({"pub", "inn", "biergarten", "beer_garden"})
 _BRACKET_KEYS = frozenset({"gasthof", "dorfkrug", "biergarten"})
-_BLADE_KEYS = frozenset({"dm", "rossmann", "sparkasse", "volksbank", "post_dhl", "mcdonalds", "burger_king"})
+_BLADE_KEYS = frozenset({"sparkasse", "volksbank", "post_dhl", "mcdonalds", "burger_king"})
 
 DE_HOUSE_CLASSES = frozenset({
     "house",
@@ -327,7 +340,7 @@ def _extract_cell_pois(f) -> list[RetailCandidate]:
     if not len(f):
         return []
     attrs = getattr(f, "attrs", {}) or {}
-    if "name" not in attrs and "brand_name" not in attrs and "taxonomy" not in attrs:
+    if not any(k in attrs for k in ("name", "names", "brand_name", "brand", "taxonomy", "basic_category", "categories")):
         f.__dict__["_de_retail_pois"] = []
         return []
 
@@ -340,10 +353,10 @@ def _extract_cell_pois(f) -> list[RetailCandidate]:
 
     op_status = attrs.get("operating_status")
     brand_qid = attrs.get("brand_wikidata")
-    brand_names = attrs.get("brand_name")
-    names = attrs.get("name")
+    brand_names = attrs.get("brand_name") if attrs.get("brand_name") is not None else attrs.get("brand")
+    names = attrs.get("name") if attrs.get("name") is not None else attrs.get("names")
     basic_cats = attrs.get("basic_category")
-    taxonomies = attrs.get("taxonomy")
+    taxonomies = attrs.get("taxonomy") if attrs.get("taxonomy") is not None else attrs.get("categories")
     tax_hiers = attrs.get("taxonomy_hierarchy")
     confs = attrs.get("confidence")
 
@@ -370,11 +383,11 @@ def _extract_cell_pois(f) -> list[RetailCandidate]:
         bname = brand_names[i] if brand_names is not None else None
         pname = names[i] if names is not None else None
 
-        brand_spec, label = brand_registry.match_poi(qid, bname, pname, cat, lat=lat)
+        brand_spec, label = brand_registry.match_poi(qid, bname, pname, cat, lat=lat, lon=lon)
         if (brand_spec is None or not label) and hier_tokens:
             for hcat in reversed(hier_tokens):
                 if hcat != cat:
-                    brand_spec, label = brand_registry.match_poi(qid, bname, pname, hcat, lat=lat)
+                    brand_spec, label = brand_registry.match_poi(qid, bname, pname, hcat, lat=lat, lon=lon)
                     if brand_spec is not None and label:
                         break
         if brand_spec is None or not label:
@@ -439,9 +452,9 @@ def load_tile_pois(
                         wx, wy = float(e[i]), float(n[i])
                         xy = np.array([wx - float(x0), wy - float(y0)], dtype=np.float64)
                         if has_box:
-                            if (bx0 - 35.0) <= wx <= (bx1 + 35.0) and (by0 - 35.0) <= wy <= (by1 + 35.0):
+                            if (bx0 - TILE_POI_MARGIN_M) <= wx <= (bx1 + TILE_POI_MARGIN_M) and (by0 - TILE_POI_MARGIN_M) <= wy <= (by1 + TILE_POI_MARGIN_M):
                                 overture_out.append((poi, xy))
-                        elif -35.0 <= xy[0] <= 291.0 and -35.0 <= xy[1] <= 291.0:
+                        elif -TILE_POI_MARGIN_M <= xy[0] <= (256.0 + TILE_POI_MARGIN_M) and -TILE_POI_MARGIN_M <= xy[1] <= (256.0 + TILE_POI_MARGIN_M):
                             overture_out.append((poi, xy))
 
     osm_rows = osmpois.load_tile_osm_pois(md, frame, tile_cells, box=box, x0=x0, y0=y0)
@@ -453,12 +466,13 @@ def load_tile_pois(
         bx0, by0, bx1, by1 = float(box[0]), float(box[1]), float(box[2]), float(box[3])
         return [
             (c, xy) for c, xy in fused
-            if (bx0 - 35.0) <= (float(xy[0]) + float(x0)) <= (bx1 + 35.0)
-            and (by0 - 35.0) <= (float(xy[1]) + float(y0)) <= (by1 + 35.0)
+            if (bx0 - TILE_POI_MARGIN_M) <= (float(xy[0]) + float(x0)) <= (bx1 + TILE_POI_MARGIN_M)
+            and (by0 - TILE_POI_MARGIN_M) <= (float(xy[1]) + float(y0)) <= (by1 + TILE_POI_MARGIN_M)
         ]
     return [
         (c, xy) for c, xy in fused
-        if -35.0 <= float(xy[0]) <= 291.0 and -35.0 <= float(xy[1]) <= 291.0
+        if -TILE_POI_MARGIN_M <= float(xy[0]) <= (256.0 + TILE_POI_MARGIN_M)
+        and -TILE_POI_MARGIN_M <= float(xy[1]) <= (256.0 + TILE_POI_MARGIN_M)
     ]
 
 
@@ -612,8 +626,11 @@ def _pick_street_edge(
             return edge
 
     cand_set = set(candidates)
+    inside_poi = poi_xy is not None and _point_in_ring(poi_xy, ring)
     best_edge = None
     best_score = -float("inf")
+    fallback_edge = None
+    fallback_score = -float("inf")
 
     for edge in range(n):
         a, b = ring[edge], ring[(edge + 1) % n]
@@ -637,12 +654,12 @@ def _pick_street_edge(
             q_r = q_main
             dist_r = dist_main
         if q_aisle is not None and dist_aisle <= MAX_ROAD_FALLBACK_M:
-            if q_r is None or (dist_main > 25.0 and dist_aisle < dist_main * 0.65):
+            if q_r is None or (dist_main > 18.0 and dist_aisle < dist_main * 0.70):
                 q_r = q_aisle
                 dist_r = dist_aisle
 
         if q_r is None or dist_r > MAX_ROAD_FALLBACK_M:
-            if edge not in cand_set:
+            if edge not in cand_set and not inside_poi:
                 continue
             dot_road = 0.5
             dist_r = 15.0
@@ -658,8 +675,18 @@ def _pick_street_edge(
             pl = float(np.hypot(to_poi[0], to_poi[1]))
             dot_poi = float(np.dot(out, to_poi / max(pl, 1e-6))) if pl > 1e-6 else 0.0
 
+        if inside_poi:
+            fb_sc = dot_road - 0.015 * dist_r - 0.06 * dist_poi + (0.20 if edge in cand_set else 0.0)
+            if fb_sc > fallback_score:
+                fallback_score = fb_sc
+                fallback_edge = edge
+
         if dot_road <= 0.10:
-            if not (poi_xy is not None and dist_poi <= MAX_POI_MATCH_M and (dot_road > -0.25 or dot_poi > 0.25)):
+            if inside_poi:
+                if not (dist_poi <= MAX_POI_INWARD_M and (dot_road > -0.20 or edge in cand_set)):
+                    if edge not in cand_set:
+                        continue
+            elif not (poi_xy is not None and dist_poi <= MAX_POI_MATCH_M and (dot_road > -0.25 or dot_poi > 0.25)):
                 if edge not in cand_set:
                     continue
 
@@ -667,12 +694,15 @@ def _pick_street_edge(
         if edge in cand_set:
             score += 0.20
         if poi_xy is not None:
-            score += -0.10 * dist_poi + 0.45 * max(0.0, dot_poi)
+            if inside_poi:
+                score += -0.06 * dist_poi
+            else:
+                score += -0.10 * dist_poi + 0.45 * max(0.0, dot_poi)
         if score > best_score:
             best_score = score
             best_edge = edge
 
-    return best_edge
+    return best_edge if best_edge is not None else fallback_edge
 
 
 def _match_poi_for_building(
@@ -708,7 +738,7 @@ def _match_poi_for_building(
             dist_street = float(np.hypot(*(p_xy - (street_a + street_d * (t_seg * street_L)))))
         else:
             dist_street = dist_any
-        if inside or dist_any <= MAX_POI_MATCH_M:
+        if (inside and dist_any <= MAX_POI_INWARD_M) or dist_any <= MAX_POI_MATCH_M:
             d_rank = 0.0 if inside else (dist_street if dist_street <= MAX_POI_MATCH_M else dist_any + 0.5)
             score = d_rank - 0.25 * poi.confidence
             if score < best_score:
@@ -743,7 +773,7 @@ def _compute_fascia_z_band(spec, gmin: float, gmax: float, edge_len: float, buil
     z_top = min(z_band_top - 0.22, z_max_top)
     z_bot = max(float(gmax) + 2.28, z_top - fascia_h)
     if z_top - z_bot < MIN_SHOP_BAND_M and floors <= 2:
-        z_top = min(z_band_top + 0.18, z_max_top) if floors == 2 else z_max_top
+        z_top = min(z_max_top, max(z_band_top + 0.18, float(gmax) + 1.85 + MIN_SHOP_BAND_M)) if floors == 2 else z_max_top
         z_bot = max(float(gmin) + 1.85, float(gmax) + 1.85, z_top - fascia_h)
         if z_top - z_bot < MIN_SHOP_BAND_M and (z_top - (float(gmin) + 1.50)) >= MIN_SHOP_BAND_M:
             z_bot = z_top - MIN_SHOP_BAND_M
@@ -1007,7 +1037,7 @@ def classify_commercial_buildings(
                 continue
             inside = _point_in_ring(p_xy, b["ring"])
             dist_any = min_dist_to_polylines(p_xy, [b["closed_ring"]])
-            if not inside and dist_any > MAX_POI_MATCH_M:
+            if not ((inside and dist_any <= MAX_POI_INWARD_M) or dist_any <= MAX_POI_MATCH_M):
                 continue
             edge = _pick_street_edge(
                 b["spec"], b["ring"], b["others"],
@@ -1020,10 +1050,12 @@ def classify_commercial_buildings(
                 continue
             dist_edge = _point_to_segment_dist(p_xy, meta["a"], meta["b"])
             d_eff = 0.0 if inside else dist_edge
+            retail_bonus = 0.35 if (getattr(b["spec"], "shop", False) or b["cls"] in ("retail", "supermarket", "commercial")) else 0.0
             score = (
                 d_eff
                 - 0.80 * float(poi.confidence)
                 - (0.20 if poi.brand_key != "local_shop" else 0.0)
+                - retail_bonus
             )
             cand_matches.append((score, -float(poi.confidence), dist_any, p_idx, b, edge, poi, p_xy))
 

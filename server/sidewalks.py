@@ -47,6 +47,8 @@ V2 = os.environ.get("BNE_SIDEWALK_V2", "off").strip().lower() in ("on", "1", "ye
 V2_NATIVE = 561
 REVEAL_MIN, REVEAL_MAX = 0.10, 0.16     # m: a vertical kerb's reveal over the road
 ROLLED_H, ROLLED_MAX = 0.09, 0.10       # m: a rolled kerb's nominal and largest reveal (lowest: REVEAL_MIN)
+EU_REVEAL_MIN, EU_REVEAL_MAX = 0.065, 0.105  # m: lowered European urban kerb reveal range
+EU_URBAN_ROLL = 0.35                    # softer beveled curb profile (< 0.5 so driveway lowering still activates)
 ARC_STEP_M = 0.6                        # m per segment of a v2 curb return (vanilla 0.55-0.65 m)
 DRIVE_MERGE_M = 2.0                     # m: driveways closer than this share one lowered kerb (their flares meet)
 

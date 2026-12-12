@@ -4027,6 +4027,8 @@ class Server:
                                      v3=({"cell_fn": lambda key: self.mapdata.cell(key, layers=("roads",), kind="demand")
                                           .layers.get("roads")} if roadsurf3.ON and self.mapdata is not None else None),
                                      walk_cuts=fuel_cuts,    # (the stations' made-up driveways: no sidewalk across them)
+                                     parking_lots=(parkingmod.lot_curb_cut_polys(anchor.frame, tx, ty, self.mapdata)
+                                                   if walks is not None and self.mapdata is not None else None),
                                      widths=self.road_widths, props=props, lines=lines, wires=wires, town=town, park=park,
                                      left_hand=self.left_hand(anchor), mph=self.mph(anchor), buried=self.buried(anchor),
                                      lamp_region=self.lamp_region(anchor), country=self.country(anchor), pole_profile=Server.pole_profile(self, anchor), signs=signs,
