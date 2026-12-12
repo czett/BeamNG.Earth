@@ -86,28 +86,105 @@ def _near_barrier(q,segments,reach=2.0):
 
 
 HIGHWAY_GUARDRAIL_CLASSES = ("motorway", "motorway_link", "trunk", "trunk_link")
+HIGH_SPEED_ARTERIAL_CLASSES = ("primary", "secondary", "primary_link", "secondary_link")
+EMBANKMENT_DROP_M = 1.8         # m drop-off beside carriageway that warrants an outer W-beam guardrail
+EMBANKMENT_SLOPE_MIN = 0.33     # ~1:3 slope drop-off beside carriageway
+EMBANKMENT_PROBE_M = 4.0        # m outward from guardrail line to probe embankment slope
+BRIDGE_APPROACH_M = 24.0        # m approach lead before/after a bridge deck endpoint
 
 
 def is_motorway_mainline(spec):
     return spec.cls == 'motorway' and spec.oneway and not spec.link and spec.kind == 'paved'
 
 
-def needs_outer_guardrail(spec):
-    """Emit continuous outer steel W-beam guardrails along motorway, motorway_link, trunk, trunk_link,
-    and maxspeed >= 70 divided arterials where there is no adjacent sidewalk."""
+def _has_dense_sidewalk(spec):
+    """True when the road actually has an adjacent sidewalk (not merely Spec's default 2.5 m walk width).
+    On motorways/ramps, Spec.walk defaults to 2.5 even with urban=False and sides=None."""
+    walk = float(getattr(spec, "walk", 0.0) or 0.0)
+    if walk <= 0.1:
+        return False
+    sides = getattr(spec, "sides", None)
+    if sides is not None:
+        return bool(sides)
+    cls = getattr(spec, "cls", None)
+    if cls in ("motorway", "motorway_link"):
+        return False
+    return bool(getattr(spec, "urban", False))
+
+
+def needs_outer_guardrail(spec, *, bridge_approach=False, embankment_drop_m=0.0, slope=0.0):
+    """Emit continuous outer steel W-beam guardrails along:
+    - motorway, trunk, and highway ramps (motorway_link, trunk_link, or link on motorway/trunk),
+    - rural/suburban high-speed arterials (primary/secondary with maxspeed >= 70 outside dense sidewalks),
+    - divided high-speed roads (oneway with maxspeed >= 70),
+    - bridge approaches, and
+    - embankment edges (slope drop-off beside carriageway)
+    where there is no adjacent dense sidewalk."""
     if getattr(spec, "kind", None) != "paved":
         return False
-    if (getattr(spec, "walk", 0.0) or 0.0) > 0.1:
+    if _has_dense_sidewalk(spec):
         return False
     cls = getattr(spec, "cls", None)
     if cls in HIGHWAY_GUARDRAIL_CLASSES:
         return True
+    if getattr(spec, "link", False) and cls in ("motorway", "trunk"):
+        return True
     speed_kmh = getattr(spec, "kmh", None)
     if speed_kmh is None:
         speed_kmh = getattr(spec, "maxspeed", 0)
-    if getattr(spec, "oneway", False) and (speed_kmh or 0) >= 70:
+    speed_val = float(speed_kmh or 0.0)
+    if cls in HIGH_SPEED_ARTERIAL_CLASSES and speed_val >= 70.0:
+        return True
+    if getattr(spec, "oneway", False) and speed_val >= 70.0:
+        return True
+    if bridge_approach or getattr(spec, "bridge_approach", False):
+        return True
+    spec_drop = float(getattr(spec, "embankment_drop_m", 0.0) or 0.0)
+    spec_slope = float(getattr(spec, "slope", 0.0) or 0.0)
+    if (float(embankment_drop_m or 0.0) >= EMBANKMENT_DROP_M
+            or spec_drop >= EMBANKMENT_DROP_M
+            or float(slope or 0.0) >= EMBANKMENT_SLOPE_MIN
+            or spec_slope >= EMBANKMENT_SLOPE_MIN
+            or getattr(spec, "embankment", False)):
         return True
     return False
+
+
+def _deck_endpoints(decks):
+    """Collect (xy, half_width) of bridge deck start/end points for bridge-approach guardrail detection."""
+    pts = []
+    for deck in decks or ():
+        line = np.asarray(deck.get("n", ()), float)
+        if len(line) < 2 or line.shape[1] < 2:
+            continue
+        half = float(deck.get("w", 0.0)) * 0.5
+        pts.append((line[0, :2], half))
+        pts.append((line[-1, :2], half))
+    return pts
+
+
+def _near_bridge_approach(q_xy, endpoints, reach=BRIDGE_APPROACH_M):
+    """True when 2D point q_xy lies within reach of a bridge deck endpoint."""
+    for ep, half in endpoints:
+        if float(dnp.hypot(q_xy[0] - ep[0], q_xy[1] - ep[1])) <= reach + half + 2.0:
+            return True
+    return False
+
+
+def _embankment_drop_and_slope(frame, p, n, half_width, elev, probe_m=EMBANKMENT_PROBE_M):
+    """Return (drop_m, slope) from road edge p to terrain probe_m beyond the guardrail line."""
+    try:
+        edge = p[:2] + n * (half_width + 1.0)
+        outer = p[:2] + n * (half_width + 1.0 + probe_m)
+        la, lo, _ = frame.enu_to_geodetic(np.array([edge[0], outer[0]], float),
+                                          np.array([edge[1], outer[1]], float),
+                                          np.zeros(2, float))
+        h = np.asarray(elev(la, lo), float).reshape(-1)
+        z = np.asarray(frame.geodetic_to_enu(la, lo, h)[2], float).reshape(-1)
+        drop = max(0.0, float(z[0] - z[1]))
+        return drop, drop / max(float(probe_m), 1e-6)
+    except Exception:
+        return 0.0, 0.0
 
 
 def _verge_evidence(rows):
@@ -210,9 +287,12 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
     rsegs=g._road_segments(roads)
     evidence=_verge_evidence(mapped if context is None else context)
     deck_segments=g._deck_segments(decks)
+    deck_ends=_deck_endpoints(decks)
     result=list(mapped);seen=set()
     for fid,spec,line,*_ in roads:
-        if not needs_outer_guardrail(spec):continue
+        if getattr(spec, "kind", None) != "paved" or _has_dense_sidewalk(spec):
+            continue
+        base_needed = needs_outer_guardrail(spec)
         line=np.asarray(line,float)
         if len(line)<2 or line.shape[1]<3:continue
         identity=(str(fid),tuple(np.round(line[0,:2],2)),tuple(np.round(line[-1,:2],2)))
@@ -228,14 +308,22 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
         # Existing source direction is preserved; dir chooses the driving side.
         pts,tans=f._at(line,stations);before,_=f._at(line,stations-1.5);after,_=f._at(line,stations+1.5)
         outer_side=(1 if country_at(frame,pts[len(pts)//2]) in LEFT_HAND else -1)*(spec.dir or 1)
-        sides = (-1, 1) if (spec.cls in ("motorway_link", "trunk_link") or not spec.oneway) else (outer_side,)
+        sides = (-1, 1) if (spec.cls in ("motorway_link", "trunk_link") or getattr(spec, "link", False) or not spec.oneway) else (outer_side,)
+        # Keep guardrail segments merged/batched per road span (one Forest group per span fid)
         for side in sides:
+            span_group = None
             for p,t,a,b in zip(pts,tans,before,after):
                 n=np.array([-t[1],t[0]])*side
                 q=p.copy();q[:2]+=n*(spec.width/2+1.0)
                 if not geotiles.box_owns(box,*q[:2]):continue
                 country=country_at(frame,q)
                 if country not in PROFILES:continue
+                if not base_needed:
+                    is_approach = bool(deck_ends) and _near_bridge_approach(q[:2], deck_ends)
+                    drop_m, slope_val = _embankment_drop_and_slope(frame, p, n, spec.width / 2.0, elev)
+                    if not needs_outer_guardrail(spec, bridge_approach=is_approach,
+                                                 embankment_drop_m=drop_m, slope=slope_val):
+                        continue
                 # All carriageways protect against longitudinal overlap and junction closure.
                 if any(not _clear(q+np.r_[t*step,0.],rsegs)for step in (-1.5,0.,1.5)):continue
                 if _verge_covered(q,t[:2],n,evidence):continue
@@ -247,6 +335,8 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
                 up=np.cross(forward,back)
                 lat,lon,_=frame.enu_to_geodetic(q[0],q[1],q[2])
                 q[2]=float(frame.geodetic_to_enu(lat,lon,float(np.asarray(elev(lat,lon))))[2])
-                row=[group_index(country,str(fid)),*map(float,q),math.degrees(dmath.atan2(forward[1],forward[0])),0.,.9,0.,*forward,*back,*up]
+                if span_group is None:
+                    span_group = group_index(country, str(fid))
+                row=[span_group,*map(float,q),math.degrees(dmath.atan2(forward[1],forward[0])),0.,.9,0.,*forward,*back,*up]
                 result.append(row)
     return sos_access(localize(frame,result),phones,rsegs)

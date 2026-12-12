@@ -1315,7 +1315,7 @@ function M._loadCover()
   return true
 end
 function M.forwardCorridorParams(speedMps)
-  local lookaheadM = math.max(280.0, math.min(950.0, (tonumber(speedMps) or 0) * 8.5))
+  local lookaheadM = math.max(320.0, math.min(1100.0, (tonumber(speedMps) or 0) * 9.5))
   return lookaheadM, 0.788010753606722, -0.25 -- cos(38 deg), behind dot threshold
 end
 
@@ -3615,10 +3615,23 @@ local function onUpdate(dtReal, dtSim)
       deckWaitSet = {}
       for i = 1, #dw do deckWaitSet[dw[i]] = true end
     end
+    local pl = st.player
+    local fwdHx, fwdHy, fwdLookahead = nil, nil, nil
+    if pl and (pl.speed or 0) >= 1.5 and pl.vx and pl.vy then
+      local sp = pl.speed
+      fwdHx, fwdHy = pl.vx / sp, pl.vy / sp
+      fwdLookahead = M.forwardCorridorParams(sp)
+    end
     for _, msg in ipairs(msgs) do
       if nq.urgent[msg.type] then handle(msg)
       elseif nq.roadPrio and nq.roadPrio[msg.type] then
-        if msg.type == 'navgraph' or (deckWaitSet and msg.key and deckWaitSet[msg.key]) then
+        local isUrgentRoad = msg.type == 'navgraph' or msg.urgent == true
+          or (deckWaitSet and msg.key and deckWaitSet[msg.key])
+        if not isUrgentRoad and fwdHx and (msg.type == 'roads_tile' or msg.type == 'roads_skin') then
+          local tier = M._scoreNetMsg(msg, pl.x, pl.y, fwdHx, fwdHy, fwdLookahead, st.anchor)
+          if tier <= 1 then isUrgentRoad = true end
+        end
+        if isUrgentRoad then
           nq.urq = nq.urq or {}
           nq.urq[#nq.urq + 1] = msg
         else
@@ -3637,13 +3650,12 @@ local function onUpdate(dtReal, dtSim)
     local n0 = hitchClock()
     -- Two-stage packet priority: Road/Marking/Tunnel/Guardrail (urq + rq) drain on the express lane FIRST,
     -- sorted by forward ±38° heading cone alignment; secondary scenery (nq.q) drains after.
-    local pl = st.player
-    if pl and (pl.speed or 0) >= 1.5 and pl.vx and pl.vy then
-      local sp = pl.speed
-      local hx, hy = pl.vx / sp, pl.vy / sp
-      local lookaheadM = M.forwardCorridorParams(sp)
-      M._sortNetQueue(nq.rq, nq.rhead, pl.x, pl.y, hx, hy, lookaheadM, st.anchor)
-      M._sortNetQueue(nq.q, nq.head, pl.x, pl.y, hx, hy, lookaheadM, st.anchor)
+    if fwdHx then
+      if urq and #urq > uhead then
+        M._sortNetQueue(urq, uhead, pl.x, pl.y, fwdHx, fwdHy, fwdLookahead, st.anchor)
+      end
+      M._sortNetQueue(nq.rq, nq.rhead, pl.x, pl.y, fwdHx, fwdHy, fwdLookahead, st.anchor)
+      M._sortNetQueue(nq.q, nq.head, pl.x, pl.y, fwdHx, fwdHy, fwdLookahead, st.anchor)
     end
     local rqBudget = budget
     -- Drain urgent bridge / navgraph messages first before peripheral road tiles.
