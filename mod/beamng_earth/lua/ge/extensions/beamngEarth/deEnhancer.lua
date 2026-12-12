@@ -56,9 +56,9 @@ end
 
 M.NO_SHADOW_WHATS = { destreets = true, deshops = true, curb_drains = true }
 M.CULL_DIST = {
-  low = { deshops = 140, destreets = 135, hedge = 0, curb_drains = 120 },
-  medium = { deshops = 180, destreets = 160, hedge = 160, curb_drains = 160 },
-  high = { deshops = 240, destreets = 185, hedge = 180, curb_drains = 200 },
+  low = { deshops = 140, destreets = 100, hedge = 0, curb_drains = 90 },
+  medium = { deshops = 180, destreets = 160, hedge = 160, curb_drains = 115 },
+  high = { deshops = 240, destreets = 200, hedge = 160, curb_drains = 150 },
 }
 
 local mats = {}          -- matName -> { refs, texture, emissive, emissiveMap, glowColor, nits, slot, slotSerial, session, pooled, fallback, def }
@@ -141,11 +141,6 @@ M.BLD_PBR = {
     dynamicCubemap = 'true',
     clearCoatFactor = '0.75',
     clearCoatRoughnessFactor = '0.08',
-  },
-  bne_bld_de_trim = {
-    metallicFactor = '0',
-    roughnessFactor = '1',
-    normalMapStrength = '1.15',
   },
 }
 
@@ -944,6 +939,10 @@ end
 
 -- Process queued material activations, releases, and PBR updates within the per-frame budget / governor.
 function M.step(govOrBudget)
+  local pbrPending = hasPbrPending()
+  if #pendingMake == 0 and next(pendingDel) == nil and not pbrPending then
+    return 0
+  end
   local gov = type(govOrBudget) == 'table' and govOrBudget or nil
   local budgetMs = type(govOrBudget) == 'number' and govOrBudget or nil
   local timer = makeFrameTimer()
@@ -952,7 +951,7 @@ function M.step(govOrBudget)
   if next(pendingDel) ~= nil and (made == 0 or timer() < budget) then
     M.sweep(budgetMs or M.FRAME_BUDGET_MS, timer, gov)
   end
-  if hasPbrPending() and (made == 0 or timer() < (budgetMs or M.SLOT_BUDGET_MS)) then
+  if pbrPending and (made == 0 or timer() < (budgetMs or M.SLOT_BUDGET_MS)) then
     M.syncBuildingMaterials(timer, budgetMs or M.SLOT_BUDGET_MS)
   end
   return made

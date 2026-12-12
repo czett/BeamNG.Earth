@@ -335,6 +335,9 @@ function M.sweep(budgetMs, elapsed, gov)
 end
 
 function M.step(govOrBudget)
+  if #pendingMake == 0 and next(pendingDel) == nil then
+    return 0
+  end
   local gov = type(govOrBudget) == 'table' and govOrBudget or nil
   local budget = math.min(type(govOrBudget) == 'number' and govOrBudget or M.SLOT_BUDGET_MS, M.SLOT_BUDGET_MS)
   local timer = makeFrameTimer()

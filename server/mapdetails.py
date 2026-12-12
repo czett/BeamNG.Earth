@@ -1,5 +1,5 @@
-"""Cache-only, bounded viewport query for 3D building footprints, local POIs, speed cameras,
-and German A/B highway shields for the in-game world map (EarthMap.vue).
+"""Cache-only, bounded viewport query for vector base geometry, 3D building footprints,
+local POIs, speed cameras, and German A/B highway shields for the in-game world map (EarthMap.vue).
 
 Never triggers network downloads: only reads map cells already cached on disk (`md.has(...)`).
 """
@@ -9,13 +9,17 @@ import re
 import mapcells
 
 BUILDING_MIN_Z = 15.5
+VECTOR_MIN_Z = 14.0
 POI_MIN_Z = 12.5
 CAMERA_MIN_Z = 12.0
 SHIELD_MIN_Z = 9.0
 
 MAX_CELLS = 12
-MAX_BUILDINGS = 550
+MAX_BUILDINGS = 650
 MAX_BUILDING_VERTS = 28
+MAX_ROADS = 1800
+MAX_WATER = 450
+MAX_LANDUSE = 550
 MAX_POIS = 220
 MAX_CAMERAS = 120
 MAX_SHIELDS = 90
@@ -44,6 +48,16 @@ _SUPERMARKET_BRANDS = (
     "migros", "carrefour", "tesco", "sainsbury", "asda", "walmart", "target", "costco",
 )
 
+_ROAD_ORDER = {
+    "motorway": 9, "motorway_link": 8,
+    "trunk": 8, "trunk_link": 7,
+    "primary": 7, "primary_link": 6,
+    "secondary": 6, "secondary_link": 5,
+    "tertiary": 5, "tertiary_link": 4,
+    "unclassified": 3, "residential": 3, "living_street": 2,
+    "service": 1, "track": 1, "footway": 0, "cycleway": 0, "path": 0, "pedestrian": 0,
+}
+
 
 def _clamp_box(s, w, n, e):
     s = max(-85.0, min(85.0, float(s)))
@@ -59,6 +73,35 @@ def _clamp_box(s, w, n, e):
 
 def _in_box(lat, lon, s, w, n, e):
     return s <= lat <= n and w <= lon <= e
+
+
+def _bbox_overlaps(coords, s, w, n, e):
+    if coords is None or len(coords) == 0:
+        return False
+    lo0 = float(coords[:, 0].min())
+    lo1 = float(coords[:, 0].max())
+    la0 = float(coords[:, 1].min())
+    la1 = float(coords[:, 1].max())
+    return not (lo1 < w or lo0 > e or la1 < s or la0 > n)
+
+
+def _downsample_ring(coords, max_pts):
+    k = len(coords)
+    if k <= max_pts:
+        return [[round(float(coords[j, 1]), 6), round(float(coords[j, 0]), 6)] for j in range(k)]
+    step = max(1, k // max_pts)
+    pts = [[round(float(coords[j, 1]), 6), round(float(coords[j, 0]), 6)] for j in range(0, k, step)]
+    return pts[:max_pts]
+
+
+def _attr(layer, key, idx, default=None):
+    attrs = getattr(layer, "attrs", None)
+    if not isinstance(attrs, dict):
+        return default
+    col = attrs.get(key)
+    if col is None or idx >= len(col):
+        return default
+    return col[idx]
 
 
 def _building_kind(props):
@@ -100,7 +143,6 @@ def _ring_points(geom):
     """Extract exterior ring [[lat, lon], ...] from a Polygon/MultiPolygon or coordinate array."""
     if geom is None:
         return None
-    # Shapely / GeoArrow geometry object
     if hasattr(geom, "geom_type"):
         gt = geom.geom_type
         if gt == "Polygon":
@@ -110,7 +152,6 @@ def _ring_points(geom):
         else:
             return None
         return [[round(float(y), 6), round(float(x), 6)] for x, y in coords[:MAX_BUILDING_VERTS]]
-    # Numpy / list of (lon, lat) pairs
     if isinstance(geom, (list, tuple)) and len(geom) >= 3:
         first = geom[0]
         if isinstance(first, (list, tuple)) and len(first) >= 2 and isinstance(first[0], (int, float)):
@@ -121,7 +162,40 @@ def _ring_points(geom):
 def _extract_buildings(layer, s, w, n, e, out, seen):
     if layer is None or len(out) >= MAX_BUILDINGS:
         return
-    # FeatureTable style (mapgeom.FeatureTable: .geoms / .x / .y / .offsets / .props)
+
+    # Real mapgeom.Features
+    if hasattr(layer, "parts") and hasattr(layer, "lonlat"):
+        n_feat = len(layer)
+        ms, mw, mn, me = s - 0.002, w - 0.003, n + 0.002, e + 0.003
+        for i in range(n_feat):
+            if len(out) >= MAX_BUILDINGS:
+                break
+            parts = layer.parts(i)
+            if not parts or not parts[0]:
+                continue
+            ring = parts[0][0]
+            if len(ring) < 3 or not _bbox_overlaps(ring, ms, mw, mn, me):
+                continue
+            lat0, lon0 = float(ring[0, 1]), float(ring[0, 0])
+            dk = (round(lat0, 5), round(lon0, 5), len(ring))
+            if dk in seen:
+                continue
+            seen.add(dk)
+            pts = _downsample_ring(ring, MAX_BUILDING_VERTS)
+            if len(pts) < 3:
+                continue
+            h = _building_height({
+                "height": _attr(layer, "height", i),
+                "num_floors": _attr(layer, "num_floors", i) or _attr(layer, "levels", i),
+            })
+            kind = _building_kind({
+                "class": _attr(layer, "class", i),
+                "subtype": _attr(layer, "subtype", i),
+            })
+            out.append({"pts": pts, "h": round(h, 1), "kind": kind})
+        return
+
+    # Synthetic table fixture style (.xs / .ys / .offsets)
     if hasattr(layer, "xs") and hasattr(layer, "ys") and hasattr(layer, "offsets"):
         xs, ys, offs = layer.xs, layer.ys, layer.offsets
         heights = getattr(layer, "height", None) or getattr(layer, "heights", None)
@@ -170,7 +244,6 @@ def _extract_buildings(layer, s, w, n, e, out, seen):
             out.append({"pts": pts, "h": round(h, 1), "kind": kind})
         return
 
-    # Iterable of dicts or objects (e.g. GeoJSON-like / test fixtures)
     try:
         it = iter(layer)
     except TypeError:
@@ -211,6 +284,39 @@ def _classify_poi(cat, name, brand):
 def _extract_pois_from_places(places, s, w, n, e, out, seen):
     if places is None or len(out) >= MAX_POIS:
         return
+
+    # Real mapgeom.Features
+    if hasattr(places, "parts") and hasattr(places, "lonlat"):
+        for i in range(len(places)):
+            if len(out) >= MAX_POIS:
+                break
+            parts = places.parts(i)
+            if not parts or not parts[0] or len(parts[0][0]) == 0:
+                continue
+            pt = parts[0][0][0]
+            lon, lat = float(pt[0]), float(pt[1])
+            if not _in_box(lat, lon, s, w, n, e):
+                continue
+            name = str(_attr(places, "name", i) or _attr(places, "names", i) or "")
+            brand = str(_attr(places, "brand", i) or _attr(places, "brands", i) or "")
+            cat = str(_attr(places, "category", i) or _attr(places, "categories", i) or _attr(places, "class", i) or "")
+            kind = _classify_poi(cat, name, brand)
+            if not kind or (not name and not brand):
+                continue
+            dk = (kind, round(lat, 4), round(lon, 4))
+            if dk in seen:
+                continue
+            seen.add(dk)
+            out.append({
+                "lat": round(lat, 6),
+                "lon": round(lon, 6),
+                "name": name or brand,
+                "brand": brand,
+                "kind": kind,
+                "category": cat,
+            })
+        return
+
     if hasattr(places, "xs") and hasattr(places, "ys"):
         xs, ys = places.xs, places.ys
         offs = getattr(places, "offsets", None)
@@ -284,6 +390,34 @@ def _extract_pois_from_places(places, s, w, n, e, out, seen):
 def _extract_de_shields(roads, s, w, n, e, out, seen):
     if roads is None or len(out) >= MAX_SHIELDS:
         return
+
+    # Real mapgeom.Features
+    if hasattr(roads, "parts") and hasattr(roads, "lonlat"):
+        for i in range(len(roads)):
+            if len(out) >= MAX_SHIELDS:
+                break
+            raw = _attr(roads, "ref", i) or _attr(roads, "osm_ref", i) or _attr(roads, "road_ref", i)
+            if not raw:
+                continue
+            m = _DE_SHIELD_RE.search(str(raw))
+            if not m:
+                continue
+            parts = roads.parts(i)
+            if not parts or not parts[0] or len(parts[0][0]) == 0:
+                continue
+            ring = parts[0][0]
+            mid = len(ring) // 2
+            lon, lat = float(ring[mid, 0]), float(ring[mid, 1])
+            if not _in_box(lat, lon, s, w, n, e):
+                continue
+            kind, num = m.group(1), m.group(2)
+            dk = (kind, num, round(lat, 2), round(lon, 2))
+            if dk in seen:
+                continue
+            seen.add(dk)
+            out.append({"kind": kind, "num": num, "label": f"{kind}{num}", "lat": round(lat, 5), "lon": round(lon, 5)})
+        return
+
     if not (hasattr(roads, "xs") and hasattr(roads, "ys") and hasattr(roads, "offsets")):
         return
     xs, ys, offs = roads.xs, roads.ys, roads.offsets
@@ -308,7 +442,6 @@ def _extract_de_shields(roads, s, w, n, e, out, seen):
         lon, lat = float(xs[mid]), float(ys[mid])
         if not _in_box(lat, lon, s, w, n, e):
             continue
-        # Deduplicate shields on a coarse ~2.5 km grid so a highway isn't spammed
         dk = (kind, num, round(lat, 2), round(lon, 2))
         if dk in seen:
             continue
@@ -316,20 +449,97 @@ def _extract_de_shields(roads, s, w, n, e, out, seen):
         out.append({"kind": kind, "num": num, "label": f"{kind}{num}", "lat": round(lat, 5), "lon": round(lon, 5)})
 
 
+def _extract_vector_roads(layer, s, w, n, e, out, seen):
+    if layer is None or len(out) >= MAX_ROADS:
+        return
+    if not (hasattr(layer, "parts") and hasattr(layer, "lonlat")):
+        return
+    ms, mw, mn, me = s - 0.004, w - 0.006, n + 0.004, e + 0.006
+    for i in range(len(layer)):
+        if len(out) >= MAX_ROADS:
+            break
+        sub = str(_attr(layer, "subtype", i) or "").lower()
+        if sub not in ("road", "rail", ""):
+            continue
+        cls = str(_attr(layer, "class", i) or "").lower()
+        if sub == "rail" and cls in ("proposed", "construction", "razed", "dismantled", "abandoned", "disused"):
+            continue
+        parts = layer.parts(i)
+        if not parts:
+            continue
+        name = str(_attr(layer, "road_name", i) or _attr(layer, "name", i) or "")
+        for part in parts:
+            for ring in part:
+                if len(ring) < 2 or not _bbox_overlaps(ring, ms, mw, mn, me):
+                    continue
+                dk = (sub or "road", cls, round(float(ring[0, 1]), 5), round(float(ring[0, 0]), 5), len(ring))
+                if dk in seen:
+                    continue
+                seen.add(dk)
+                pts = _downsample_ring(ring, 48)
+                if len(pts) < 2:
+                    continue
+                out.append({
+                    "pts": pts,
+                    "sub": sub or "road",
+                    "cls": cls or "unclassified",
+                    "name": name[:48] if name else "",
+                    "rank": _ROAD_ORDER.get(cls, 1),
+                })
+                if len(out) >= MAX_ROADS:
+                    break
+
+
+def _extract_vector_polys(layer, s, w, n, e, out, seen, limit, max_verts=36):
+    if layer is None or len(out) >= limit:
+        return
+    if not (hasattr(layer, "parts") and hasattr(layer, "lonlat")):
+        return
+    ms, mw, mn, me = s - 0.006, w - 0.008, n + 0.006, e + 0.008
+    for i in range(len(layer)):
+        if len(out) >= limit:
+            break
+        parts = layer.parts(i)
+        if not parts or not parts[0]:
+            continue
+        ring = parts[0][0]
+        kind = int(layer.kind[i]) if hasattr(layer, "kind") and i < len(layer.kind) else 3
+        if (kind == 3 and len(ring) < 3) or (kind == 2 and len(ring) < 2):
+            continue
+        if not _bbox_overlaps(ring, ms, mw, mn, me):
+            continue
+        cls = str(_attr(layer, "class", i) or _attr(layer, "subtype", i) or "").lower()
+        dk = (kind, cls, round(float(ring[0, 1]), 5), round(float(ring[0, 0]), 5), len(ring))
+        if dk in seen:
+            continue
+        seen.add(dk)
+        pts = _downsample_ring(ring, max_verts)
+        if len(pts) < (3 if kind == 3 else 2):
+            continue
+        out.append({"pts": pts, "cls": cls, "line": kind == 2})
+
+
 def query(md, msg):
-    """Query cached map cells for 3D building footprints, local POIs, speed cameras, and German A/B shields."""
+    """Query cached map cells for vector layers, 3D building footprints, local POIs, cameras, and DE A/B shields."""
+    vector_mode = bool(msg.get("vector", False))
+    empty = {"buildings": [], "pois": [], "cameras": [], "shields": []}
+    if vector_mode:
+        empty.update({"roads": [], "water": [], "landuse": []})
     if md is None:
-        return {"buildings": [], "pois": [], "cameras": [], "shields": []}
+        return empty
     s, w, n, e = _clamp_box(msg.get("s", 0), msg.get("w", 0), msg.get("n", 0), msg.get("e", 0))
     z = float(msg.get("z") or 0)
-    want_buildings = bool(msg.get("buildings", True)) and z >= BUILDING_MIN_Z
+    bld_min_z = VECTOR_MIN_Z if vector_mode else BUILDING_MIN_Z
+    want_buildings = bool(msg.get("buildings", True)) and z >= bld_min_z
+    want_vector = vector_mode and z >= VECTOR_MIN_Z
     want_pois = bool(msg.get("pois", True)) and z >= POI_MIN_Z
     want_cameras = bool(msg.get("cameras", True)) and z >= CAMERA_MIN_Z
     want_shields = bool(msg.get("shields", True)) and z >= SHIELD_MIN_Z
 
     buildings, pois, cameras, shields = [], [], [], []
-    if not (want_buildings or want_pois or want_cameras or want_shields):
-        return {"buildings": buildings, "pois": pois, "cameras": cameras, "shields": shields}
+    roads_out, water_out, landuse_out = [], [], []
+    if not (want_buildings or want_vector or want_pois or want_cameras or want_shields):
+        return empty
 
     keys = mapcells.cells_for_bbox(s, w, n, e)
     clat, clon = (s + n) * 0.5, (w + e) * 0.5
@@ -342,12 +552,37 @@ def query(md, msg):
     poi_seen = set()
     cam_seen = set()
     shield_seen = set()
+    road_seen = set()
+    water_seen = set()
+    land_seen = set()
 
     for key in keys:
         if want_buildings and len(buildings) < MAX_BUILDINGS and hasattr(md, "has") and md.has(key, "buildings"):
             try:
                 cell = md.cell(key, layers=("buildings",), kind="demand")
                 _extract_buildings(cell.layers.get("buildings"), s, w, n, e, buildings, bld_seen)
+            except Exception:
+                pass
+        if (want_shields or want_vector) and hasattr(md, "has") and md.has(key, "roads"):
+            try:
+                cell = md.cell(key, layers=("roads",), kind="demand")
+                rlayer = cell.layers.get("roads")
+                if want_shields and len(shields) < MAX_SHIELDS:
+                    _extract_de_shields(rlayer, s, w, n, e, shields, shield_seen)
+                if want_vector and len(roads_out) < MAX_ROADS:
+                    _extract_vector_roads(rlayer, s, w, n, e, roads_out, road_seen)
+            except Exception:
+                pass
+        if want_vector and len(water_out) < MAX_WATER and hasattr(md, "has") and md.has(key, "water"):
+            try:
+                cell = md.cell(key, layers=("water",), kind="demand")
+                _extract_vector_polys(cell.layers.get("water"), s, w, n, e, water_out, water_seen, MAX_WATER)
+            except Exception:
+                pass
+        if want_vector and len(landuse_out) < MAX_LANDUSE and hasattr(md, "has") and md.has(key, "land_use"):
+            try:
+                cell = md.cell(key, layers=("land_use",), kind="demand")
+                _extract_vector_polys(cell.layers.get("land_use"), s, w, n, e, landuse_out, land_seen, MAX_LANDUSE)
             except Exception:
                 pass
         if want_pois and len(pois) < MAX_POIS and hasattr(md, "has") and md.has(key, "places"):
@@ -388,11 +623,9 @@ def query(md, msg):
                     })
             except Exception:
                 pass
-        if want_shields and len(shields) < MAX_SHIELDS and hasattr(md, "has") and md.has(key, "roads"):
-            try:
-                cell = md.cell(key, layers=("roads",), kind="demand")
-                _extract_de_shields(cell.layers.get("roads"), s, w, n, e, shields, shield_seen)
-            except Exception:
-                pass
 
-    return {"buildings": buildings, "pois": pois, "cameras": cameras, "shields": shields}
+    res = {"buildings": buildings, "pois": pois, "cameras": cameras, "shields": shields}
+    if vector_mode:
+        roads_out.sort(key=lambda r: r.get("rank", 1))
+        res.update({"roads": roads_out, "water": water_out, "landuse": landuse_out})
+    return res

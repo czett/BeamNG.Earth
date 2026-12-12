@@ -9,14 +9,14 @@ use pyo3::prelude::*;
 
 /// The classes drawn() returns, by code (railways.DRAWN, then "tram" for bridges=True).
 pub const CLASSES: [&str; 4] = ["standard_gauge", "narrow_gauge", "light_rail", "tram"];
+const LIGHT_RAIL: i8 = 2;
 const TRAM: i8 = 3;
 
-/// OSM railway values never drawn (railways.OSM_RAILWAY_NOT; "historic" too with BNE_RAIL_LIFECYCLE).
-const OSM_NOT: [&str; 11] = ["proposed", "construction", "razed", "dismantled", "planned", "subway", "tram", "monorail",
-                             "funicular", "miniature", "platform"];
+/// OSM railway values never drawn as 3D ballasted track (railways.OSM_RAILWAY_NOT; "historic" too with BNE_RAIL_LIFECYCLE).
+const OSM_NOT: [&str; 14] = ["proposed", "construction", "razed", "dismantled", "planned", "subway", "tram",
+                             "light_rail", "disused", "abandoned", "monorail", "funicular", "miniature", "platform"];
 /// OSM railway values drawn with this wear (railways.OSM_RAILWAY_WEAR).
-const OSM_WEAR: [(&str, i8); 6] = [("rail", 0), ("light_rail", 0), ("narrow_gauge", 0), ("preserved", 0),
-                                   ("disused", 1), ("abandoned", 2)];
+const OSM_WEAR: [(&str, i8); 3] = [("rail", 0), ("narrow_gauge", 0), ("preserved", 0)];
 
 /// A UCS-4 column: its code points (rows of w) as one C-contiguous slice.
 struct Col<'a> {
@@ -177,33 +177,46 @@ pub fn rail_drawn_cols<'py>(py: Python<'py>, n: usize, subtype: Option<PyReadonl
         let w = wear[i];
         let c: &[u32] = cls.as_ref().map(|c| c.row(i)).unwrap_or(&[]);
         let code = if cls.is_some() { class_code(c) } else { Some(0) };
-        let drawn_code = |code: Option<i8>| code.filter(|&k| k != TRAM);
+        let drawn_code = |code: Option<i8>| code.filter(|&k| k != TRAM && k != LIGHT_RAIL);
         if let Some(v) = osm.as_ref().map(|o| o.row(i)).filter(|v| !v.is_empty()) {
             if eq(v, "tram") {
-                bridges[i] = TRAM;
+                if w == 0 {
+                    bridges[i] = TRAM;
+                }
                 wout[i] = w;
                 continue;
             }
             if OSM_NOT.iter().any(|k| eq(v, k)) || (historic_not && eq(v, "historic")) {
                 continue;
             }
-            if eq(v, "abandoned") && hw.as_ref().is_some_and(|h| !h.row(i).is_empty()) {
-                continue;
-            }
             if let Some(&(_, ow)) = OSM_WEAR.iter().find(|(k, _)| eq(v, k)) {
-                let k = drawn_code(code).unwrap_or(0);
-                plain[i] = k;
-                bridges[i] = k;
+                if w != 0 {
+                    wout[i] = w;
+                    continue;
+                }
+                if let Some(k) = drawn_code(code) {
+                    plain[i] = k;
+                    bridges[i] = k;
+                } else {
+                    plain[i] = 0;
+                    bridges[i] = 0;
+                }
                 wout[i] = ow;
                 continue;
             }
+        }
+        if w != 0 {
+            wout[i] = w;
+            continue;
         }
         let code = if cls.is_some() && eq(c, "unknown") && w != 0 { Some(0) } else { code };
         if let Some(k) = drawn_code(code) {
             plain[i] = k;
         }
         if let Some(k) = code {
-            bridges[i] = k;
+            if k != LIGHT_RAIL {
+                bridges[i] = k;
+            }
         }
         wout[i] = w;
     }

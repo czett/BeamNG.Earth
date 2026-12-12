@@ -75,7 +75,8 @@ def _clears_all_carriageways(
     entries: list,
     min_edge_clear_m: float = ROADSIDE_SIGN_OFFSET_M,
 ) -> bool:
-    """Return True iff `(x, y)` sits outside `half_width + min_edge_clear_m` of every carriageway in `entries`."""
+    """Return True iff `(x, y)` sits outside `half_width + min_edge_clear_m` of every carriageway and apron in `entries`."""
+    import furniture as furnituremod
     px, py = float(x), float(y)
     for _fid, sp, pts, seg, _seg_l, _cum, _total in entries:
         rw = float(getattr(sp, "width", 5.0) or 5.0)
@@ -86,6 +87,9 @@ def _clears_all_carriageways(
         q = a + t[:, None] * seg
         if float(np.min(np.hypot(px - q[:, 0], py - q[:, 1]))) < req - 1e-6:
             return False
+    cdata = furnituremod.prepare_carriageway_clearance([(fid, sp, pts) for fid, sp, pts, *_ in entries])
+    if cdata is not None and furnituremod._inside_apron(px, py, cdata[1], float(min_edge_clear_m)):
+        return False
     return True
 
 
@@ -200,7 +204,12 @@ def _collect_existing_osm(md, frame, box: tuple[float, float, float, float]):
                     codes = {c.strip() for c in ts.replace(";", ",").split(",") if c.strip()}
                     existing_signs.append((float(e), float(n), codes))
             for lo, la, tags in r_feats.__dict__.get("_rail_nodes", ()) or ():
-                if isinstance(tags, dict) and tags.get("railway") == "level_crossing":
+                if (
+                    isinstance(tags, dict)
+                    and tags.get("railway") == "level_crossing"
+                    and str(tags.get("tram", "")).lower() not in ("yes", "only")
+                    and str(tags.get("light_rail", "")).lower() not in ("yes", "only")
+                ):
                     e, n, _ = frame.geodetic_to_enu(float(la), float(lo), 0.0)
                     k = (round(float(e)), round(float(n)))
                     if k not in seen_xing:
@@ -1607,8 +1616,19 @@ def synthetic_sign_nodes(
     raw.extend(_plan_traffic_calming_signs(entries, box, frame, existing_signs, calming_pts))
     kept = _dedup_candidates(raw)
 
+    import furniture as furnituremod
+    cdata = furnituremod.prepare_carriageway_clearance([(fid, sp, pts) for fid, sp, pts, *_ in entries])
     out: list[tuple[float, float, dict]] = []
     for cx, cy, tx_u, ty_u, tags in kept:
+        if cdata is not None:
+            adj = furnituremod.shift_or_drop_sign_xy(
+                cx, cy, cdata,
+                min_edge_clear_m=max(0.55, ROADSIDE_SIGN_OFFSET_M),
+                target_clear_m=ROADSIDE_SIGN_OFFSET_M,
+            )
+            if adj is None:
+                continue
+            cx, cy = adj
         la, lo, _ = frame.enu_to_geodetic(cx, cy, 0.0)
         node_tags = dict(tags)
         node_tags["direction"] = str(round(_bearing_deg(tx_u, ty_u)) % 360)

@@ -775,7 +775,7 @@ def repaint_retry_s(n):
 
 
 FAR_SPARE_THREADS = 32      # far threads beyond the far workers (Server.tile_pool; compute sharing v1's helper slots before)
-HM_BUSY_TILE_WORKERS = 1    # far tiles built at once while a physics block is building in the server process (an
+HM_BUSY_TILE_WORKERS = 2    # far tiles built at once while a physics block is building in the server process (an
                             # anchor's first, or every one with --block-process off; the block processes' blocks do
                             # not share its interpreter: far tiles one at a time behind them were most of a Steam
                             # Deck's far field time, blocks building nearly all the time while driving, 2026-10-20)
@@ -11332,7 +11332,7 @@ class Connection:
             self.radius_sent = self.radius
         self.send(msgs.msg_status(text, self.note_sent, n, self.radius if self.s.horizon else None))
 
-    def send_progress(self, aid):
+    def send_progress(self, aid, force=False):
         """The loading line's counts (the mod's loadprogress.lua): (done, wanted) of the road tiles, the tree tiles and
         the far tiles round the player, sent when they change, at most every PROGRESS_S."""
         roads = self.roads.progress() if self.s.mapdata is not None else (0, 0)
@@ -11358,7 +11358,9 @@ class Connection:
             net.append(int(pend))
         counts = (self.ground_progress(aid), roads, trees, far, tuple(net))
         now = time.monotonic()
-        if counts == getattr(self, "progress_sent", None) or now - getattr(self, "progress_at", 0.0) < PROGRESS_S:
+        if not force and (counts == getattr(self, "progress_sent", None) or now - getattr(self, "progress_at", 0.0) < PROGRESS_S):
+            return
+        if force and counts == getattr(self, "progress_sent", None):
             return
         self.progress_sent, self.progress_at = counts, now
         self.send(msgs.msg_load_progress(aid, *counts))
@@ -14491,6 +14493,7 @@ class Connection:
                 # stayed off for the rest of a 150 mph drive, its flag still on, 2026-11-02)
                 if not self.s.boost_full and not self.catchup:
                     self.s.load_boost(False, "far field done")
+                self.send_progress(anchor.id, force=True)
                 self.status(f"Far field ready ({n} tiles)")
                 bs = sorted(self.s.build_stats)
                 t0, n_sent, n_swaps = far.batch
@@ -14538,6 +14541,11 @@ class Connection:
                 self.s._retex_pump()        # (re-renders into the far slots builds left free)
             far.collect(self, self.s, self.active, self.first_ramp is not None, self.s.vfs_dir,
                         self.s.layout.format >= 4)
+            if anchor is not None and self.s.boost_on and not self.catchup and getattr(self, "boost_t0", None) and \
+                    time.monotonic() - self.boost_t0 > 30.0:
+                self.s.load_boost(False, "boost timeout")
+            if anchor is not None:
+                self.send_progress(anchor.id)
 
 
 async def serve(srv, server, restart=None):

@@ -471,12 +471,28 @@ def build_tile(md, frame, tx, ty, elev, context, decks=(), left_hand=False, mph=
     keep = [k for k in range(len(signs)) if not exitsigns._on_deck(signs[k, :2], decks, 1.5)]
     signs = signs[keep] if keep else np.zeros((0, 11))
 
+    nr = near_roads if near_roads is not None else _near_roads_for_synthetic(frame, box, context, left_hand)
+    import furniture as furnituremod
+    cdata = furnituremod.prepare_carriageway_clearance(nr)
+    if len(signs) and cdata is not None:
+        valid_rows = []
+        for row in signs:
+            adj = furnituremod.shift_or_drop_sign_xy(
+                float(row[0]), float(row[1]), cdata,
+                min_edge_clear_m=furnituremod.CARRIAGEWAY_SIGN_CLEAR_M,
+                target_clear_m=furnituremod.SIGN_CLEAR_M,
+            )
+            if adj is not None:
+                row = row.copy()
+                row[0], row[1] = adj[0], adj[1]
+                valid_rows.append(row)
+        signs = np.asarray(valid_rows, dtype=np.float64).reshape(-1, 11) if valid_rows else np.zeros((0, 11))
+
     synth_rows = np.zeros((0, 10), dtype=np.float64)
     if (country or "").upper() == "DE":
         import de_enhancer
         if de_enhancer.enabled():
             from de_street_enhancer import sto_signs
-            nr = near_roads if near_roads is not None else _near_roads_for_synthetic(frame, box, context, left_hand)
             syn_nodes = sto_signs.synthetic_sign_nodes(md, frame, box, nr)
             if syn_nodes:
                 synth_rows = sto_signs.synthetic_nodes_to_mesh_rows(syn_nodes, frame, elev, sys_row, country="DE")

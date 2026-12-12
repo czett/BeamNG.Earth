@@ -89,6 +89,51 @@ class TestMapDetails(unittest.TestCase):
         self.assertIn("A40", labels)
         self.assertIn("B1", labels)
 
+    def test_vector_mode_features_and_footprints_at_z14(self):
+        import numpy as np
+
+        class _RealLikeFeatures:
+            def __init__(self, kind, coords_list, attrs):
+                self.kind = np.array(kind, dtype=np.uint8)
+                self._coords = [np.asarray(c, dtype=np.float64) for c in coords_list]
+                self.lonlat = np.vstack(self._coords)
+                self.attrs = attrs
+
+            def __len__(self):
+                return len(self._coords)
+
+            def parts(self, i):
+                return [[self._coords[i]]]
+
+        blds = _RealLikeFeatures(
+            [3],
+            [[[7.460, 51.510], [7.461, 51.510], [7.461, 51.511], [7.460, 51.511]]],
+            {"height": [15.0], "class": ["residential"]},
+        )
+        rds = _RealLikeFeatures(
+            [2],
+            [[[7.459, 51.509], [7.462, 51.512]]],
+            {"subtype": ["road"], "class": ["primary"], "road_name": ["B1"], "ref": ["B 1"]},
+        )
+        water = _RealLikeFeatures(
+            [3],
+            [[[7.458, 51.508], [7.460, 51.508], [7.460, 51.509], [7.458, 51.509]]],
+            {"class": ["lake"]},
+        )
+        lu = _RealLikeFeatures(
+            [3],
+            [[[7.461, 51.510], [7.463, 51.510], [7.463, 51.512], [7.461, 51.512]]],
+            {"class": ["park"]},
+        )
+        md = _FakeMD({"buildings": blds, "roads": rds, "water": water, "land_use": lu})
+        res = mapdetails.query(md, {"s": 51.50, "w": 7.45, "n": 51.52, "e": 7.48, "z": 14.5, "vector": True})
+        self.assertEqual(len(res["buildings"]), 1)
+        self.assertEqual(len(res["roads"]), 1)
+        self.assertEqual(res["roads"][0]["name"], "B1")
+        self.assertEqual(len(res["water"]), 1)
+        self.assertEqual(len(res["landuse"]), 1)
+        self.assertEqual(res["shields"][0]["label"], "B1")
+
 
 if __name__ == "__main__":
     unittest.main()

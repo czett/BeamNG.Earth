@@ -5,6 +5,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import * as mt from "../beamng_earth/ui/ui-vue/mods/beamngEarth/maptheme.js"
 import * as mb from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mapbuildings.js"
+import * as mv from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mapvector.js"
 import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
 
 // 1. Persisted map & navigation settings
@@ -155,6 +156,35 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
   assert.match(appSrc, /#1A73E8/, "minimap uses Navigation Blue route")
   assert.match(appSrc, /bng-nav-route-chev/, "minimap renders directional route chevrons")
   assert.match(appSrc, /MM_THEMES/, "minimap supports synced Light & Dark themes")
+}
+
+// 6. Crisp HiDPI vector map renderer (z >= 14.0), default-off cache overlay, hidden infoBar
+{
+  assert.equal(mv.VECTOR_MIN_Z, 14.0)
+  let fills = 0, strokes = 0, texts = 0
+  const fakeCtx = {
+    clearRect() {}, setTransform() {}, save() {}, restore() {}, scale() {},
+    translate() {}, rotate() {}, setLineDash() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    fillRect() { fills++ }, fill() { fills++ }, stroke() { strokes++ },
+    strokeText() { strokes++ }, fillText() { texts++ },
+  }
+  const screen = (lat, lon) => ({ x: 400 + (lon - 7.46) * 50000, y: 300 - (lat - 51.5) * 50000 })
+  const vecData = {
+    water: [{ pts: [[51.499, 7.459], [51.499, 7.460], [51.500, 7.460], [51.500, 7.459]], cls: "water", line: false }],
+    landuse: [{ pts: [[51.500, 7.460], [51.500, 7.462], [51.502, 7.462], [51.502, 7.460]], cls: "park", line: false }],
+    roads: [{ pts: [[51.500, 7.458], [51.500, 7.464]], sub: "road", cls: "primary", name: "Marsbruchstrasse", rank: 7 }],
+  }
+  assert.equal(mv.paintVectorMap(fakeCtx, vecData, { screen, z: 13.5, theme: "light" }), 0)
+  const drawn = mv.paintVectorMap(fakeCtx, vecData, { screen, z: 16.0, theme: "dark", dpr: 2 })
+  assert.equal(drawn, 1)
+  assert.ok(fills > 0 && strokes > 0 && texts === 1)
+
+  const earthMapSrc = readFileSync(new URL("../beamng_earth/ui/ui-vue/mods/beamngEarth/EarthMap.vue", import.meta.url), "utf8")
+  assert.match(earthMapSrc, /beamngEarth\.map\.cacheOverlay/)
+  assert.match(earthMapSrc, /Cache Overlay/)
+  const idxSrc = readFileSync(new URL("../beamng_earth/ui/ui-vue/mods/beamngEarth/index.js", import.meta.url), "utf8")
+  assert.match(idxSrc, /infoBar:\s*\{\s*visible:\s*false\s*\}/)
 }
 
 console.log("test_map_apple_ui ok")

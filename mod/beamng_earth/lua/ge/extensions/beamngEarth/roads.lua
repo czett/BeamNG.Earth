@@ -36,6 +36,7 @@ M._speedCameras = require('beamngEarth/speedCameras')
 M.MAX_MICRO_PROP_M = 420
 M.MAX_SKYLINE_M = 2500
 M.MICRO_GRID_M = 128
+M._microThrottle = {}
 
 local microGrid = {}          -- cellKey -> { [tileKey] = true }
 local tileMicroCells = {}     -- tileKey -> { cellKey, ... }
@@ -1269,7 +1270,14 @@ local function updateCollideRange()
     end
   end
   if pos and (next(activeMicroTiles) ~= nil or next(evictedMicroTiles) ~= nil) then
-    M.evictMicroTiles(pos.x, pos.y)
+    local mt = M._microThrottle
+    local tNow = now()
+    local dx = mt.x and (pos.x - mt.x) or 1e9
+    local dy = mt.y and (pos.y - mt.y) or 1e9
+    if (dx * dx + dy * dy) >= 256 or (tNow - (mt.at or -1000)) >= 500 then
+      mt.x, mt.y, mt.at = pos.x, pos.y, tNow
+      M.evictMicroTiles(pos.x, pos.y)
+    end
   end
   if dropped and #newColliders > 0 then
     local keep = {}
@@ -3519,7 +3527,8 @@ end
 
 -- The far tiles' hide checks, round-robin: at most FAR_CHECKS_PER_FRAME a frame (all ~600 of them every frame cost
 -- ~0.85 ms of every frame while driving, 2026-10-29; a far building shown or hidden a few frames later is not seen)
-M.FAR_CHECKS_PER_FRAME = 80
+M.FAR_CHECKS_PER_FRAME = 32
+M.FAR_SLICE_MS = 2.0
 -- A far geotile's part (far buildings, skyline, far bridge piece) that would be hidden the moment it is made (its
 -- road geotile already shows its own buildings / deck, every far buildings tile under a skyline square came) is not
 -- made until it would show (2026-11-13: each a shape file of its own, ~5 ms and a first draw, for an object never seen
@@ -3594,7 +3603,9 @@ local function updateFar(gov)
     farCursor = key
     key, f = next(far, key)
   end
+  local farT0 = now()
   while #farQ > 0 and #walkQ == 0 and gov:try(farKind(), 'mid') do
+    if (now() - farT0) >= (M.FAR_SLICE_MS or 2.0) then break end
     local key = table.remove(farQ, 1)
     local gk, sub = key:match('^(.-)#(.*)$')
     local f = far[gk or key]
@@ -4200,7 +4211,10 @@ local function drainWalkQ(gov)
     sinceUrgent, M.urgentWalks = 0, (M.urgentWalks or 0) + 1
     processWalkEntry(q, gov, lane)
   end
+M.WALK_SLICE_MS = 2.5
+  local walkT0 = now()
   for ord = 1, n do
+    if (now() - walkT0) >= (M.WALK_SLICE_MS or 2.5) then break end
     local idx = walkOrder[ord]
     if idx and idx > 0 then
       local key = walkKey[idx]
@@ -5179,6 +5193,7 @@ function M.reset()
   M.clearLate()
   behindState.dir, behindState.slowMs, behindState.x = nil, 0, nil
   microGrid, tileMicroCells, activeMicroTiles, evictedMicroTiles, bridgeDescriptors = {}, {}, {}, {}, {}
+  M._microThrottle = {}
 end
 
 -- On / off (the settings page, through core.setRoadsEnabled, which asks the server for the tiles

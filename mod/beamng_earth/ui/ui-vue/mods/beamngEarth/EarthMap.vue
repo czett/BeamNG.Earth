@@ -39,8 +39,13 @@
         />
       </template>
 
-      <!-- Zoomed-in 2.5D/3D building footprints & extrusions (z >= 15.5) -->
-      <canvas v-show="buildings3dVisible" ref="buildingsEl" class="buildings-canvas" :width="w" :height="h" />
+      <!-- Crisp HiDPI Vector Map (z >= 14.0) + 2D/3D Building Footprints -->
+      <canvas v-show="vectorVisible" ref="vectorEl" class="vector-canvas"
+              :width="Math.round(w * dpr)" :height="Math.round(h * dpr)"
+              :style="{ width: w + 'px', height: h + 'px' }" />
+      <canvas v-show="buildings3dVisible" ref="buildingsEl" class="buildings-canvas"
+              :width="Math.round(w * dpr)" :height="Math.round(h * dpr)"
+              :style="{ width: w + 'px', height: h + 'px' }" />
       <canvas v-show="debugOn" ref="debugEl" class="debug-canvas" :width="w" :height="h" />
       <canvas v-show="cacheOn" ref="cacheEl" class="cache-canvas" :width="w" :height="h" />
 
@@ -595,7 +600,7 @@
             <label class="toggle-row"><span>US Highways</span><input type="checkbox" v-model="highwaysOn" /></label>
             <label class="toggle-row"><span>Power Plants</span><input type="checkbox" v-model="plantsOn" /></label>
             <label v-if="airFeature" class="toggle-row"><span>Live Aircraft</span><input type="checkbox" v-model="airOn" /></label>
-            <label class="toggle-row"><span>Cache Coverage</span><input type="checkbox" v-model="cacheOn" /></label>
+            <label class="toggle-row"><span>Cache Overlay</span><input type="checkbox" v-model="cacheOn" /></label>
             <BngSelect v-if="cacheOn" class="cache-select" :value="cacheMode" :options="cacheModeOptions"
                        :config="cacheSelectConfig" @valueChanged="v => (cacheMode = v)" />
             <template v-if="debugAvail">
@@ -807,9 +812,9 @@
     </div>
 
     <!-- Subtle bottom-left cursor telemetry & attribution -->
-    <div class="map-bottom" :class="{ 'beside-panel': panelOpen, 'above-card': !!selectedPlace }">
-      <span class="cursor-pos num">{{ cursorText }}</span>
-      <span class="attribution" :class="{ full: creditsFull }" :title="attributionText"
+    <div v-if="cursorText || attributionText" class="map-bottom" :class="{ 'beside-panel': panelOpen, 'above-card': !!selectedPlace }">
+      <span v-if="cursorText" class="cursor-pos num">{{ cursorText }}</span>
+      <span v-if="attributionText" class="attribution" :class="{ full: creditsFull }" :title="attributionText"
             @click.stop="creditsFull = !creditsFull" @mousedown.stop>{{ attributionText }}</span>
     </div>
   </div>
@@ -827,6 +832,7 @@ import * as ma from "./mapaircraft.js"
 import * as sm from "./mapsearch.js"
 import * as st from "./mapstops.js"
 import * as mt from "./maptheme.js"
+import * as mv from "./mapvector.js"
 import * as mb from "./mapbuildings.js"
 import * as poi from "./mappois.js"
 import layerData from "./maplayers.js"
@@ -839,8 +845,9 @@ import { applyRadioState } from "./earthRadioStore.js"
 const props = defineProps({ embedded: { type: Boolean, default: false } })
 const embedded = props.embedded
 
-const rootEl = ref(null), viewEl = ref(null), searchEl = ref(null), buildingsEl = ref(null)
+const rootEl = ref(null), viewEl = ref(null), searchEl = ref(null), vectorEl = ref(null), buildingsEl = ref(null)
 const w = ref(1280), h = ref(720)
+const dpr = computed(() => Math.min(2, typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1))
 const view = ref({ lat: 20, lon: 0, z: 3 })
 const follow = ref(true)
 const state = ref({ places: [], recent: [], loading: true })
@@ -1080,20 +1087,26 @@ watch([wanted, activeLayers], () => scheduleAsk(120))
 scheduleAsk(0)
 onUnmounted(() => { clearTimeout(askTimer); askTimer = null; clearTimeout(searchTimer); typing(false); stopMotion() })
 
-const tileLayers = computed(() => activeLayers.value.map(L => {
-  const ready = readySet(L)
-  const stand = L === "sat" ? readySet("satp") : NONE
-  const src = t => {
-    const k = `${t.z}/${t.x}/${t.y}`
-    return mm.tilePath(TILE_DIR, ready.has(k) || !stand.has(k) ? L : "satp", t.z, t.x, t.y)
-  }
-  return {
-    id: L, overlay: L === "labels",
-    tiles: wanted.value.filter(t => ready.has(`${t.z}/${t.x}/${t.y}`) || stand.has(`${t.z}/${t.x}/${t.y}`))
-      .map(t => ({ ...t, src: src(t) })),
-    fallback: mm.fallbackTiles(wanted.value, ready).map(t => ({ ...t, src: mm.tilePath(TILE_DIR, L, t.z, t.x, t.y) })),
-  }
-}))
+const tileLayers = computed(() => {
+  const hideLowResRaster = vectorVisible.value && hasVectorData.value
+  const layers = hideLowResRaster
+    ? activeLayers.value.filter(L => styleCfg.value.tileBase === "sat" && L === "sat")
+    : activeLayers.value
+  return layers.map(L => {
+    const ready = readySet(L)
+    const stand = L === "sat" ? readySet("satp") : NONE
+    const src = t => {
+      const k = `${t.z}/${t.x}/${t.y}`
+      return mm.tilePath(TILE_DIR, ready.has(k) || !stand.has(k) ? L : "satp", t.z, t.x, t.y)
+    }
+    return {
+      id: L, overlay: L === "labels",
+      tiles: wanted.value.filter(t => ready.has(`${t.z}/${t.x}/${t.y}`) || stand.has(`${t.z}/${t.x}/${t.y}`))
+        .map(t => ({ ...t, src: src(t) })),
+      fallback: mm.fallbackTiles(wanted.value, ready).map(t => ({ ...t, src: mm.tilePath(TILE_DIR, L, t.z, t.x, t.y) })),
+    }
+  })
+})
 
 function onTileLoad() { tileLoads.value++ }
 function onTileError(ev) {
@@ -1135,16 +1148,21 @@ const attributionText = computed(() => {
   return parts.filter(Boolean).join("; ")
 })
 
-// ---- 3D Building Footprints, Local POIs, Speed Cameras, German A/B Shields (server mapdetails.py) ----
+// ---- Crisp Vector Map, 2D/3D Building Footprints, Local POIs, Speed Cameras, German A/B Shields (server mapdetails.py) ----
 const mapDetailsBuildings = shallowRef([])
+const mapDetailsRoads = shallowRef([])
+const mapDetailsWater = shallowRef([])
+const mapDetailsLanduse = shallowRef([])
 const mapDetailsPois = shallowRef([])
 const mapDetailsCameras = shallowRef([])
 const mapDetailsShields = shallowRef([])
 let detailsTimer = null, detailsPoll = null, detailsSeq = 0, buildingsFrame = null
 
-const buildings3dVisible = computed(() => mapSettings.value.buildings3d && view.value.z >= mb.BUILDING_MIN_Z)
+const vectorVisible = computed(() => view.value.z >= mv.VECTOR_MIN_Z)
+const hasVectorData = computed(() => mapDetailsRoads.value.length > 0 || mapDetailsWater.value.length > 0 || mapDetailsLanduse.value.length > 0)
+const buildings3dVisible = computed(() => mapSettings.value.buildings3d && view.value.z >= mv.VECTOR_MIN_Z)
 
-function scheduleMapDetails(delay = 280) {
+function scheduleMapDetails(delay = 220) {
   clearTimeout(detailsTimer)
   detailsTimer = setTimeout(askMapDetails, delay)
 }
@@ -1152,12 +1170,16 @@ function scheduleMapDetails(delay = 280) {
 function askMapDetails() {
   detailsTimer = null
   const v = view.value
-  const wantBld = mapSettings.value.buildings3d && v.z >= mb.BUILDING_MIN_Z
+  const wantVec = v.z >= mv.VECTOR_MIN_Z
+  const wantBld = mapSettings.value.buildings3d && v.z >= mv.VECTOR_MIN_Z
   const wantPoi = mapSettings.value.poiPins && v.z >= 12.5
   const wantCam = mapSettings.value.speedCameras && v.z >= 12.0
   const wantSh = v.z >= 9.0
-  if (!wantBld && !wantPoi && !wantCam && !wantSh) {
+  if (!wantVec && !wantBld && !wantPoi && !wantCam && !wantSh) {
     mapDetailsBuildings.value = []
+    mapDetailsRoads.value = []
+    mapDetailsWater.value = []
+    mapDetailsLanduse.value = []
     mapDetailsPois.value = []
     mapDetailsCameras.value = []
     mapDetailsShields.value = []
@@ -1168,7 +1190,7 @@ function askMapDetails() {
   const east = rawEast < west ? rawEast + 360 : rawEast
   const seq = ++detailsSeq
   clearTimeout(detailsPoll)
-  const optsLua = `{buildings=${wantBld},pois=${wantPoi},cameras=${wantCam},shields=${wantSh}}`
+  const optsLua = `{buildings=${wantBld},vector=${wantVec},pois=${wantPoi},cameras=${wantCam},shields=${wantSh}}`
   engineLua(`beamngEarth_settings and beamngEarth_settings.uiMapDetails and beamngEarth_settings.uiMapDetails(${south},${west},${north},${east},${v.z},${optsLua}) or nil`, r => {
     if (seq !== detailsSeq || !r || !r.id) return
     let tries = 0
@@ -1181,6 +1203,9 @@ function askMapDetails() {
           return
         }
         mapDetailsBuildings.value = toArray(res.buildings)
+        mapDetailsRoads.value = toArray(res.roads)
+        mapDetailsWater.value = toArray(res.water)
+        mapDetailsLanduse.value = toArray(res.landuse)
         mapDetailsPois.value = toArray(res.pois)
         mapDetailsCameras.value = toArray(res.cameras)
         mapDetailsShields.value = toArray(res.shields)
@@ -1190,24 +1215,48 @@ function askMapDetails() {
   })
 }
 
-function drawBuildings() {
+function drawVectorAndBuildings() {
   buildingsFrame = null
+  const vcv = vectorEl.value
+  if (vcv) {
+    const vctx = vcv.getContext("2d")
+    if (vctx) {
+      if (!vectorVisible.value) {
+        if (typeof vctx.setTransform === "function") vctx.setTransform(1, 0, 0, 1, 0, 0)
+        vctx.clearRect(0, 0, vcv.width, vcv.height)
+      } else {
+        mv.paintVectorMap(vctx, {
+          roads: mapDetailsRoads.value,
+          water: mapDetailsWater.value,
+          landuse: mapDetailsLanduse.value,
+        }, {
+          screen, z: view.value.z, theme: resolvedTheme.value, style: mapSettings.value.style,
+          width: w.value, height: h.value, dpr: dpr.value,
+        })
+      }
+    }
+  }
   const cv = buildingsEl.value
   if (!cv) return
   const ctx2d = cv.getContext("2d")
   if (!ctx2d) return
-  if (!buildings3dVisible.value) { ctx2d.clearRect(0, 0, w.value, h.value); return }
+  if (!buildings3dVisible.value) {
+    if (typeof ctx2d.setTransform === "function") ctx2d.setTransform(1, 0, 0, 1, 0, 0)
+    ctx2d.clearRect(0, 0, cv.width, cv.height)
+    return
+  }
   mb.paintBuildings3d(ctx2d, mapDetailsBuildings.value, {
     screen, z: view.value.z, theme: resolvedTheme.value, width: w.value, height: h.value,
+    dpr: dpr.value, footprintsMinZ: mv.VECTOR_MIN_Z,
   })
 }
 
 function queueBuildingsDraw() {
-  if (buildingsFrame === null) buildingsFrame = nextFrame(drawBuildings) || 1
+  if (buildingsFrame === null) buildingsFrame = nextFrame(drawVectorAndBuildings) || 1
 }
 
-watch([view, w, h], () => { scheduleMapDetails(280); nextTick(queueBuildingsDraw) })
-watch([mapDetailsBuildings, buildings3dVisible, resolvedTheme], () => nextTick(queueBuildingsDraw))
+watch([view, w, h, dpr], () => { scheduleMapDetails(220); nextTick(queueBuildingsDraw) })
+watch([mapDetailsBuildings, mapDetailsRoads, mapDetailsWater, mapDetailsLanduse, buildings3dVisible, vectorVisible, resolvedTheme, () => mapSettings.value.style], () => nextTick(queueBuildingsDraw))
 watch(() => [mapSettings.value.buildings3d, mapSettings.value.poiPins, mapSettings.value.speedCameras], () => scheduleMapDetails(40))
 onUnmounted(() => {
   detailsSeq++; clearTimeout(detailsTimer); clearTimeout(detailsPoll)
@@ -1736,10 +1785,10 @@ watch(cursor, () => { if (padMode.value && !padActive()) padMode.value = false }
 
 // ---- Cache view --------------------------------------------------------------------------
 const cacheEl = ref(null)
-const cacheOn = ref(stored("beamngEarth.map.cache", "0") === "1")
+const cacheOn = ref(stored("beamngEarth.map.cacheOverlay", "0") === "1")
 const storedCacheMode = stored("beamngEarth.map.cacheMode", "summary")
 const cacheMode = ref(mm.CACHE_MODES.includes(storedCacheMode) ? storedCacheMode : "summary")
-watch(cacheOn, on => store("beamngEarth.map.cache", on ? "1" : "0"), { flush: "sync" })
+watch(cacheOn, on => store("beamngEarth.map.cacheOverlay", on ? "1" : "0"), { flush: "sync" })
 watch(cacheMode, v => store("beamngEarth.map.cacheMode", v), { flush: "sync" })
 const cacheModeOptions = mm.CACHE_MODES.map(v => ({ label: mm.CACHE_MODE_NAMES[v], value: v }))
 const cacheSelectConfig = { value: o => o.value, label: o => o.label }
@@ -2899,7 +2948,7 @@ const fmtLatLon = mm.fmtLatLon
 .map-tile.tile-hybrid-dark { filter: brightness(0.84) contrast(1.06); }
 .map-tile.tile-labels-dark { filter: invert(1) hue-rotate(180deg) brightness(1.05); opacity: 0.92; }
 .map-tile.tile-labels-light { opacity: 0.95; }
-.buildings-canvas, .cache-canvas, .debug-canvas { position: absolute; inset: 0; pointer-events: none; }
+.vector-canvas, .buildings-canvas, .cache-canvas, .debug-canvas { position: absolute; inset: 0; pointer-events: none; }
 
 /* Vector SVG overlays */
 .map-grid { position: absolute; left: 0; top: 0; pointer-events: none; }
@@ -3179,7 +3228,7 @@ const fmtLatLon = mm.fmtLatLon
 
 /* Apple-Maps-Style Place Card (Bottom-Left) */
 .place-card {
-  position: absolute; left: 16px; bottom: calc(6.5vh + 42px); z-index: 12;
+  position: absolute; left: 16px; bottom: 48px; z-index: 12;
   width: min(350px, calc(100vw - 32px)); padding: 13px 14px;
 }
 .earth-map.embedded .place-card { bottom: 38px; }
@@ -3210,7 +3259,7 @@ const fmtLatLon = mm.fmtLatLon
 
 /* Bottom-Right Compact Control Dock & Settings Popover */
 .control-dock-wrap {
-  position: absolute; right: 16px; bottom: calc(6.5vh + 16px); z-index: 12;
+  position: absolute; right: 16px; bottom: 16px; z-index: 12;
   display: flex; align-items: flex-end; gap: 10px;
 }
 .earth-map.embedded .control-dock-wrap { bottom: 14px; }
@@ -3329,15 +3378,15 @@ const fmtLatLon = mm.fmtLatLon
 
 .fast-banner { position: absolute; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 14; display: flex; align-items: center; gap: 10px; padding: 8px 13px; font-size: 12.5px; }
 .fast-banner .area-bar { width: 150px; }
-.cache-legend, .debug-legend { position: absolute; left: 16px; bottom: calc(6.5vh + 42px); z-index: 10; padding: 9px 12px; font-size: 11.5px; }
+.cache-legend, .debug-legend { position: absolute; left: 16px; bottom: 48px; z-index: 10; padding: 9px 12px; font-size: 11.5px; }
 .cache-legend-title { font-weight: 800; margin-bottom: 4px; }
 .cache-legend-row { display: flex; align-items: center; gap: 6px; padding: 1px 0; }
 .cache-swatch { width: 11px; height: 11px; border-radius: 3px; border: 1px solid var(--glass-border); flex-shrink: 0; }
 .map-notice { position: absolute; left: 50%; top: 68px; transform: translateX(-50%); z-index: 12; padding: 7px 14px; font-size: 12.5px; border-color: rgba(239, 68, 68, 0.55); }
-.map-toast { position: absolute; left: 50%; bottom: calc(6.5vh + 44px); transform: translateX(-50%); z-index: 15; padding: 7px 14px; font-size: 12.5px; font-weight: 700; pointer-events: none; }
+.map-toast { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 15; padding: 7px 14px; font-size: 12.5px; font-weight: 700; pointer-events: none; }
 
 .map-bottom {
-  position: absolute; left: 16px; right: 72px; bottom: calc(6.5vh + 10px); z-index: 9;
+  position: absolute; left: 16px; right: 72px; bottom: 12px; z-index: 9;
   display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; pointer-events: none; font-size: 10.5px;
 }
 .earth-map.embedded .map-bottom { bottom: 8px; }

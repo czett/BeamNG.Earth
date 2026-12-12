@@ -19,7 +19,7 @@ M.geoMoved, M.geoFlushed = 0, 0
 local townsigns = require('beamngEarth/townsigns')      -- the town signs' faces (their groups come with the tiles)
 
 M.PER_FRAME = 250       -- items made or removed per frame at most
-M.ROWS_PER_FRAME = 12000 -- rows of changing tiles looked at per frame at most (Lua time: 30000 averaged 2.5 ms)
+M.ROWS_PER_FRAME = 12000 -- rows of changing tiles looked at per frame at most (wall-clock gated by FRAME_MS)
 M.BARRIER_FRAME_MS = 1.5
 M.BARRIER_PER_FRAME = 200
 M.HIGH_SPEED_MS = 28.0
@@ -139,17 +139,12 @@ M.SHAPE_ITEMS_PER_FRAME = 4000
 -- (2026-10-26, a Fells Point drive: 119 tree frames of 8 ms or more, 24.8 ms on average, two thirds of it
 -- making Forests). More while the world loads (core: the governor's loading mode, a teleport or the car standing), none
 -- in the governor's heavy frames.
-M.FRAME_MS = 4.0          -- (2.5 for an evening, 2026-10-29: no steadier game time, and the trees, poles and
-                          -- signs fell 2,000+ items behind at 70-120 mph, their collision late)
-M.LOADING_FRAME_MS = 12.0
--- A plain stop (the car under 1 m/s for 3 s, no cover): a backlog of tiles took 8-10 ms of tree passes every few seconds
--- at 12 ms (48 fps on a 7900 XTX); this middle budget instead, and FRAME_MS when the frame before ran past
--- STOP_SLOW_FRAME_MS (core.lua). The 12 ms stay for the real covers: a teleport, the level's start, the loading screen.
-M.STOP_FRAME_MS = 6.0
-M.STOP_SLOW_FRAME_MS = 16.0
--- ... and NEAR_URGENT_MS (0: off) in a pass whose nearest tile with work left is within NEAR_URGENT_M of the car (or
--- the camera): a warm 110 mph Manhattan drive had trees, lamps and furniture within 50 m of the car still waiting in
--- pending passes (keep-up measure 2026-11-13, tools/keepup.py)
+M.FRAME_MS = 2.5          -- per-frame Lua slice budget (<= 2-3 ms)
+M.LOADING_FRAME_MS = 10.0
+-- A plain stop (the car under 1 m/s for 3 s, no cover): keep frames smooth (60+ FPS).
+M.STOP_FRAME_MS = 3.0
+M.STOP_SLOW_FRAME_MS = 14.0
+-- ... and NEAR_URGENT_MS (0: off) in a pass whose nearest tile with work left is within NEAR_URGENT_M of the car
 M.NEAR_URGENT_MS = 8
 M.NEAR_URGENT_M = 150
 local CHECK_ROWS = 256
@@ -745,7 +740,7 @@ end
 M.MAX_MICRO_PROP_M = 420
 M.MAX_SKYLINE_M = 2500
 M.MICRO_GRID_M = 128
-M.MICRO_ACTIVATE_BUDGET_MS = 1.5
+M.MICRO_ACTIVATE_BUDGET_MS = 1.0
 
 M.MICRO_PROP_GROUPS = {
   fence = true, chainlink = true, sub_fence = true,
@@ -2845,6 +2840,7 @@ function M.update(anchorId, player, view, frameMs, fill, cover)
         end
       end
       t.shown = want
+      t.scanned = true
       if t.reach then         -- (REACH: what this pass measured from; all: every item within the radius, no heading)
         local far = math.sqrt((math.abs(player.x - t.cx) + (t.half or 128)) ^ 2
           + (math.abs(player.y - t.cy) + (t.half or 128)) ^ 2)
@@ -3014,7 +3010,7 @@ function M.status()
   local n, pending = #tileList, 0
   for li = 1, n do                       -- (a numeric loop: compiled; pairs runs in the interpreter)
     local t = tiles[tileList[li]]
-    if t.pending or t.shown == 0 then pending = pending + 1 end
+    if not t.drop and (t.pending or (not t.scanned and t.shown == 0)) then pending = pending + 1 end
   end
   return { tiles = n, items = M.itemCount(), pending = pending, made = M.made, removed = M.removed, errors = M.errors,
     geoMoved = M.geoMoved, geoFlushed = M.geoFlushed }   -- (geotiles: placed again at a rebase, made again)

@@ -51,14 +51,18 @@ function tracePoly(ctx, pts, ox, oy) {
   ctx.closePath()
 }
 
-// Render 2.5D/3D building footprints with subtle directional shadow, shaded walls, and roof tinting.
-export function paintBuildings3d(ctx, buildings, { screen, z, theme = "dark", width = 1280, height = 720 } = {}) {
+// Render 2D footprints (when `footprintsMinZ` <= z < 15.5) and 2.5D/3D building footprints with subtle shadow, walls, and roof tinting.
+export function paintBuildings3d(ctx, buildings, { screen, z, theme = "dark", width = 1280, height = 720, dpr = 1, footprintsMinZ = BUILDING_MIN_Z } = {}) {
   if (!ctx) return 0
-  ctx.clearRect(0, 0, width, height)
-  if (z < BUILDING_MIN_Z || !Array.isArray(buildings) || !buildings.length || typeof screen !== "function") return 0
+  if (typeof ctx.setTransform === "function") ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.clearRect(0, 0, Math.round(width * dpr), Math.round(height * dpr))
+  if (z < footprintsMinZ || !Array.isArray(buildings) || !buildings.length || typeof screen !== "function") return 0
 
   const pal = theme === "light" ? PALETTES.light : PALETTES.dark
-  const fade = Math.max(0, Math.min(1, (z - BUILDING_MIN_Z) / 0.6 + 0.25))
+  const extrude3d = z >= BUILDING_MIN_Z
+  const fade = extrude3d
+    ? Math.max(0, Math.min(1, (z - BUILDING_MIN_Z) / 0.6 + 0.25))
+    : Math.max(0.25, Math.min(0.85, (z - footprintsMinZ) / 1.5 + 0.35))
 
   // Project and cull to viewport with margin; sort south-to-north (larger screen y drawn last) for painter's order.
   const projected = []
@@ -85,8 +89,23 @@ export function paintBuildings3d(ctx, buildings, { screen, z, theme = "dark", wi
   projected.sort((a, b) => a.cy - b.cy)
 
   ctx.save()
+  if (dpr !== 1 && typeof ctx.scale === "function") ctx.scale(dpr, dpr)
   ctx.globalAlpha = fade
   ctx.lineJoin = "round"
+
+  if (!extrude3d) {
+    for (let i = 0; i < projected.length; i++) {
+      const item = projected[i]
+      tracePoly(ctx, item.pts, 0, 0)
+      ctx.fillStyle = roofColor(item.kind, pal)
+      ctx.fill()
+      ctx.strokeStyle = pal.stroke
+      ctx.lineWidth = 0.8
+      ctx.stroke()
+    }
+    ctx.restore()
+    return projected.length
+  }
 
   // Pass 1: subtle SE ground shadows
   ctx.fillStyle = pal.shadow

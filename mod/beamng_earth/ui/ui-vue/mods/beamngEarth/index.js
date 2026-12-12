@@ -147,6 +147,7 @@ function mapRoutes(EarthMap, EarthWelcome, EarthSettings, EarthMap3d) {
     name: "beamngEarthMap",
     component: EarthMap,
     meta: {
+      infoBar: { visible: false },
       luaRoute: {
         title: "BeamNG.Earth map",
         backTarget: "play",
@@ -159,6 +160,7 @@ function mapRoutes(EarthMap, EarthWelcome, EarthSettings, EarthMap3d) {
     name: "beamngEarthMap3d",
     component: EarthMap3d,
     meta: {
+      infoBar: { visible: false },
       luaRoute: {
         title: "BeamNG.Earth 3D map",
         backTarget: "play",

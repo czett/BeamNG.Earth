@@ -45,6 +45,11 @@ CLASS_KIT = {"motorway": "gate", "trunk": "gate", "primary": "gate", "secondary"
 CLASS_KIT_DEFAULT = "cross"
 BIG_ROADS = frozenset(("motorway", "trunk", "primary", "secondary", "tertiary"))
 NO_KIT = frozenset(("footway", "cycleway", "path", "pedestrian", "steps", "track", "bridleway", "corridor"))
+MOTOR_ROADS = frozenset((
+    "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "service",
+    "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link",
+))
+ACTIVE_RAIL_CLASSES = frozenset(("rail", "standard_gauge", "narrow_gauge"))
 BIG_TRACKS = 2          # a crossing of this many tracks or more has gates
 
 
@@ -166,26 +171,25 @@ def crossing_rows(box, rails, roads, ground, *, worn=None, usage=None, nodes=Non
     lines = [xy for _f, xy, _c in rails]
     rows, pending = [], []
     for (rfid, spec, line), crs in zip(roads, roadsmod._crossings_by(lines, [ln for _f, _s, ln in roads])):
-        if not crs or spec.cls in NO_KIT:
+        if not crs or str(getattr(spec, "cls", "") or "").lower() not in MOTOR_ROADS:
             continue
         line = np.asarray(line, np.float64)
         for cl in clusters(line, [(ri, pt) for ri, _arc, pt in crs]):
-            ris = {ri for _a, ri, _p in cl}
+            ris = {ri for _a, ri, _p in cl if rails[ri][2] in ACTIVE_RAIL_CLASSES and worn.get(fid_of[ri], 0) == 0}
+            if not ris:
+                continue
             ws = [worn.get(fid_of[ri], 0) for ri in ris]
-            if min(ws) >= 2:
-                continue                                # (abandoned: none)
+            if max(ws) >= 1:
+                continue                                # (disused/abandoned: none)
             first, last = cl[0], cl[-1]
             mid = (first[2] + last[2]) / 2
             if owns is not None and not owns(float(mid[0]), float(mid[1])):
                 continue
             main = any(usage.get(fid_of[ri]) == "main" for ri in ris)
-            osm = _strongest([osm_devices(t) for t in (nodes(p) for _a, _r, p in cl) if t is not None])                 if nodes is not None else None
+            osm = _strongest([osm_devices(t) for t in (nodes(p) for _a, _r, p in cl) if t is not None]) \
+                if nodes is not None else None
             kit = fra(mid, spec.cls) if fra is not None else None
-            if kit is None and osm is None and all(rails[ri][2] == "light_rail" for ri in ris):
-                continue                                # (a street's light rail: only where the data says it has devices)
             kit = decide(spec.cls, len(ris), main, osm, kit)
-            if min(ws) >= 1:
-                kit = "cross"                           # (a disused line keeps its crosses)
             group = KIT_GROUP[kit] + SUFFIX[style]
             if kit == "gate" and left_hand:
                 group += "_l"
@@ -197,6 +201,21 @@ def crossing_rows(box, rails, roads, ground, *, worn=None, usage=None, nodes=Non
                 pending.append([group, q, side, KIT_HEIGHT[kit]])
     if not pending:
         return rows
+    import furniture as furnituremod
+    cdata = furnituremod.prepare_carriageway_clearance(roads)
+    if cdata is not None:
+        cleared = []
+        for grp, q, side, h in pending:
+            adj = furnituremod.shift_or_drop_sign_xy(
+                float(q[0]), float(q[1]), cdata,
+                min_edge_clear_m=furnituremod.CARRIAGEWAY_SIGN_CLEAR_M,
+                target_clear_m=0.8,
+            )
+            if adj is not None:
+                cleared.append([grp, np.array([adj[0], adj[1]], dtype=np.float64), side, h])
+        pending = cleared
+        if not pending:
+            return rows
     z = np.asarray(ground(np.array([p[1] for p in pending])), np.float64).ravel()
     for (group, q, side, h), zz in zip(pending, z):
         rows.append([group, round(float(q[0]), 2), round(float(q[1]), 2), round(float(zz), 2),

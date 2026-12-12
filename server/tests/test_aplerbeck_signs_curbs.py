@@ -207,5 +207,40 @@ class TestAplerbeckCurbsAndWidths(unittest.TestCase):
         self.assertLessEqual(capped.street.left.width, 1.3)
 
 
+class TestCarriagewayClearanceAndRails(unittest.TestCase):
+    def test_sign_on_asphalt_is_shifted_perpendicular_or_dropped(self):
+        r1 = ("r1", _FakeSpec(cls="residential", width=6.0), np.array([[0.0, 0.0], [100.0, 0.0]], dtype=np.float64))
+        cdata = furniture.prepare_carriageway_clearance([r1])
+        # Point on asphalt centerline -> shifted outward past hw + 0.55 m
+        shifted = furniture.shift_or_drop_sign_xy(50.0, 1.0, cdata, min_edge_clear_m=0.55, target_clear_m=0.65)
+        self.assertIsNotNone(shifted)
+        self.assertGreaterEqual(abs(shifted[1]), 3.0 + 0.55)
+        # Trapped between two close parallel carriageways -> dropped (None)
+        r2 = ("r2", _FakeSpec(cls="residential", width=6.0), np.array([[0.0, 6.5], [100.0, 6.5]], dtype=np.float64))
+        cdata_tight = furniture.prepare_carriageway_clearance([r1, r2])
+        self.assertIsNone(furniture.shift_or_drop_sign_xy(50.0, 3.25, cdata_tight, min_edge_clear_m=0.55, max_shift_m=3.5))
+
+    def test_tram_and_footway_suppress_crossing_signals(self):
+        import railways
+        import rails
+        from test_roads import FRAME
+
+        # Street tram crossing residential road + footpath crossing active rail
+        f = features(
+            [[(-50, 100), (300, 100)], [(120, 0), (120, 250)], [(160, 0), (160, 250)], [(-50, 150), (300, 150)]],
+            ["tram", "residential", "footway", "standard_gauge"],
+            subtypes=["rail", "road", "road", "rail"],
+        )
+        rows = railways.crossing_props(FRAME, 0, 0, [f], lambda xy: np.zeros(len(xy)))
+        # Only active rail x residential crossing may spawn signals (no tram, no footway)
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(abs(r[2] - 150.0) < 15.0 for r in rows))
+        # Tram never produces sleepers or gravel ballast outside Sweden either
+        chunks = rails.tile_chunks(FRAME, 0, 0, [f], country="DE")
+        mats = {c["m"] for c in chunks}
+        self.assertNotIn(rails.SLEEPER["m"], mats)
+        self.assertNotIn(rails.BALLAST["m"], mats)
+
+
 if __name__ == "__main__":
     unittest.main()

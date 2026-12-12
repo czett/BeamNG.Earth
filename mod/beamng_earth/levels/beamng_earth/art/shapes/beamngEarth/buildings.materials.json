@@ -1110,32 +1110,5 @@
       {}
     ],
     "translucent": false
-  },
-  "bne_bld_de_trim": {
-    "name": "bne_bld_de_trim",
-    "mapTo": "bne_bld_de_trim",
-    "class": "Material",
-    "version": 1.5,
-    "persistentId": "e82a53d0-6f34-5b9e-9f64-3cab2e5f1a05",
-    "Stages": [
-      {
-        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/trims/bne_facade_trim_b.dds",
-        "normalMap": "/levels/beamng_earth/art/shapes/beamngEarth/trims/bne_facade_trim_n.dds",
-        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/trims/bne_facade_trim_r.dds",
-        "roughnessFactor": 1,
-        "metallicFactor": 0,
-        "baseColorFactor": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "vertColor": true
-      },
-      {},
-      {},
-      {}
-    ],
-    "translucent": false
   }
 }

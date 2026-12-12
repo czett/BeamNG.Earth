@@ -1339,14 +1339,18 @@ impl FarState {
         Ok(self.lock(py)?.shown_count(self.ga(), aid))
     }
 
-    /// status.backlog: desired tiles of the active anchor that are not shown yet (V1_4_SPEC §4).
+    /// status.backlog: desired tiles of the active anchor that are not shown (or failed) yet (V1_4_SPEC §4).
     fn backlog(&self, py: Python<'_>, aid: &Bound<'_, PyAny>) -> PyResult<usize> {
         if aid.is_none() {
             return Ok(0);
         }
         let aid = aid_of(aid)?;
         let st = self.lock(py)?;
-        Ok(st.desired.len() - st.shown_count(self.ga(), aid))
+        let shown = st.shown_count(self.ga(), aid);
+        let failed = st.desired.keys()
+            .filter(|k| !st.shown.contains_key(&st.ck(self.ga(), aid, k)) && st.failed.contains(*k))
+            .count();
+        Ok(st.desired.len().saturating_sub(shown + failed))
     }
 
     /// The desired keys whose tiles the mod shows or has been sent (pvs_reveal), in their order.

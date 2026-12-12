@@ -549,9 +549,13 @@ def plan_rail_and_landmarks(
                 tags = _parse_tags(tags_arr[i] if tags_arr is not None and i < len(tags_arr) else None)
                 rw_tag = tags.get("railway", "").lower()
 
-                is_rail = cls == "rail" or sub == "rail" or osm_rw == "rail" or rw_tag == "rail"
+                is_rail = (cls == "rail" or sub == "rail" or osm_rw == "rail" or rw_tag == "rail") and not (
+                    cls in ("tram", "light_rail", "subway", "disused", "abandoned", "razed", "construction")
+                    or osm_rw in ("tram", "light_rail", "subway", "disused", "abandoned", "razed", "construction", "proposed")
+                    or rw_tag in ("tram", "light_rail", "subway", "disused", "abandoned", "razed", "construction", "proposed")
+                )
                 if is_rail:
-                    if fid in seen_rails or _is_inactive(tags) or rw_tag in ("proposed", "construction", "abandoned", "disused"):
+                    if fid in seen_rails or _is_inactive(tags):
                         continue
                     seen_rails.add(fid)
                     el_val = osm_el or tags.get("electrified", "").lower()

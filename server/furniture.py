@@ -510,6 +510,186 @@ def _controlled_here(arms, signals=None):
 
 
 SIGN_CLEAR_M = 0.65         # m a junction sign stands clear of every carriageway's edge
+CARRIAGEWAY_SIGN_CLEAR_M = 0.55
+_NON_PAVED_SIGN_CLASSES = frozenset((
+    "footway", "cycleway", "path", "pedestrian", "steps", "bridleway", "corridor",
+))
+
+
+def prepare_carriageway_clearance(roads):
+    """Build `(segs, aprons)` for fast paved-carriageway + intersection-apron clearance checks.
+
+    `roads` accepts `(fid, spec, pts[, ...])` or `(hw, pts)`.
+    `segs`: `(a_xy (M,2), b_xy (M,2), ab_xy (M,2), l2 (M,), hw (M,))`
+    `aprons`: list of `(jx, jy, sx, sy, r_clear, p0x, p0y, p1x, p1y, ux0, uy0, ux1, uy1)` corner apron wedges.
+    """
+    segs_a, segs_b, segs_hw = [], [], []
+    endpoints = {}
+    for entry in roads or ():
+        if len(entry) == 2:
+            hw, pts = float(entry[0]), np.asarray(entry[1], dtype=np.float64)
+            cls, kind = "", "paved"
+        else:
+            _fid, sp, pts = entry[0], entry[1], np.asarray(entry[2], dtype=np.float64)
+            cls = str(getattr(sp, "cls", "") or "").lower()
+            kind = str(getattr(sp, "kind", "paved") or "paved").lower()
+            hw = float(getattr(sp, "width", 0.0) or 0.0) * 0.5
+        if hw <= 0.0 or len(pts) < 2 or cls in _NON_PAVED_SIGN_CLASSES or kind == "unpaved":
+            continue
+        xy = np.asarray(pts[:, :2], dtype=np.float64)
+        if not np.isfinite(xy).all():
+            continue
+        segs_a.append(xy[:-1])
+        segs_b.append(xy[1:])
+        segs_hw.append(np.full(len(xy) - 1, hw, dtype=np.float64))
+        for pt, nxt in ((xy[0], xy[1]), (xy[-1], xy[-2])):
+            d = nxt - pt
+            ln = float(math.hypot(float(d[0]), float(d[1])))
+            if ln > 1e-4:
+                key = (round(float(pt[0]), 1), round(float(pt[1]), 1))
+                endpoints.setdefault(key, []).append((np.array([float(d[0] / ln), float(d[1] / ln)], dtype=np.float64), hw, pt[:2]))
+
+    if not segs_a:
+        return None
+    a = np.ascontiguousarray(np.vstack(segs_a), dtype=np.float64)
+    b = np.ascontiguousarray(np.vstack(segs_b), dtype=np.float64)
+    ab = b - a
+    l2 = np.maximum((ab * ab).sum(1), 1e-12)
+    hw_arr = np.ascontiguousarray(np.concatenate(segs_hw), dtype=np.float64)
+
+    aprons = []
+    for _k, arms in endpoints.items():
+        if len(arms) < 2:
+            continue
+        jx, jy = float(arms[0][2][0]), float(arms[0][2][1])
+        ordered = sorted(arms, key=lambda it: math.atan2(float(it[0][1]), float(it[0][0])))
+        for idx in range(len(ordered)):
+            u0, hw0, _ = ordered[idx]
+            u1, hw1, _ = ordered[(idx + 1) % len(ordered)]
+            th0 = math.atan2(float(u0[1]), float(u0[0]))
+            th1 = math.atan2(float(u1[1]), float(u1[0]))
+            dth = (th1 - th0) % (2.0 * math.pi)
+            if dth < 0.25 or dth > math.pi - 0.12:
+                continue
+            cross = float(u0[0] * u1[1] - u0[1] * u1[0])
+            if abs(cross) < 1e-3:
+                continue
+            # Outward normals from axis0/axis1 into this corner wedge:
+            n0 = np.array([-u0[1], u0[0]], dtype=np.float64) if cross > 0 else np.array([u0[1], -u0[0]], dtype=np.float64)
+            n1 = np.array([u1[1], -u1[0]], dtype=np.float64) if cross > 0 else np.array([-u1[1], u1[0]], dtype=np.float64)
+            # Curb intersection C solves: C = J + hw0*n0 + s0*u0 = J + hw1*n1 + s1*u1
+            rhs = hw1 * n1 - hw0 * n0
+            det = float(u0[0] * (-u1[1]) - u0[1] * (-u1[0]))
+            if abs(det) < 1e-5:
+                continue
+            s0 = float((rhs[0] * (-u1[1]) - rhs[1] * (-u1[0])) / det)
+            s1 = float((u0[0] * rhs[1] - u0[1] * rhs[0]) / det)
+            if s0 < -1.0 or s1 < -1.0 or s0 > 24.0 or s1 > 24.0:
+                continue
+            r_f = min(3.5, max(1.5, 0.40 * (hw0 + hw1)))
+            tan_half = math.tan(0.5 * dth)
+            # Tangent points along u0 and u1 from C are dist_t = r_f / tan(dth/2) past C
+            dist_t = r_f / max(tan_half, 0.15)
+            p0 = np.array([jx, jy], dtype=np.float64) + hw0 * n0 + (s0 + dist_t) * u0
+            p1 = np.array([jx, jy], dtype=np.float64) + hw1 * n1 + (s1 + dist_t) * u1
+            # Sidewalk fillet center: r_f inward along n0 from p0
+            s_ctr = p0 + n0 * r_f
+            aprons.append((
+                jx, jy,
+                float(s_ctr[0]), float(s_ctr[1]), float(r_f),
+                float(p0[0]), float(p0[1]),
+                float(p1[0]), float(p1[1]),
+            ))
+    return (a, b, ab, l2, hw_arr), aprons
+
+
+def _nearest_edge_info(x, y, cdata):
+    """Return `(min_edge_clear_m, qx, qy, hw, ux, uy, inside_apron)` for `(x, y)`."""
+    (a, _b, ab, l2, hw_arr), aprons = cdata
+    px, py = float(x), float(y)
+    t = np.clip(((px - a[:, 0]) * ab[:, 0] + (py - a[:, 1]) * ab[:, 1]) / l2, 0.0, 1.0)
+    qx = a[:, 0] + t * ab[:, 0]
+    qy = a[:, 1] + t * ab[:, 1]
+    dx = px - qx
+    dy = py - qy
+    dist = np.hypot(dx, dy)
+    edge_clear = dist - hw_arr
+    k = int(np.argmin(edge_clear))
+    min_ec = float(edge_clear[k])
+    dk = float(dist[k])
+    if dk > 1e-5:
+        ux, uy = float(dx[k] / dk), float(dy[k] / dk)
+    else:
+        sl = float(math.hypot(float(ab[k, 0]), float(ab[k, 1]))) or 1.0
+        ux, uy = float(-ab[k, 1] / sl), float(ab[k, 0] / sl)
+    return min_ec, float(qx[k]), float(qy[k]), float(hw_arr[k]), ux, uy, _inside_apron(px, py, aprons, 0.0)
+
+
+def _inside_apron(px, py, aprons, buffer_m):
+    for jx, jy, sx, sy, r_f, p0x, p0y, p1x, p1y in aprons:
+        # Fast BBox/radial prune
+        max_r = math.hypot(sx - jx, sy - jy) + r_f + buffer_m + 1.0
+        if abs(px - jx) > max_r or abs(py - jy) > max_r:
+            continue
+        # Signed check: inside triangle (J, P0, P1) buffered slightly outward and outside sidewalk circle (sx, sy, r_f - buffer_m)
+        if math.hypot(px - sx, py - sy) < max(0.2, r_f - buffer_m):
+            continue
+        # Barycentric check on triangle J=(jx,jy), P0=(p0x,p0y), P1=(p1x,p1y)
+        v0x, v0y = p0x - jx, p0y - jy
+        v1x, v1y = p1x - jx, p1y - jy
+        v2x, v2y = px - jx, py - jy
+        den = v0x * v1y - v1x * v0y
+        if abs(den) < 1e-6:
+            continue
+        u = (v2x * v1y - v1x * v2y) / den
+        v = (v0x * v2y - v2x * v0y) / den
+        if u >= -0.02 and v >= -0.02 and (u + v) <= 1.02:
+            # Measure distance to chord P0-P1: if inside sidewalk-side of fillet circle center relative to J, wait:
+            # points beyond the fillet circle toward S are already pruned above when dist(P, S) < r_f - buffer_m.
+            return True
+    return False
+
+
+def shift_or_drop_sign_xy(x, y, roads_or_cdata, *, min_edge_clear_m=CARRIAGEWAY_SIGN_CLEAR_M,
+                          target_clear_m=SIGN_CLEAR_M, max_shift_m=4.5):
+    """Ensure `(x, y)` sits outside all paved carriageways and intersection aprons by at least `min_edge_clear_m`.
+
+    Returns `(nx, ny)` unchanged if clear, shifted outward perpendicular to the nearest carriageway edge outside
+    the curb/apron if within `max_shift_m`, or `None` if no clear verge exists.
+    """
+    cdata = roads_or_cdata if (
+        isinstance(roads_or_cdata, tuple) and len(roads_or_cdata) == 2 and isinstance(roads_or_cdata[0], tuple)
+    ) else prepare_carriageway_clearance(roads_or_cdata)
+    if cdata is None:
+        return float(x), float(y)
+    aprons = cdata[1]
+    min_ec, qx, qy, hw, ux, uy, _ = _nearest_edge_info(x, y, cdata)
+    if min_ec >= float(min_edge_clear_m) - 1e-6 and not _inside_apron(float(x), float(y), aprons, float(min_edge_clear_m)):
+        return float(x), float(y)
+
+    # Compute outward direction candidate(s) perpendicular to the nearest carriageway segment
+    px, py = float(x), float(y)
+    dirs = [(ux, uy)]
+    # When pivot lies almost on the centerline or near an apron, try both perpendicular normals away from (sx, sy)
+    if min_ec < 0.05:
+        dirs.append((-ux, -uy))
+
+    best = None
+    best_shift = float(max_shift_m) + 1.0
+    for dx, dy in dirs:
+        for extra in (0.0, 0.45, 0.95, 1.55, 2.25, 3.0):
+            cx = qx + dx * (hw + float(target_clear_m) + extra)
+            cy = qy + dy * (hw + float(target_clear_m) + extra)
+            sh = math.hypot(cx - px, cy - py)
+            if sh > float(max_shift_m):
+                continue
+            ec, *_ = _nearest_edge_info(cx, cy, cdata)
+            if ec >= float(min_edge_clear_m) - 1e-6 and not _inside_apron(cx, cy, aprons, float(min_edge_clear_m)):
+                if sh < best_shift:
+                    best_shift = sh
+                    best = (round(float(cx), 2), round(float(cy), 2))
+                break
+    return best
 
 
 def _off_carriageways(c, u, right, along, out, lines, group=G_SIGNAL, base_z=0.0, ground=None, clearance=None,
@@ -625,6 +805,7 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
     for fid, _sp, pts, _lon in roads:
         own_lines.setdefault(fid, []).append(pts)
     clearance = clearance if clearance is not None else RoadClearance(lines, decks, bounds=box)
+    cdata = prepare_carriageway_clearance(roads)
     paved = arm_lines = None
     german = de_on and de_ctx is not None
     if german:
@@ -704,7 +885,11 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
                 at = spot(arm, group, side, yaw, wide=wide)
             if at is None or not (x0 - 20 <= at[0] < x1 + 20 and y0 - 20 <= at[1] < y1 + 20):
                 continue
-            rows.append([group, *at, yaw, 1.0, B1_TOP if b1 else 9.4 if what == G_SIGNAL else 3.0, 0.0])
+            adj = shift_or_drop_sign_xy(at[0], at[1], cdata, min_edge_clear_m=CARRIAGEWAY_SIGN_CLEAR_M,
+                                        target_clear_m=SIGN_CLEAR_M)
+            if adj is None or not (x0 - 20 <= adj[0] < x1 + 20 and y0 - 20 <= adj[1] < y1 + 20):
+                continue
+            rows.append([group, adj[0], adj[1], at[2], yaw, 1.0, B1_TOP if b1 else 9.4 if what == G_SIGNAL else 3.0, 0.0])
     return rows
 
 
@@ -965,7 +1150,7 @@ class RoadClearance:
         beside an overhead arm), then the box's distance to it in the object's frame (earthfast.Clearance)."""
         shape = COLLISION_BOXES.get(row[0])
         if shape is None:
-            return True
+            shape = (2.5, ((-0.20, -0.20, -0.10, 0.20, 0.20, 2.50),))
         import roads
         headroom = roads.MIN_BRIDGE_HEADROOM_M + roads.BRIDGE_HEADROOM_MARGIN_M
         scale = max(0.3, min(2.5, float(row[6]) / shape[0]))  # trees.lua:M.pick (row[5] is unused)

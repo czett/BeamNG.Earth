@@ -1240,8 +1240,8 @@ end
 -- (onUpdate: the server's messages a frame, up to a budget; on M: core.lua is at Lua's 200-locals limit)
 -- In the loading cover coverMs a frame (and coverDecode times net's decode share): every message at once there made
 -- single 230-470 ms frames of tile imports at loads and teleports (Windows, game perf report 2026-11-12, #5).
-M._netq = { q = {}, head = 1, rq = {}, rhead = 1, urq = {}, uhead = 1, cost = {}, budgetMs = 4.0, busyMs = 12.0, busyN = 24, drainDiv = 16,
-  coverMs = 30.0, coverDecode = 4,
+M._netq = { q = {}, head = 1, rq = {}, rhead = 1, urq = {}, uhead = 1, cost = {}, budgetMs = 2.0, busyMs = 4.5, busyN = 24, drainDiv = 24,
+  coverMs = 24.0, coverDecode = 4,
   qShare = 0.35,        -- share of the per-frame budget reserved for the general queue (veg_tile, navgraph, far buildings)
   -- navgraph: the AI graph is one message that must not wait behind a saturated tile queue
   roadPrio = { roads_tile = true, roads_scenery = true, roads_skin = true, roads_exact = true, roads_drop = true, navgraph = true },
@@ -1289,7 +1289,7 @@ end
 -- ON = false: the 3 s alone (the old rule). (st.loadingUntil keeps its meaning for the status / telemetry lines.)
 -- GOV (2026-11-13): the governor's cover budget, frame caps, lanes and the trees within the frame cap (governor.lua
 -- FRAME CAP; false: the 8 ms loading budget in the cover, as before). TREES_MIN_MS: the trees' least time a frame then.
-M._cover = { ON = true, MAX_S = 25, STILL_MPH = 5, GOV = true, TREES_MIN_MS = 2.0 }
+M._cover = { ON = true, MAX_S = 25, STILL_MPH = 5, GOV = true, TREES_MIN_MS = 1.0 }
 function M._loadCover()
   if st.placeFrames ~= nil or st.clock < st.loadingUntil then return true end
   local c, at = M._cover, st.teleportAt
@@ -1854,6 +1854,9 @@ local function onMessage(msg)
       M._mapDetailsResults = M._mapDetailsResults or {}
       M._mapDetailsResults[msg.id] = {
         buildings = msg.buildings or {},
+        roads = msg.roads or {},
+        water = msg.water or {},
+        landuse = msg.landuse or {},
         pois = msg.pois or {},
         cameras = msg.cameras or {},
         shields = msg.shields or {},
@@ -3725,7 +3728,10 @@ local function onUpdate(dtReal, dtSim)
       if cover then treeMs = trees.LOADING_FRAME_MS
       elseif gov.loading and not (gov.w1 and gov.w1 > trees.STOP_SLOW_FRAME_MS) then treeMs = trees.STOP_FRAME_MS end
       if gov.blocked or gov:isHeavyFrame() then treeMs = 0 end
-      if treeMs > 0 and M._cover.GOV then treeMs = math.min(treeMs, math.max(M._cover.TREES_MIN_MS, gov:roomLeft())) end
+      if treeMs > 0 and M._cover.GOV then
+        local floorMs = cover and M._cover.TREES_MIN_MS or 0.5
+        treeMs = math.min(treeMs, math.max(floorMs, gov:roomLeft()))
+      end
       local tt0 = hitchClock()
       trees.update(st.anchorId, st.player, M.viewAway(), treeMs, cover or (not gov.farCap and gov.loading), cover)
       gov:noteOther(hitchClock() - tt0)
@@ -4455,6 +4461,7 @@ function M.requestMapDetails(id, s, w, n, e, z, opts)
     e = e,
     z = z,
     buildings = opts.buildings ~= false,
+    vector = opts.vector == true,
     pois = opts.pois ~= false,
     cameras = opts.cameras ~= false,
     shields = opts.shields ~= false,

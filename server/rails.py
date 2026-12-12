@@ -161,6 +161,12 @@ def tram_lines(frame, tx, ty, cells):
     return out
 
 
+_INACTIVE_RAIL_OSM = frozenset((
+    "disused", "abandoned", "razed", "dismantled", "construction", "proposed",
+    "planned", "subway", "monorail", "funicular", "miniature", "platform",
+))
+
+
 def tile_chunks(frame, tx, ty, cells, country=None, urban_fn=None, records=None):
     """The track chunks of road tile (tx, ty) (anchor frame): ballast, sleepers, then the rails (material order: the
     road mesh draws them in that order). cells: the roads Features of the cells touching the tile. Sweden (country),
@@ -180,6 +186,8 @@ def tile_chunks(frame, tx, ty, cells, country=None, urban_fn=None, records=None)
         if feats is None or len(feats) == 0 or "subtype" not in feats.attrs:
             continue
         sub, cls = feats.attrs["subtype"], feats.attrs["class"]
+        osm_rw_col = feats.attrs.get("osm_railway")
+        _p, _b, wear_col = railways._drawn_cols(feats)
         fb = roads._feature_boxes(feats)        # (lon0, lat0, lon1, lat1) per feature
         far = (fb[:, 2] < llb[0]) | (fb[:, 0] > llb[2]) | (fb[:, 3] < llb[1]) | (fb[:, 1] > llb[3])
         specs = None
@@ -187,14 +195,21 @@ def tile_chunks(frame, tx, ty, cells, country=None, urban_fn=None, records=None)
             fid = str(feats.ids[i])
             if fid in seen:
                 continue
-            # the lines railways.py builds as a 3D track (mpsteppe's PR #287; railways.drawn, worn ones too): only where
+            # the lines railways.py builds as a 3D track (mpsteppe's PR #287; railways.drawn): only where
             # they cross a carriageway (its street track across the road, which railways.py leaves to the road),
-            # nothing on open ground
-            got = railways.drawn(feats, i) if str(sub[i]) == "rail" else None
+            # nothing on open ground; inactive/disused/abandoned tracks and heavy tram sleepers are suppressed
+            is_rail_sub = str(sub[i]) == "rail"
+            if is_rail_sub:
+                if wear_col[i] != 0:
+                    continue
+                if osm_rw_col is not None and str(osm_rw_col[i] or "").strip().lower() in _INACTIVE_RAIL_OSM:
+                    continue
+            got = railways.drawn(feats, i) if is_rail_sub else None
             meshed = got is not None
-            if str(sub[i]) == "rail" and not meshed and str(cls[i]) != "tram":
+            r_cls_s = str(cls[i]).strip().lower() if cls[i] is not None else ""
+            if is_rail_sub and not meshed and r_cls_s not in ("tram", "light_rail"):
                 continue
-            kind = KINDS.get(got[0] if meshed else str(cls[i])) if str(sub[i]) == "rail" else None
+            kind = KINDS.get(got[0] if meshed else r_cls_s) if is_rail_sub else None
             if str(sub[i]) == "road":
                 if specs is None:
                     specs = roads.road_specs(feats, urban_fn if sweden else None)
@@ -213,8 +228,7 @@ def tile_chunks(frame, tx, ty, cells, country=None, urban_fn=None, records=None)
                 if kind is None:
                     carriageways[(fid, k)] = (xy, specs[i].width / 2)
                     road_classes[(fid, k)] = str(cls[i]).removesuffix("_link")
-                    if sweden and specs[i].urban:
-                        town_ways[(fid, k)] = carriageways[(fid, k)]
+                    town_ways[(fid, k)] = carriageways[(fid, k)]
                 else:
                     tracks.append((kind, xy, meshed, got[1] if meshed else 0,
                                    meshed and got[1] and railways.RAIL_LIFECYCLE and railways.heritage(feats, i)))
@@ -257,7 +271,7 @@ def tile_chunks(frame, tx, ty, cells, country=None, urban_fn=None, records=None)
         full = roads.densify(xy, SAMPLE_M)
         s = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(full, axis=0).T))]
         gap = (lambda q, e=eligible: no_sleeper(q, e)) if kind == "tram" else (lambda q, e=eligible: on_road(q, e))
-        for a, b in (() if meshed else _sleepers(full, s, step, sl, box, gap)):
+        for a, b in (() if (meshed or kind == "tram") else _sleepers(full, s, step, sl, box, gap)):
             sleepers.append(_chunk(SLEEPER, sw, (a, b)))
         for piece in roads.clip_polyline(full, box[0] - MARGIN_M, box[1] - MARGIN_M, box[2] + MARGIN_M,
                                          box[3] + MARGIN_M):
@@ -282,17 +296,17 @@ def tile_chunks(frame, tx, ty, cells, country=None, urban_fn=None, records=None)
                     continue
                 if meshed:
                     continue
-                for c, d, paved in (_runs(in_street(run)) if kind == "tram" else [(0, len(run) - 1, False)]):
-                    part = run[c:d + 1]
-                    if len(part) < 2:
-                        continue
-                    if paved:
+                if kind == "tram":
+                    for c, d, paved in _runs(in_street(run)):
+                        part = run[c:d + 1]
+                        if len(part) < 2 or not paved:
+                            continue
                         ballast.append(_chunk(EMBEDDED, EMBEDDED["w"], part))
                         rails.append(_chunk(STREET_TRACK, STREET_TRACK["w"], part))
-                        continue
-                    ballast.append(_chunk(BALLAST, bw, part))
-                    for side in (off, -off):
-                        rails.append(_chunk(RAIL, HEAD_M, roads.offset_polyline(part, side)))
+                    continue
+                ballast.append(_chunk(BALLAST, bw, run))
+                for side in (off, -off):
+                    rails.append(_chunk(RAIL, HEAD_M, roads.offset_polyline(run, side)))
     if fit:
         crossing_decks(records, box, sleepers, rails)
     return ballast + sleepers + rails

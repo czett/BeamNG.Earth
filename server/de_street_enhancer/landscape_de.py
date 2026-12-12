@@ -71,6 +71,15 @@ _ROAD_HALF_DEFAULT_M = {
     "living_street": 3.0,
 }
 _SKIP_ROAD_CLASSES = frozenset(("footway", "cycleway", "path", "pedestrian", "steps", "track", "bridleway", "corridor"))
+_MOTOR_ROAD_CLASSES = frozenset((
+    "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "service",
+    "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link",
+))
+_EXCLUDED_RAIL_VALUES = frozenset((
+    "tram", "light_rail", "subway", "disused", "abandoned", "razed", "dismantled",
+    "construction", "proposed", "planned", "monorail", "funicular", "miniature", "platform",
+))
+_ACTIVE_RAIL_CLS = frozenset(("", "rail", "standard_gauge", "narrow_gauge", "preserved"))
 _FLASH_ROAD_CLASSES = frozenset(("trunk", "primary", "secondary", "tertiary"))
 _EXISTING_XING_PREFIXES = ("rrcross", "rrflash", "rrgate")
 
@@ -784,6 +793,7 @@ def plan_de_stvo201(
     ]
 
     rail_lines: list[tuple[str, np.ndarray]] = []
+    excluded_rail_lines: list[np.ndarray] = []
     seen_rail: set[str] = set()
     node_crossings: list[tuple[np.ndarray, dict]] = []
 
@@ -808,19 +818,40 @@ def plan_de_stvo201(
             if feats is None or not hasattr(feats, "kind") or len(feats) == 0:
                 continue
             for _lon, _lat, rtags in feats.__dict__.get("_rail_nodes", ()):
-                if str(rtags.get("railway", "")).strip().lower() == "level_crossing":
+                r_rw = str(rtags.get("railway", "")).strip().lower()
+                if r_rw == "level_crossing" and str(rtags.get("tram", "")).lower() not in ("yes", "only") \
+                        and str(rtags.get("light_rail", "")).lower() not in ("yes", "only"):
                     e, n, _ = frame.geodetic_to_enu(float(_lat), float(_lon), 0.0)
                     node_crossings.append((np.array([float(e), float(n)], dtype=np.float64), dict(rtags)))
             rids = getattr(feats, "ids", None)
+            osm_rw_col = feats.attrs.get("osm_railway") if hasattr(feats, "attrs") else None
+            flags_tbl = getattr(feats, "rules", {}).get("flags") if hasattr(feats, "rules") else None
+            inactive_flag_fids = set()
+            if flags_tbl is not None and getattr(flags_tbl, "feature", None) is not None:
+                for fi, fv in zip(flags_tbl.feature, flags_tbl.value):
+                    fvs = str(fv or "")
+                    if "is_disused" in fvs or "is_abandoned" in fvs or "is_under_construction" in fvs:
+                        inactive_flag_fids.add(int(fi))
             for i in range(len(feats)):
-                if int(feats.kind[i]) != mapgeom.LINE:
+                if int(feats.kind[i]) != mapgeom.LINE or i in inactive_flag_fids:
                     continue
                 sub = _attr_str(feats, "subtype", i)
                 cls = _attr_str(feats, "class", i)
+                osm_rw = str(osm_rw_col[i] or "").strip().lower() if osm_rw_col is not None and i < len(osm_rw_col) else ""
                 tags_arr = feats.attrs.get("tags") if hasattr(feats, "attrs") else None
                 tags = _parse_tags(tags_arr[i] if tags_arr is not None and i < len(tags_arr) else None)
-                is_rail = sub == "rail" or bool(tags.get("railway") and tags.get("railway") not in ("abandoned", "razed", "proposed"))
-                if not is_rail or cls in ("tram", "subway"):
+                rw_tag = str(tags.get("railway", "")).strip().lower()
+                if cls in _EXCLUDED_RAIL_VALUES or osm_rw in _EXCLUDED_RAIL_VALUES or rw_tag in _EXCLUDED_RAIL_VALUES \
+                        or any(str(tags.get(k, "")).strip().lower() in ("yes", "true", "1")
+                               for k in ("disused", "abandoned", "razed", "construction")):
+                    for part in feats.parts(i):
+                        for ring in part:
+                            xy = _to_enu_xy(feats, frame, ring)
+                            if xy is not None and len(xy) >= 2:
+                                excluded_rail_lines.append(xy)
+                    continue
+                is_rail = (sub == "rail" and cls in _ACTIVE_RAIL_CLS) or rw_tag in ("rail", "narrow_gauge", "preserved") or osm_rw in ("rail", "narrow_gauge", "preserved")
+                if not is_rail:
                     continue
                 if str(tags.get("bridge", "no")).lower() not in ("", "no", "false", "0"):
                     continue
@@ -836,14 +867,41 @@ def plan_de_stvo201(
                         if xy is not None and len(xy) >= 2:
                             rail_lines.append((fid, xy))
 
+    # Only motor-vehicle roads may host level-crossing signals; and node crossings must not sit on excluded tram/disused tracks.
+    motor_bands = [b for b in ground_bands if str(b[1]).lower() in _MOTOR_ROAD_CLASSES]
+    if not motor_bands:
+        return []
+
+    def _near_lines(pt: np.ndarray, line_list: list[np.ndarray], max_m: float = 15.0) -> bool:
+        if not line_list:
+            return False
+        px, py = float(pt[0]), float(pt[1])
+        for rln in line_list:
+            a, b = rln[:-1], rln[1:]
+            ab = b - a
+            l2 = np.maximum((ab * ab).sum(1), 1e-12)
+            t = np.clip(((px - a[:, 0]) * ab[:, 0] + (py - a[:, 1]) * ab[:, 1]) / l2, 0.0, 1.0)
+            q = a + t[:, None] * ab
+            if float(np.min(np.hypot(px - q[:, 0], py - q[:, 1]))) <= max_m:
+                return True
+        return False
+
+    active_r_list = [rln for _fid, rln in rail_lines]
+
     # Deduplicate explicit level_crossing nodes within 15 m, then supplement with geometric rail-road intersections.
     crossings: list[tuple[np.ndarray, dict, np.ndarray | None]] = []
     for pt, tags in node_crossings:
+        if str(tags.get("tram", "")).lower() in ("yes", "only") or str(tags.get("light_rail", "")).lower() in ("yes", "only"):
+            continue
+        if _near_lines(pt, excluded_rail_lines, 18.0) and not _near_lines(pt, active_r_list, 18.0):
+            continue
+        if active_r_list and not _near_lines(pt, active_r_list, 18.0):
+            continue
         if any(math.hypot(float(pt[0] - cp[0][0]), float(pt[1] - cp[0][1])) < 15.0 for cp in crossings):
             continue
         crossings.append((pt, tags, None))
 
-    for _fid, r_cls, _hw, _ow, _ds, r_xy, _a, _ab, _l2 in ground_bands:
+    for _fid, _r_cls, _hw, _ow, _ds, r_xy, _a, _ab, _l2 in motor_bands:
         for _rfid, rail_xy in rail_lines:
             for ri in range(len(r_xy) - 1):
                 for ti in range(len(rail_xy) - 1):
@@ -863,9 +921,9 @@ def plan_de_stvo201(
         if existing_xy and any(math.hypot(px - ex, py - ey) < 25.0 for ex, ey in existing_xy):
             continue
 
-        # Nearest drivable road to the crossing point.
+        # Nearest drivable motor road to the crossing point.
         best_road = None
-        for _fid, cls, hw, oneway, dir_s, r_xy, a, ab, l2 in ground_bands:
+        for _fid, cls, hw, oneway, dir_s, r_xy, a, ab, l2 in motor_bands:
             t = np.clip(((px - a[:, 0]) * ab[:, 0] + (py - a[:, 1]) * ab[:, 1]) / l2, 0.0, 1.0)
             q = a + t[:, None] * ab
             dist = np.hypot(px - q[:, 0], py - q[:, 1])
@@ -906,16 +964,40 @@ def plan_de_stvo201(
             a_dir = -r_tan * sgn
             side = np.array([a_dir[1], -a_dir[0]], dtype=np.float64)
             yaw = _yaw_deg(float(side[0]), float(side[1]))
+            yc, ys = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+
+            def _add_pole(grp: str, xq: float, yq: float, h_m: float):
+                if not roadsmod.box_owns(box, xq, yq):
+                    return
+                for p_grp, px0, py0, pyaw0, _ in pending:
+                    if p_grp == grp and math.hypot(xq - px0, yq - py0) < 15.0:
+                        if yc * math.cos(math.radians(pyaw0)) + ys * math.sin(math.radians(pyaw0)) > 0.25:
+                            return
+                pending.append((grp, xq, yq, yaw, h_m))
+
             q_cross = pt - a_dir * (STVO201_CROSS_BEFORE_M / sin_a) + side * (hw + STVO201_LATERAL_M)
-            if roadsmod.box_owns(box, float(q_cross[0]), float(q_cross[1])):
-                pending.append((STVO201_CROSS_GROUP, float(q_cross[0]), float(q_cross[1]), yaw, STVO201_CROSS_HEIGHT_M))
+            _add_pole(STVO201_CROSS_GROUP, float(q_cross[0]), float(q_cross[1]), STVO201_CROSS_HEIGHT_M)
             if has_flash:
                 q_flash = pt - a_dir * (STVO201_FLASH_BEFORE_M / sin_a) + side * (hw + STVO201_LATERAL_M)
-                if roadsmod.box_owns(box, float(q_flash[0]), float(q_flash[1])):
-                    pending.append((STVO201_FLASH_GROUP, float(q_flash[0]), float(q_flash[1]), yaw, STVO201_FLASH_HEIGHT_M))
+                _add_pole(STVO201_FLASH_GROUP, float(q_flash[0]), float(q_flash[1]), STVO201_FLASH_HEIGHT_M)
 
     if not pending:
         return []
+    import furniture as furnituremod
+    cdata = furnituremod.prepare_carriageway_clearance([(b[2], b[5]) for b in ground_bands])
+    if cdata is not None:
+        cleared = []
+        for grp, px, py, yaw, h_m in pending:
+            adj = furnituremod.shift_or_drop_sign_xy(
+                px, py, cdata,
+                min_edge_clear_m=furnituremod.CARRIAGEWAY_SIGN_CLEAR_M,
+                target_clear_m=0.8,
+            )
+            if adj is not None:
+                cleared.append((grp, adj[0], adj[1], yaw, h_m))
+        pending = cleared
+        if not pending:
+            return []
     xs = np.array([p[1] for p in pending], dtype=np.float64)
     ys = np.array([p[2] for p in pending], dtype=np.float64)
     in_de = _de_mask(frame, xs, ys, country_at)

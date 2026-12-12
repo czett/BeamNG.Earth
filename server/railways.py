@@ -33,7 +33,7 @@ import roads
 # such ways not flagged abandoned or disused, in 3000 cached cells, 2026-10-27; the rest 2 trams and a miniature
 # line): Los Angeles' planned Link Union Station tracks lay across US-101 on the ground and the freeway was dipped
 # under a planned high-speed line's 2.6 km "viaduct", a 38 % step at Union Station
-DRAWN = {"standard_gauge", "narrow_gauge", "light_rail"}
+DRAWN = {"standard_gauge", "narrow_gauge"}
 GAUGE_M = 1.435             # standard gauge between the rails' inner faces ...
 FI_GAUGE_M = 1.524          # ... the Finnish (Russian) broad gauge in the Finnish fork
 NARROW_GAUGE_M = 1.0
@@ -1799,25 +1799,73 @@ def _mixed(ground, far_ground, box):
 CROSSING_KIT = {"motorway": "gate", "trunk": "gate", "primary": "gate", "secondary": "gate", "tertiary": "flash"}
 CROSSING_KIT_DEFAULT = "cross"
 CROSSING_NO_KIT = {"footway", "cycleway", "path", "pedestrian", "steps", "track", "bridleway", "corridor"}
+CROSSING_MOTOR_CLASSES = frozenset((
+    "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "service",
+    "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link",
+))
+CROSSING_RAIL_CLASSES = frozenset(("rail", "standard_gauge", "narrow_gauge"))
+CROSSING_DEDUPE_M = 15.0
 CROSSING_SIGN_OFF_M = 1.2       # m from the carriageway's edge to the post
 CROSSING_SIGN_BEFORE_M = 2.5    # m before the track's ballast (along the road)
 CROSSING_HEIGHT = {"cross": 3.263, "flash": 4.7, "gate": 8.25}
 AMERICAS_LON = -30.0            # west of this the crossbuck (the Americas), else the St Andrew's cross
-# light rail mostly runs in the street (a German Stadtbahn's tracks down Bielefeld's Schildescher Strasse had crosses
-# at every side street, 2026-10-27): its crossings have devices only where the FRA's inventory or OSM's tags say
-CROSSING_DATA_ONLY = {"light_rail"}
+# light rail / trams never receive heavy railway crossing signals
+CROSSING_DATA_ONLY = set()
+
+
+def _dedupe_crossing_poles(rows, min_dist_m=CROSSING_DEDUPE_M):
+    """Drop duplicate/overlapping level-crossing signal poles within `min_dist_m` facing the same approach."""
+    out = []
+    min_d2 = float(min_dist_m) ** 2
+    for row in rows:
+        rx, ry, ryaw = float(row[1]), float(row[2]), float(row[4])
+        rc = math.cos(math.radians(ryaw))
+        rs = math.sin(math.radians(ryaw))
+        dup = False
+        for keep in out:
+            dx, dy = rx - float(keep[1]), ry - float(keep[2])
+            if dx * dx + dy * dy < min_d2:
+                kyaw = float(keep[4])
+                if rc * math.cos(math.radians(kyaw)) + rs * math.sin(math.radians(kyaw)) > 0.25:
+                    dup = True
+                    break
+        if not dup:
+            out.append(row)
+    return out
+
+
+def _clear_crossing_poles(rows, roads):
+    if not rows or not roads:
+        return rows
+    import furniture as furnituremod
+    cdata = furnituremod.prepare_carriageway_clearance(roads)
+    if cdata is None:
+        return rows
+    out = []
+    for row in rows:
+        adj = furnituremod.shift_or_drop_sign_xy(
+            float(row[1]), float(row[2]), cdata,
+            min_edge_clear_m=furnituremod.CARRIAGEWAY_SIGN_CLEAR_M,
+            target_clear_m=0.8,
+        )
+        if adj is None:
+            continue
+        r = list(row)
+        r[1], r[2] = adj[0], adj[1]
+        out.append(r)
+    return out
 
 
 def crossing_props(frame, tx, ty, cells, ground, left_hand=False, kits=None, country=None):
     """Prop rows ([group, x, y, z, yaw, scale, height, 0]) of the level crossings in road tile (tx, ty): where a drawn
-    line's ground part crosses a road's (cells: the road layers around the tile; ground(xy (n, 2)) -> z). kits: an
-    optional fn(xy (2,), road class) -> "gate" / "flash" / "cross" / None from crossing data (the FRA's inventory in
-    the US), else CROSSING_KIT by the road's class. Each crossing is the tile's that holds its point."""
+    line's ground part crosses a drivable motor road (cells: the road layers around the tile; ground(xy (n, 2)) -> z).
+    Each crossing is the tile's that holds its point."""
     import roads as roadsmod
     box = roadsmod.tile_bbox(tx, ty)
     reach = 60.0
     worn = {}
-    rails = [(fid, xy, c) for fid, c, kind, xy in parts(frame, cells, box, reach=reach, worn=worn) if kind == "ground"]
+    rails = [(fid, xy, c) for fid, c, kind, xy in parts(frame, cells, box, reach=reach, worn=worn)
+             if kind == "ground" and c in CROSSING_RAIL_CLASSES and worn.get(fid, 0) == 0]
     if not rails:
         return []
     near = (box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach)
@@ -1829,24 +1877,25 @@ def crossing_props(frame, tx, ty, cells, ground, left_hand=False, kits=None, cou
         fb = feats.boxes(frame)
         for i, sp in enumerate(specs):
             fid = str(feats.ids[i])
-            if sp is None or fid in seen or sp.cls in CROSSING_NO_KIT or not _box_hit(fb[i], near):
+            r_cls = str(getattr(sp, "cls", "") or "").lower() if sp is not None else ""
+            if sp is None or fid in seen or r_cls not in CROSSING_MOTOR_CLASSES or not _box_hit(fb[i], near):
                 continue
             seen.add(fid)
             for ring in roadsmod.ground_parts(feats, i):
                 e, n = mapgeom.enu_xy(feats, frame, ring)
                 if len(e) >= 2:
                     roads.append((fid, sp, np.c_[e, n]))
-    roads += _node_ways(frame, cells, near, roads)
     if not roads:
         return []
     americas = float(frame.lon0 if hasattr(frame, "lon0") else 0.0) < AMERICAS_LON
     if railxing.ENABLED:        # (a crossing of several tracks is one: railxing.py, BNE_RAIL_XING)
         usage = {str(f.ids[i]): str(u) for f in cells if f is not None and len(f)
                  for u, i in ((f.attrs.get("osm_usage", [None] * len(f))[i], i) for i in range(len(f))) if u}
-        return railxing.crossing_rows(box, rails, roads, ground, worn=worn, usage=usage,
+        rows = railxing.crossing_rows(box, rails, roads, ground, worn=worn, usage=usage,
                                       nodes=railxing.node_lookup(frame, cells), fra=kits, country=country,
                                       lon=float(frame.lon0 if hasattr(frame, "lon0") else 0.0), left_hand=left_hand,
                                       owns=lambda x, y: roadsmod.box_owns(box, x, y))
+        return _clear_crossing_poles(_dedupe_crossing_poles(rows), roads)
     osm_kit = _osm_kits(frame, cells)
     rows, done, street = [], set(), {}
     for (rfid, sp, line), crs in zip(roads, roadsmod._crossings_by([xy for _f, xy, _c in rails],
@@ -1858,7 +1907,7 @@ def crossing_props(frame, tx, ty, cells, ground, left_hand=False, kits=None, cou
             lfid, rxy, rcls = rails[ri]
             w = worn.get(lfid, 0)
             key = (rfid, lfid, round(float(pt[0]), 1), round(float(pt[1]), 1))
-            if w >= 2 or key in done:
+            if w != 0 or key in done:
                 continue
             done.add(key)
             if w and _street_crossing(rxy, pt, street, ri, roads):
@@ -1866,12 +1915,10 @@ def crossing_props(frame, tx, ty, cells, ground, left_hand=False, kits=None, cou
             kit = kits(pt, sp.cls) if kits is not None else None
             kit = kit or osm_kit(pt)
             if kit is None and rcls in CROSSING_DATA_ONLY:
-                continue                # (a tram-like line in the street: only where the data says it has devices)
+                continue
             kit = kit or CROSSING_KIT.get(sp.cls, CROSSING_KIT_DEFAULT)
-            if w:
-                kit = "cross"
             rows += _crossing_rows(pt, line, rxy, sp, kit, americas, left_hand, ground)
-    return rows
+    return _clear_crossing_poles(_dedupe_crossing_poles(rows), roads)
 
 
 # A worn line's crossing where its track runs down a street (street_along: STREET_INSET_M inside a carriageway for

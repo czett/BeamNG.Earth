@@ -46,6 +46,7 @@ _SWATCH_COORDS = {
 
 ROAD_CLEAR_M = 0.45
 BUS_OUTER_CLEAR_M = 0.50
+BOLLARD_ROAD_CLEAR_M = 0.55
 TRAM_CLEAR_M = 2.20
 MIN_ISLAND_WIDTH_M = 3.00
 BOLLARD_KERB_CLEAR_M = 0.35
@@ -748,8 +749,14 @@ def plan_de_street_furniture(
             return False
         if any(math.hypot(bx - bx2, by - by2) < 0.75 for bx2, by2 in ((float(p[0]), float(p[1])) for p in bollard_raw)):
             return False
-        if not _is_safe_footprint(b_pt, ax_default, ay_default, 0.08, 0.08, all_road_bands, tram_lines, rings_arr, extra_clear_m=ROAD_CLEAR_M):
+        if not _is_safe_footprint(b_pt, ax_default, ay_default, 0.08, 0.08, all_road_bands, tram_lines, rings_arr, extra_clear_m=BOLLARD_ROAD_CLEAR_M):
             return False
+        if all_road_bands:
+            cdata = furniture.prepare_carriageway_clearance([(hw_b, xy_b) for _f, _c, hw_b, xy_b, *_ in all_road_bands])
+            if cdata is not None:
+                ec, *_ = furniture._nearest_edge_info(bx, by, cdata)
+                if ec < BOLLARD_ROAD_CLEAR_M - 1e-6 or furniture._inside_apron(bx, by, cdata[1], BOLLARD_ROAD_CLEAR_M):
+                    return False
         bollard_raw.append(b_pt)
         return True
 

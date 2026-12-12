@@ -353,6 +353,24 @@ def build_tile(frame, tx, ty, elev, context, decks=(), left_hand=False, mph=True
     signs = place(frame, box, context, left_hand, mph, face)
     if towns is not None and len(signs) and not mph:
         signs = signs[general(signs, towns)]
+    if len(signs) and context is not None:
+        import furniture as furnituremod
+        import roadsigns as roadsignsmod
+        nr = roadsignsmod._near_roads_for_synthetic(frame, box, context, left_hand)
+        cdata = furnituremod.prepare_carriageway_clearance(nr)
+        if cdata is not None:
+            valid = []
+            for row in signs:
+                adj = furnituremod.shift_or_drop_sign_xy(
+                    float(row[0]), float(row[1]), cdata,
+                    min_edge_clear_m=furnituremod.CARRIAGEWAY_SIGN_CLEAR_M,
+                    target_clear_m=furnituremod.SIGN_CLEAR_M,
+                )
+                if adj is not None:
+                    row = row.copy()
+                    row[0], row[1] = adj[0], adj[1]
+                    valid.append(row)
+            signs = np.asarray(valid, dtype=np.float64).reshape(-1, signs.shape[1]) if valid else np.zeros((0, signs.shape[1]))
     extra = None
     if de_on:                   # (Germany's zone signs: dezones.py)
         import dezones

@@ -38,7 +38,7 @@ STREET_IGNORE_CLASSES = frozenset({"service", "track", "footway", "cycleway", "p
 JUNCTION_POLE_MAX_M = 11.0
 JUNCTION_POLE_MIN_M = 1.1
 DE_Z_MIN_CLEAR_M = 1.15
-ROAD_EDGE_BLADE_CLEAR_M = 0.35
+ROAD_EDGE_BLADE_CLEAR_M = 0.55
 MOUNTABLE_POLES = frozenset({"streetlight", "eu_lamp_steel", "eu_lamp_concrete", "catmast", "catmast_eu", "pole"})
 DE_SIGN_PREFIXES = ("de_z", "signal", "stop", "giveway")
 
@@ -665,6 +665,18 @@ def plan_street_signs(
 
         if not np.isfinite(chosen_xy).all() or not roadsmod.box_owns(box, float(chosen_xy[0]), float(chosen_xy[1])):
             continue
+        if not mounted:
+            cdata = furniture.prepare_carriageway_clearance(road_lines)
+            adj = furniture.shift_or_drop_sign_xy(
+                float(chosen_xy[0]), float(chosen_xy[1]), cdata,
+                min_edge_clear_m=furniture.CARRIAGEWAY_SIGN_CLEAR_M,
+                target_clear_m=furniture.SIGN_CLEAR_M,
+            )
+            if adj is None:
+                continue
+            chosen_xy = np.array([adj[0], adj[1]], dtype=np.float64)
+            if not roadsmod.box_owns(box, float(chosen_xy[0]), float(chosen_xy[1])):
+                continue
 
         zg = float(_sample_ground(ground, [chosen_xy[0]], [chosen_xy[1]], fallback=jz)[0])
 
