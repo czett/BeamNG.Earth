@@ -1110,5 +1110,67 @@
       {}
     ],
     "translucent": false
+  },
+  "bne_global_brands": {
+    "name": "bne_global_brands",
+    "mapTo": "bne_global_brands",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e91a4f10-9c2d-5b6e-a101-7b4d2c8e9001",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/global_brands_b.dds",
+        "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/global_brands_e.dds",
+        "emissiveFactor": [
+          0.85,
+          0.82,
+          0.76
+        ],
+        "roughnessFactor": 0.35,
+        "metallicFactor": 0.05,
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "vertColor": true
+      },
+      {},
+      {},
+      {}
+    ],
+    "translucent": false
+  },
+  "bne_posters": {
+    "name": "bne_posters",
+    "mapTo": "bne_posters",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e91a4f10-9c2d-5b6e-a102-7b4d2c8e9002",
+    "Stages": [
+      {
+        "baseColorMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_posters_b.dds",
+        "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_posters_e.dds",
+        "emissiveFactor": [
+          0.9,
+          0.88,
+          0.84
+        ],
+        "roughnessFactor": 0.25,
+        "metallicFactor": 0.02,
+        "baseColorFactor": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "vertColor": true
+      },
+      {},
+      {},
+      {}
+    ],
+    "translucent": false
   }
 }

@@ -716,6 +716,7 @@ def _merge_candidate_pair(a, b):
 
 
 def _osm_row_to_candidate(row: dict):
+    import global_brands
     from de_street_enhancer import brand_registry, classifier
 
     norm = _normalize_osm_row(row) if "poi_id" not in row or "category" not in row else row
@@ -730,6 +731,20 @@ def _osm_row_to_candidate(row: dict):
         lat=norm["lat"],
         lon=norm["lon"],
     )
+    # Worldwide Tier-1 global/regional chain matching when DACH registry did not match a chain.
+    if brand_spec is None or getattr(brand_spec, "is_local", False):
+        g_spec, g_label, _g_uv = global_brands.match_global_brand(
+            norm.get("brand_wikidata") or None,
+            norm.get("brand") or None,
+            norm.get("name") or None,
+            cat,
+            lat=norm["lat"],
+            lon=norm["lon"],
+        )
+        if g_spec is not None:
+            brand_spec = g_spec
+            label = g_label or g_spec.title
+
     if brand_spec is None or not label:
         fallback_lbl = norm.get("name") or norm.get("brand") or cat.replace("_", " ").title()
         brand_key = "local_shop"
@@ -769,6 +784,7 @@ def fuse_pois(
     x0: float = 0.0,
     y0: float = 0.0,
     dedup_m: float = 18.0,
+    worldwide: bool = False,
 ) -> list[tuple]:
     """Fuse OSM POIs and Overture `RetailCandidate` items with `dedup_m` spatial + name/brand dedup."""
     entries: list[tuple[object, np.ndarray]] = []
@@ -794,7 +810,7 @@ def fuse_pois(
     if osm_cands and frame is not None:
         lons = np.ascontiguousarray([c.lon for c in osm_cands], dtype=np.float64)
         lats = np.ascontiguousarray([c.lat for c in osm_cands], dtype=np.float64)
-        in_de = germany.contains(lons, lats)
+        in_de = np.ones(len(osm_cands), dtype=bool) if worldwide else germany.contains(lons, lats)
         e, n, _ = frame.geodetic_to_enu(lats, lons, np.zeros(len(osm_cands), dtype=np.float64))
         for i, cand in enumerate(osm_cands):
             if in_de[i]:
