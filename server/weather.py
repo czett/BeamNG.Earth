@@ -175,8 +175,8 @@ def _humidity(temp_c, dew_c):
     """Relative humidity 0..1 from temperature and dew point (Magnus)."""
     if temp_c is None or dew_c is None:
         return 0.0
-    es = math.exp(17.625 * dew_c / (243.04 + dew_c))
-    e = math.exp(17.625 * temp_c / (243.04 + temp_c))
+    es = dmath.exp(17.625 * dew_c / (243.04 + dew_c))
+    e = dmath.exp(17.625 * temp_c / (243.04 + temp_c))
     return min(1.0, max(0.0, es / e))
 
 
@@ -278,11 +278,12 @@ def derive(om, lat=None, lon=None, past=None):
     hourly = om.get("hourly") or {}
     now = msg["t"]
     times = hourly.get("time") if isinstance(hourly.get("time"), list) else []
-    k = _hour_index(times, now)              # (one entry without past_hours: index 0, as before)
     sp, dr = hourly.get("wind_speed_700hPa"), hourly.get("wind_direction_700hPa")
-    if (sp and dr and k < len(sp) and k < len(dr) and isinstance(sp[k], (int, float))
-            and isinstance(dr[k], (int, float))):
-        msg["aloft"] = {"ms": float(sp[k]), "fromDeg": float(dr[k])}
+    if times:
+        k = _hour_index(times, now)
+        if (sp and dr and k < len(sp) and k < len(dr) and isinstance(sp[k], (int, float))
+                and isinstance(dr[k], (int, float))):
+            msg["aloft"] = {"ms": float(sp[k]), "fromDeg": float(dr[k])}
     elif sp and dr and isinstance(sp[-1], (int, float)) and isinstance(dr[-1], (int, float)):
         msg["aloft"] = {"ms": float(sp[-1]), "fromDeg": float(dr[-1])}
     hist = history(hourly, now) if now else None

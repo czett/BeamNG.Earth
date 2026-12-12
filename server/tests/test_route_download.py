@@ -338,6 +338,17 @@ class SlidingWindowAndRouteInjectionTest(unittest.TestCase):
         c.pvs_tick = lambda: None
         c.far_lazy_tick = lambda: None
         c.eye = 0.0
+        c.wet_packs_due = lambda: None
+        c.s.snow = None
+        c.s.roadstate = None
+        c._pose_ground = lambda *a: earthd.Connection._pose_ground(c, *a)
+        c._pose_blocks = lambda *a: None
+        c._pose_refresh = lambda *a: None
+        c._pose_nav = lambda *a: None
+        c._far = lambda: types.SimpleNamespace(pose=lambda *a: None)
+        c.roads = c.signs = c.veg = c.bldfar = c.bldsky = c.brfar = None
+        c.bldpack = c.bldhz = c.turbines = c.plants = None
+        c.nav = c.distant_traffic = c.distant_traffic_far = None
 
         earthd.Connection.on_pose(c, {"anchorId": 1, "x": 0.0, "y": 0.0, "z": 0.0, "vx": 0.0, "vy": 0.0,
                                       "routeS": 1200.0})

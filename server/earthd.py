@@ -884,21 +884,6 @@ def prefetch_procs():
     return 2 if (os.cpu_count() or 0) >= PREFETCH_PROCS_CPUS and gb >= PREFETCH_PROCS_GB and not budget.small() else 1
 
 
-# The road tiles' pool as one process a slot (pools.SlotPool without the v2 scheduler) while the v2 host is off:
-# the memory watchdog replaces its biggest process alone, its jobs never stranded behind a replaced executor.
-# BNGE_ROAD_SLOTS=off: one executor of n processes, as before.
-ROAD_SLOTS = os.environ.get("BNGE_ROAD_SLOTS", "on").lower() not in ("off", "0", "false", "no")
-
-
-def v2_pool(name, n, cls, lane=None, slots=False, **kwargs):
-    """A worker process pool of n processes: pools.RespawningPool (slots: a pools.SlotPool of n single-process pools,
-    its jobs in order), or with BNE_V2_HOST (v2host.py) a pools.SlotPool whose jobs the Rust scheduler starts by class
-    and deadline (cls: its lane's own class; lane: the lane's name)."""
-    if not v2host.ON:
-        if slots:
-            return poolsmod.SlotPool(None, name, n, **kwargs)
-        return poolsmod.RespawningPool(name, n, **kwargs)
-    return poolsmod.SlotPool(v2host.sched(), name, n, cls=cls, lane=lane or name, **kwargs)
 READY_SET_M = 3000.0        # m: the built blocks round the player the mod is told of (terrain_ready_set)
 # The mod's terrain-follow rule (mod follow.lua): it asks once the player is more than
 # FOLLOW_PREPARE (Chebyshev) from the block centre, for snap256(player + v * FOLLOW_LEAD),
@@ -3344,7 +3329,7 @@ class Server:
             return got
         _lh, _mph, _buried, lamps, _country, gzoom = self.geo_rules(gx, gy, z)
         t0 = time.perf_counter()
-        use_low = self.far_bld_pool is self.road_pool and getattr(self, "speed", 0.0) > HIGH_SPEED_WARM_V
+        use_low = self.far_bld_pool is getattr(self, "road_pool", None) and getattr(self, "speed", 0.0) > HIGH_SPEED_WARM_V
         far = getattr(self.far_bld_pool, "submit_far", None)
         if far is not None:
             submit = functools.partial(far, owner)
@@ -3570,7 +3555,7 @@ class Server:
             self.buildings, lh, mph, self.anchor_q(anchor) if skin else None, self.gas_stations, buried, lamps,
             country, content, skin, exact, Server.pole_profile(self), designsmod.enabled(self.dej_on),
             Server.towns_enabled(self), Server.wear_arg(self, (gx, gy), local_skin=local_skin, delivery=True),
-            de_detail=de_arg, deck_follow=deck_follow)
+            de_arg, False, False, deck_follow)
         t0, waited = time.perf_counter(), []
         try:
             res = poolsmod.result_running(fut, ROAD_TILE_TIMEOUT_S, waited, abandon=lambda: Server.is_abandoned(self, aid)
@@ -3765,14 +3750,14 @@ class Server:
 
     def roadsurf_prebuilt(self, z, x, y):
         """Is roadsurf photo-surface cache file already on disk for map cell (z, x, y)?"""
-        if getattr(self, "surface", None) is None or not roadsurf.ON:
+        if getattr(self, "surface", None) is None or not roadsurfmod.ON:
             return True
         k = mapcells.CellKey(int(z), int(x), int(y))
-        return os.path.exists(roadsurf._path(k))
+        return os.path.exists(roadsurfmod._path(k))
 
     def prebuild_roadsurf(self, z, x, y):
         """Warm roadsurf surface verdicts for map cell (z, x, y) from cached imagery & mapdata."""
-        if getattr(self, "surface", None) is None or self.mapdata is None or not roadsurf.ON:
+        if getattr(self, "surface", None) is None or self.mapdata is None or not roadsurfmod.ON:
             return 0
         k = mapcells.CellKey(int(z), int(x), int(y))
         s, w, n, e = k.bbox()
@@ -3784,7 +3769,7 @@ class Server:
         if pool is not None:
             submit = fast.submit if fast is not None else getattr(pool, "submit_low", pool.submit)
             return poolsmod.result_running(submit(blockworker.roadsurf_area, *args), ROAD_TILE_TIMEOUT_S)
-        return len(roadsurf.measure_area(self.mapdata, *args))
+        return len(roadsurfmod.measure_area(self.mapdata, *args))
 
     LATE_TIMEOUT_S = 1200.0         # s a late build may take (its process waits for the lidar it lacks itself)
 
@@ -6725,11 +6710,11 @@ class Server:
                 bare = (1.0 - overlap.share) * (1.0 - far_n / (n * n))
                 if far_n == n * n or (far_only and far_n and bare <= 1.0 - FAR_STANDIN_MIN_SHARE):
                     fill = far              # (holes filled from round them: far_standin)
-                    if fill is not None and roadsmod.ROADS_IN_GROUND and self.surface is not None:
+                    if fill is not None and roadsmod.ROADS_IN_GROUND and getattr(self, "surface", None) is not None:
                         try:
                             fill = surfacemod.paint_square(
                                 np.asarray(fill, np.uint8), anchor.frame, x0, y0, size,
-                                self.surface, self.road_widths, simple=True)
+                                self.surface, getattr(self, "road_widths", None), simple=True)
                         except Exception as e:
                             log.debug("quick base photo %s: far roads: %s", key, e)
                 elif far_only:
@@ -10189,7 +10174,7 @@ class Connection:
         mode = msg.get("download")
         mode = mode if mode in ROUTE_DOWNLOAD_MODES else "ahead"
         self.route_mode = mode
-        self.route_download(version, self.route_points, mode, start_s=0.0)
+        self.route_download(version, self.route_points, mode)
 
     def route_sync(self, msg):
         """Sync non-OSRM route points & progress (`route_sync`: {points, routeS?, download?}) onto this connection
@@ -11410,11 +11395,15 @@ class Connection:
             self.__dict__.get("anchor_pins", {}).clear()    # (its prepare requests' anchors: no reply is committed now)
             if getattr(self.s, "roadstate", None) is not None:
                 self.s.roadstate.drop_connection(self)
+            de_let_go = getattr(self.s, "de_slots_let_go", None)
+            de_holds = list(getattr(self, "de_slot_holds", ()))
             if not self.s.stream_leases.detach(self):
                 self.s.slots_let_go(list(self.slot_holds))
-                self.s.de_slots_let_go(list(self.de_slot_holds))
+                if de_let_go is not None:
+                    de_let_go(de_holds)
             elif getattr(self, "lease", None) is not None and self.lease.token not in self.s.stream_leases.entries:
-                self.s.de_slots_let_go(list(self.de_slot_holds))
+                if de_let_go is not None:
+                    de_let_go(de_holds)
             self.slot_holds = {}
             self.de_slot_holds = {}
             for tr in (self.roads, self.signs, self.veg, self.bldfar, self.bldsky, self.brfar, getattr(self, "bldpack", None),
@@ -12881,7 +12870,7 @@ class Connection:
             if done:
                 return None
         if info is None:
-            if s.hm_stage.get(key) in ("roadPaint", "its base photo") or (pf is not None and pf.done()):
+            if getattr(s, "hm_stage", {}).get(key) in ("roadPaint", "its base photo"):
                 done, _ = await asyncio.wait({job})
                 return None
             prov = asyncio.get_running_loop().run_in_executor(s.prov_pool, s.make_provisional_follow, anchor, cx, cy)
@@ -13177,7 +13166,8 @@ class Connection:
         return self.clouds_on
 
     def on_pose(self, msg):
-        self.de_slots_gone(msg.get("deSlotsGone"))
+        if hasattr(self, "de_slots_gone"):
+            self.de_slots_gone(msg.get("deSlotsGone"))
         fast.require(557, "connection_pose")
         fast._ef.connection_pose(self, msg, globals())
 
@@ -13354,7 +13344,7 @@ class Connection:
         s = self.s
         if self.base_busy or not s.base_stale or s.imagery is None or s.near_visual != "detail":
             return
-        if math.hypot(*self.vel) > HIGH_SPEED_WARM_V:
+        if math.hypot(*getattr(self, "vel", (0.0, 0.0))) > HIGH_SPEED_WARM_V:
             return
         anchor = s.anchors.get(aid)
         size = s.layout.block * heightmap.SQUARE

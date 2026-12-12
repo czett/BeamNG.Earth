@@ -12,6 +12,7 @@ from PIL import Image
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import geodesy
+import genground
 import imagery
 import imagery_regional
 import roads
@@ -45,7 +46,8 @@ class TestRoofOrtho(unittest.TestCase):
                 return FakeResp(jpeg_1024)
 
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(roofortho, "_get_fetcher", return_value=FakeFetcher()):
+            with mock.patch.object(genground, "ON", False), \
+                    mock.patch.object(roofortho, "_get_fetcher", return_value=FakeFetcher()):
                 fut = roofortho.RoofPhotoFuture(frame, 0.0, 0.0, 256.0, 256.0, tmp, online=True)
                 res = fut.ortho(timeout=10.0)
             self.assertIsNotNone(res)

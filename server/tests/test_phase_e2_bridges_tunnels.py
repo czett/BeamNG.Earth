@@ -7,12 +7,18 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+os.environ.setdefault("BNE_REGIONAL_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "regional"))
 
 import numpy as np
 
+import borderfixtures
 import deckspans
 import roads as roadsmod
 from de_street_enhancer import bridges_tunnels_de, hooks, placement, texture_atlas
+
+
+def setUpModule():
+    borderfixtures.require()
 
 
 class _FakeFrame:

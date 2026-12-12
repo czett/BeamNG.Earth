@@ -23,6 +23,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import dmath
+import dnp
+import netfetch
+
 log = logging.getLogger("earthd.location_radio")
 
 RADIO_BROWSER_URL = "https://de1.api.radio-browser.info/json/stations/search"
@@ -419,8 +423,8 @@ def _haversine_km(lat1, lon1, lat2, lon2):
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dp = math.radians(lat2 - lat1)
     dl = math.radians(lon2 - lon1)
-    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
-    return 2.0 * r * math.asin(min(1.0, math.sqrt(a)))
+    a = dnp.sq(dmath.sin(dp / 2.0)) + dmath.cos(p1) * dmath.cos(p2) * dnp.sq(dmath.sin(dl / 2.0))
+    return 2.0 * r * dmath.asin(min(1.0, math.sqrt(a)))
 
 
 def _norm_country(country):
@@ -525,7 +529,7 @@ _DEFAULT_CACHE = SpatialRadioCache()
 
 def _default_fetch(url, timeout=API_TIMEOUT_S):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout, context=netfetch.windows_ssl_context()) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
@@ -980,7 +984,10 @@ class RadioStreamRelay:
         req = urllib.request.Request(target_url, headers={"User-Agent": USER_AGENT})
         try:
             resp = await loop.run_in_executor(
-                None, lambda: urllib.request.urlopen(req, timeout=self.startup_timeout_s)
+                None,
+                lambda: urllib.request.urlopen(
+                    req, timeout=self.startup_timeout_s, context=netfetch.windows_ssl_context()
+                ),
             )
         except Exception as e:
             log.debug("radio relay: upstream open failed for %s (%s: %s)", target_url, type(e).__name__, e)

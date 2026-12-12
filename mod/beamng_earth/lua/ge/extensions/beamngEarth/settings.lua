@@ -476,7 +476,8 @@ M.RESTART_KEYS = { 'groundGrid', 'groundSource', 'serverCores', 'serverCoreClass
   'expPriorityStops', 'expRoadBumps', 'expRoughDirt', 'expWearStrips', 'expGradeGuard', 'expTerrainBumps',
   'expRoadFollow', 'expCliffWalls', 'expTunnelLids', 'expSubseaTunnels', 'expAiTunnels', 'expRailCollide',
   'expCatenary', 'expRailCrossings', 'expRailTunnels', 'expRailCurves', 'expWatertight', 'expCanadaLidar',
-  'expStaleRevisit', 'expWinter', 'expWetRoads', 'expPuddlesV2', 'expLeafCycle', 'expLocalSnow', 'expLocalRoadState' }
+  'expStaleRevisit', 'expWinter', 'expWetRoads', 'expPuddlesV2', 'expLeafCycle', 'expLocalSnow', 'expLocalRoadState',
+  'expDeStreetImmersion' }
 M.SAVE_FAILED = 'the settings file could not be written: the change is not kept'
 M._persisted = {}       -- (the RESTART_KEYS values the file holds: as loaded, then as last saved; M.commit)
 

@@ -2348,7 +2348,7 @@ def _is_steeple_top(steeple):
 
 def _oct_ring(center, radius, sides=8):
     a = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False) + math.pi / sides
-    return np.column_stack((center[0] + radius * np.cos(a), center[1] + radius * np.sin(a)))
+    return np.column_stack((center[0] + radius * dnp.cos(a), center[1] + radius * dnp.sin(a)))
 
 
 def _steeple_top(m, spec, z_eave, mat_idx, lite=False):
@@ -3047,6 +3047,21 @@ CHIMNEY_OVER_M = 0.9                # m over the ridge
 CHIMNEY_MAX_M2 = 400.0              # footprints larger than this (blocks, halls): none
 
 
+def _chimney(m, spec, c, u, ridge_half, hw, zr, mat):
+    """A chimney stack on the ridge line of a gabled / hipped box roof (centre c, ridge along u, ridge_half m each side
+    of c along it, the house half hw m wide, the ridge at zr), for a house that has one by its seed."""
+    if spec.cls in SHED_CLASSES or spec.cls in BARN_CLASSES or (spec.floors or 1) > 3 or ridge_half < 1.2 \
+            or hw < 2.0 or 4.0 * (ridge_half + hw) * hw > CHIMNEY_MAX_M2 \
+            or _hash01(spec.seed, "chimney") >= CHIMNEY_SHARE:
+        return
+    half = CHIMNEY_HALF_M[0] + (CHIMNEY_HALF_M[1] - CHIMNEY_HALF_M[0]) * _hash01(spec.seed, "chimney size")
+    along = (2.0 * _hash01(spec.seed, "chimney at") - 1.0) * 0.7 * (ridge_half - half)
+    side = (0.6 if _hash01(spec.seed, "chimney side") < 0.5 else -0.6) * min(1.0, 0.25 * hw)
+    v = np.array([-u[1], u[0]])
+    centre = np.asarray(c, np.float64) + u * along + v * side
+    _box(m, centre, u, half, half, zr - 1.2, zr + CHIMNEY_OVER_M, mat)
+
+
 def _roof(m, spec, ring, z_eave, mat_idx, lite=False):
     rm = mat_idx[spec.roof_mat]
     if spec.roof in DOME_ROOFS:
@@ -3102,7 +3117,7 @@ def _roof(m, spec, ring, z_eave, mat_idx, lite=False):
                 if L_e < 1e-4:
                     continue
                 out_e = np.array([e_d[1] / L_e, -e_d[0] / L_e])
-                du, dv = float(out_e @ u), float(out_e @ v)
+                du, dv = float(dnp.matmul(out_e, u)), float(dnp.matmul(out_e, v))
                 oh_v = float(eaves[k_i])
                 if -du > best_sn:
                     best_sn, oh_sn = -du, oh_v
@@ -3694,32 +3709,37 @@ def build(specs_and_ground, lite=False, de_detail=None):
         if spec.deck and not lite and _parking_deck(m, spec, gmin, gmax, mat_idx):
             continue
         v_start = m.n
+        de_flag = de_enhancer.is_de_spec(spec)
+        bm = Mesh() if de_flag else m
         z0 = gmin - (SKIRT_LITE_M if lite else SKIRT_M) if mh <= 0.5 else base_z(spec, gmin, gmax) + mh
         z_eave = base_z(spec, gmin, gmax) + mh + spec.height
-        _walls(m, spec, ring, z0, z_eave, mat_idx, lite, gmin=gmin, gmax=gmax)
+        _walls(bm, spec, ring, z0, z_eave, mat_idx, lite, gmin=gmin, gmax=gmax)
         for hole in (spec.holes or ()):               # (a courtyard's walls, facing the yard: the hole clockwise)
-            _walls(m, spec, hole, z0, z_eave, mat_idx, lite, hole=True, gmin=gmin, gmax=gmax)
+            _walls(bm, spec, hole, z0, z_eave, mat_idx, lite, hole=True, gmin=gmin, gmax=gmax)
         if mh > 0.5:                                  # a part standing on another / over a street: its underside
-            _bld.bld_lid(m, np.asarray(ring, np.float64), float(z0), None, True, mat_idx[spec.facade])
-        _roof(m, spec, ring, z_eave, mat_idx, lite)
+            _bld.bld_lid(bm, np.asarray(ring, np.float64), float(z0), None, True, mat_idx[spec.facade])
+        _roof(bm, spec, ring, z_eave, mat_idx, lite)
         if spec.roof == "flat" and not spec.plain and spec.floors <= 6 and not lite:
-            _cornice(m, spec, ring, z_eave, mat_idx)
+            _cornice(bm, spec, ring, z_eave, mat_idx)
         if not lite and not spec.holes:               # (roof clutter scattered over a yard would float)
-            _clutter(m, spec, ring, z_eave, mat_idx)
+            _clutter(bm, spec, ring, z_eave, mat_idx)
         if spec.steeple:
-            _steeple(m, spec, z_eave, mat_idx, lite=lite)
+            _steeple(bm, spec, z_eave, mat_idx, lite=lite)
         if getattr(spec, "de_fire_station", False) and not lite:
-            _fire_station_bays(m, spec, ring, gmin, gmax, z_eave, mat_idx)
+            _fire_station_bays(bm, spec, ring, gmin, gmax, z_eave, mat_idx)
         if spec.stoop and not lite:
-            _stoop(m, spec, ring, gmin, gmax, mat_idx)
+            _stoop(bm, spec, ring, gmin, gmax, mat_idx)
         if spec.porch and spec.door and not lite:
-            _porch(m, spec, gmax, mat_idx)
+            _porch(bm, spec, gmax, mat_idx)
         if spec.sign is not None and spec.roof == "flat" and not lite:
             if spec.windows is False:           # a big box: over its storefront band (_plain_wall_with_windows)
                 z_top = min(gmax + GROUND_FLOOR_SHOP_M + 1.15, z_eave)
             else:
                 z_top = z_eave - (spec.floors - 1) * spec.floor_h if spec.floors > 1 else z_eave
-            _signs(m, spec, ring, z_top, mat_idx)
+            _signs(bm, spec, ring, z_top, mat_idx)
+        if de_flag:
+            de_enhancer.bake_building_depth(bm, spec, gmin, gmax, z_eave, lite, mat_idx, de_detail=de_detail)
+            m.append_mesh(bm)
         if _USE_NATIVE_BLDMESH and isinstance(m, fast._ef.BldMesh) and hasattr(fast._ef, "stamp_bld_vcol_alpha"):
             b_seed = float(spec.seed) if isinstance(spec.seed, float) else 0.0
             fast._ef.stamp_bld_vcol_alpha(m, v_start, m.n, _interior_subtype(spec), b_seed)
@@ -4041,7 +4061,7 @@ def industrial_rings(frame, land_layers, x0, y0, margin=50.0, size=256.0):
 def _circle_12gon(cx, cy, radius, sides=12):
     """Counter-clockwise closed 12-gon ring around (cx, cy) with radius m."""
     a = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False)
-    pts = np.column_stack((cx + radius * np.cos(a), cy + radius * np.sin(a)))
+    pts = np.column_stack((cx + radius * dnp.cos(a), cy + radius * dnp.sin(a)))
     return np.vstack([pts, pts[:1]])
 
 

@@ -12,6 +12,7 @@ import numpy as np
 
 import fast
 import dmath
+import dnp
 import mapcells
 
 ROUTE_SAMPLE_M = 250.0      # spacing of corridor sample points along the route's cumulative arc length
@@ -69,9 +70,9 @@ def slice_from_s(points, start_s):
         return [(float(p[0]), float(p[1])) for p in points]
     p = np.asarray(points, dtype=np.float64).reshape(-1, 2)
     dlat = np.diff(p[:, 0]) * 111320.0
-    cos_lat = np.cos(np.radians(0.5 * (p[:-1, 0] + p[1:, 0])))
+    cos_lat = dnp.cos(np.radians(0.5 * (p[:-1, 0] + p[1:, 0])))
     dlon = np.diff(p[:, 1]) * 111320.0 * np.maximum(0.05, cos_lat)
-    seg = np.hypot(dlat, dlon)
+    seg = dnp.hypot(dlat, dlon)
     cum = np.concatenate(([0.0], np.cumsum(seg)))
     if start_s >= float(cum[-1]):
         return []
@@ -132,7 +133,7 @@ def project_prepared(prep, px, py):
     xy, a, d, seg2, seg_len, cum, _sig = prep
     t = np.clip(((px - a[:, 0]) * d[:, 0] + (py - a[:, 1]) * d[:, 1]) / seg2, 0.0, 1.0)
     q = a + d * t[:, None]
-    dists = np.hypot(q[:, 0] - px, q[:, 1] - py)
+    dists = dnp.hypot(q[:, 0] - px, q[:, 1] - py)
     j = int(np.argmin(dists))
     s_along = float(cum[j] + t[j] * seg_len[j])
     return j, float(q[j, 0]), float(q[j, 1]), float(dists[j]), s_along, cum
@@ -195,8 +196,8 @@ def points_at_distances(route_xy, x, y, distances, snap_m=ROUTE_SNAP_M):
     fwd_x = np.concatenate(([qx], xy[j + 1:, 0]))
     fwd_y = np.concatenate(([qy], xy[j + 1:, 1]))
     ds = np.maximum(0.0, np.asarray(distances, dtype=np.float64))
-    xs = np.interp(ds, fwd_s, fwd_x)
-    ys = np.interp(ds, fwd_s, fwd_y)
+    xs = dnp.interp(ds, fwd_s, fwd_x)
+    ys = dnp.interp(ds, fwd_s, fwd_y)
     return list(zip(xs.tolist(), ys.tolist()))
 
 

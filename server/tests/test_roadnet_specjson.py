@@ -35,7 +35,7 @@ def ref_spec_json(sp):
     for f, v in zip(sp._fields, sp):
         t = type(v)
         if t in _PLAIN:
-            if f != "street" or v is not None:
+            if (f != "street" and f != "smoothness") or v is not None:
                 out[f] = v
         else:
             out[f] = v.item() if hasattr(v, "item") else list(v) if isinstance(v, tuple) else v

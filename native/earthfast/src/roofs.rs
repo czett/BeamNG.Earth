@@ -466,9 +466,12 @@ fn at_t(w: &WV, t: f64) -> P {
 }
 
 fn bisector_weighted(n1: P, w1: f64, n2: P, w2: f64) -> Option<P> {
+    let dot = n1.0 * n2.0 + n1.1 * n2.1;
+    if (w1 - w2).abs() < 1e-9 && 1.0 + dot < 1e-9 {
+        return None;
+    }
     let det = n1.0 * n2.1 - n1.1 * n2.0;
     if det.abs() < 1e-9 {
-        let dot = n1.0 * n2.0 + n1.1 * n2.1;
         if dot > 0.999 {
             let w = 0.5 * (w1 + w2);
             return Some((w * n1.0, w * n1.1));

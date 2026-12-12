@@ -20,6 +20,10 @@ struct Rule {
     fast_ahead: f64,
     min_lead: f64,
     min_lead_v: f64,
+    prep_high_v: f64,
+    prep_edge_s: f64,
+    prep_ahead_max_m: f64,
+    prep_half_m: f64,
 }
 
 fn norm2(p: Point) -> f64 {
@@ -47,19 +51,33 @@ impl Rule {
         }
     }
 
+    fn prep_ahead(&self, v: Point) -> f64 {
+        let ahead = self.mode(v).2;
+        let sp = crate::py_hypot(v.0, v.1);
+        if sp > self.prep_high_v && sp > 1e-6 {
+            let edge_dist = self.prep_half_m - self.prepare;
+            let want_m = self
+                .prep_ahead_max_m
+                .min((sp * self.prep_edge_s - edge_dist).max(0.));
+            return ahead.max(want_m / sp);
+        }
+        ahead
+    }
+
     fn request(&self, mut p: Point, v: Point, centre: Point, frame_s: f64) -> Step {
-        let (lead, reach, ahead) = self.mode(v);
+        let (lead, reach, _ahead) = self.mode(v);
         let v2 = norm2(v);
         let rel = relative(centre, p);
         if self.min_lead > 0.
             && self.min_lead_v * self.min_lead_v < v2
+            && v2 <= self.prep_high_v * self.prep_high_v
             && v2 * lead * lead < self.min_lead * self.min_lead
             && dot(rel, v) > 0.
             && sup(rel) <= self.min_lead + self.grid
         {
             p = offset(p, v, dot(rel, v) / v2 + frame_s);
         }
-        let q = offset(p, v, ahead);
+        let q = offset(p, v, self.prep_ahead(v));
         let mut t = 0.;
         if sup(relative(q, centre)) <= self.prepare {
             let mut exit = f64::INFINITY;
@@ -237,7 +255,7 @@ fn follow_route(
         q = offset(q, u, advance);
         gone += advance;
         let vel = (u.0 * speed, u.1 * speed);
-        let ahead = rule.mode(vel).2;
+        let ahead = rule.prep_ahead(vel);
         if sup(relative(offset(q, vel, ahead), centre)) > rule.prepare {
             let (c, asked) = rule.request(q, vel, centre, frame_s);
             if c != centre && !out.contains(&c) {
@@ -291,7 +309,7 @@ fn follow_pose<'py>(
     let rule: Rule = follow.extract()?;
     let p: Point = c.getattr("focus")?.extract()?;
     let v: Point = c.getattr("vel")?.extract()?;
-    let q = offset(p, v, rule.mode(v).2);
+    let q = offset(p, v, rule.prep_ahead(v));
     let speed = crate::py_hypot(v.0, v.1);
     let photos =
         speed >= 25. && s.getattr("near_visual")?.eq("detail")? && !s.getattr("imagery")?.is_none();

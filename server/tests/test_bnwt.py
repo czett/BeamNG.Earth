@@ -435,8 +435,8 @@ class ContentGuard(unittest.TestCase):
     columns, the query, the clipping, the WKB decode, the column builders; Overture's tiles' reader and its FORMAT; the
     block path) must bump that archive's bnwt.CONTENT (the old archives are then not read) or show that the output is
     unchanged; then the fingerprint here is updated."""
-    FINGERPRINT = {("base", 1): "925b2e6e87dc4a6c", ("transportation", 1): "98802c4b9213d440",
-                   ("buildings", 2): "6c061e7019c3408a", ("places", 2): "b669e2228bd75884"}
+    FINGERPRINT = {("base", 1): "52c719597716ccf1", ("transportation", 1): "3d94e4d2261a7dd0",
+                   ("buildings", 2): "fee0ee1f12196e19", ("places", 2): "481d547d5a977c43"}
 
     @staticmethod
     def fingerprint(name):

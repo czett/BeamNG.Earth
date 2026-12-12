@@ -687,8 +687,8 @@ def _mapped_boundary_rows(frame, infra_fn, box, elev, carriageways=(), country="
                 np.float64,
             )
             if len(yard_pts):
-                d2 = ((xy[:, None, :] - yard_pts[None, :, :]) ** 2).sum(axis=2)
-                clear = d2.min(axis=1) >= (DE_YARD_AVOID_M ** 2)
+                d2 = dnp.sq(xy[:, None, :] - yard_pts[None, :, :]).sum(axis=2)
+                clear = d2.min(axis=1) >= dnp.sq(DE_YARD_AVOID_M)
                 keep_y = np.flatnonzero(clear)
                 if not len(keep_y):
                     return [], taken

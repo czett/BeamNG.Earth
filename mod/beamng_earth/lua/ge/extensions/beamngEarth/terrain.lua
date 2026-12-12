@@ -152,6 +152,7 @@ end
 -- 1-4 m detail grain leave out; tools/make_level_assets.py LOOKS says why)
 M.LOOKS = {
   bngEarthGroundAsphalt = asphaltLook(),
+  bngEarthGroundAsphaltBridge = look('asphalt/asphalt/t_asphalt', 4, 'asphalt/macro_asphalt/t_macro_asphalt', 32, 0.3),
   bngEarthGroundGrass = look('grass/t_grass_01/t_grass_01', 2, 'grass/macro_dry_grass_02/t_macro_dry_grass_02', 16),
   bngEarthGroundDusty = look('soil/dirt_loose_dusty/t_dirt_loose_dusty', 2, 'soil/t_macro_flows/t_macro_flows', 16, 0.25, 0.15, 0.1),
   bngEarthGroundLoose = look('soil/t_gravel/t_gravel', 2, 'soil/t_macro_flows/t_macro_flows', 8, 0.3, 0.2, 0.12),

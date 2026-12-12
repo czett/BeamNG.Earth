@@ -84,6 +84,9 @@ def plan(sources=SOURCES, entries=None, *, env=None):
     texdds = native().TEXDDS_ID
     overrides = {}
     if any("/cliff/" in rel for rel in entries):
+        server = os.path.join(ROOT, "server")
+        if server not in sys.path:
+            sys.path.insert(0, server)
         import clifftextures
         from cliffsettings import CliffSettings
         # (the choice its caller froze in env, or the defaults: no settings read here; the start points freeze it,

@@ -30,12 +30,12 @@ class PrefetchChainTest(unittest.TestCase):
         rule = earthd.FOLLOW_RULES[1024.0]
         v = 67.0                                    # 150 mph, east, then the route turns north at x = 600
         route = np.array([[-200.0, 0.0], [600.0, 0.0], [600.0, 2500.0]])
-        chain = earthd.predict_route_chain(route, 0.0, 0.0, v, 0.0, 0.0, 0.0, rule, 5)
+        chain = earthd.predict_route_chain(route, 0.0, 0.0, v, 0.0, 0.0, 0.0, rule, 8)
         self.assertGreaterEqual(len(chain), 3, chain)
         self.assertEqual(chain[0], earthd.predict_request(0.0, 0.0, v, 0.0, 0.0, 0.0, rule), "the first as before")
         self.assertGreater(max(c[1] for c in chain), 500.0, "round the corner, north")
         self.assertEqual(len(set(chain)), len(chain), "no repeats")
-        straight = earthd.predict_chain(0.0, 0.0, v, 0.0, 0.0, 0.0, rule, 5)
+        straight = earthd.predict_chain(0.0, 0.0, v, 0.0, 0.0, 0.0, rule, 8)
         self.assertTrue(all(abs(c[1]) < 1e-6 for c in straight), "the straight chain stays east")
         self.assertIsNone(earthd.predict_route_chain(route, 0.0, 300.0, v, 0.0, 0.0, 0.0, rule, 5), "off it")
         self.assertIsNone(earthd.predict_route_chain(route, 0.0, 0.0, -v, 0.0, 0.0, 0.0, rule, 5), "the other way")

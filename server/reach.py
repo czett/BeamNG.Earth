@@ -49,6 +49,10 @@ P_MIN_CITY = 0.01           # a branch less likely than this is not followed (a 
                             # the chance fast: at P_MIN the tree stopped two or three blocks on)
 CLASS_K_CITY = 0.75         # each class step down this much less likely (a side street off an avenue: 0.42, not 0.22)
 HORIZON_S = 30.0            # s ahead the tree reaches (roads.LEAD_S) ...
+HIGH_SPEED_MS = 31.0        # m/s (~112 km/h): highway lookahead scaling starts here (keeps <= 30 m/s identical)
+HIGH_SPEED_FULL_MS = 55.0   # m/s (~200 km/h): full highway lookahead scale
+HORIZON_S_FAST = 45.0       # s ahead at >= HIGH_SPEED_FULL_MS (still capped by HORIZON_MAX_M)
+NEAR_PROTECT_S = 12.0       # s: forward corridor tiles within this ETA never suffer LATE_KEEP inversion
 HORIZON_MAX_M = 5000.0      # ... and this far at most (roads.LEAD_MAX_M) ...
 HORIZON_MIN_M = 900.0       # ... and this far at least (a slow car's: past the road tiles' disc, roads.SEND_M + a tile)
 STEP_M = 32.0               # m between the tree's points along a road
@@ -167,9 +171,12 @@ class Intent:
 
 
 def horizon_s(speed):
-    """The tree's horizon at this speed (s): HORIZON_S, HORIZON_MIN_M at least, HORIZON_MAX_M at most."""
+    """The tree's horizon at this speed (s): HORIZON_S (scaling to HORIZON_S_FAST above HIGH_SPEED_MS),
+    HORIZON_MIN_M at least, HORIZON_MAX_M at most."""
     v = max(speed, 1.0)
-    return min(max(HORIZON_S, HORIZON_MIN_M / v), HORIZON_MAX_M / v)
+    t = min(1.0, max(0.0, (v - HIGH_SPEED_MS) / (HIGH_SPEED_FULL_MS - HIGH_SPEED_MS)))
+    hs = HORIZON_S + (HORIZON_S_FAST - HORIZON_S) * t
+    return min(max(hs, HORIZON_MIN_M / v), HORIZON_MAX_M / v)
 
 
 def side_speed(speed):
@@ -366,8 +373,9 @@ class Reach:
         self.busy = False
         self.stats = {"cells": 0, "trees": 0, "none": 0, "grow_s": 0.0, "cells_s": 0.0}
 
-    def cells_wanted(self, x, y, vx, vy):
-        """The map cells (nearest first) round (x, y) within the horizon's reach (and CELL_REACH_M more)."""
+    def cells_wanted(self, x, y, vx, vy, route_xy=None):
+        """The map cells (nearest first) round (x, y) within the horizon's reach (and CELL_REACH_M more),
+        prioritizing cells along `route_xy` when on a planned GPS route."""
         import geotiles
         import mapcells
         s = math.hypot(vx, vy)
@@ -375,22 +383,36 @@ class Reach:
         lla = geotiles.world_to_geodetic(self.frame, np.array([[float(x), float(y), 0.0]]))
         la, lo = float(lla[0][0]), float(lla[1][0])
         dla = r / 111320.0
-        dlo = r / (111320.0 * max(0.05, dmath.cos(math.radians(la))))
+        cos_la = max(0.05, dmath.cos(math.radians(la)))
+        dlo = r / (111320.0 * cos_la)
         keys = mapcells.cells_for_bbox(la - dla, lo - dlo, la + dla, lo + dlo)
         out = []
         for k in keys:
             cla, clo = k.center()
-            d = math.hypot((cla - la) * 111320.0, (clo - lo) * 111320.0 * dmath.cos(math.radians(la)))
-            out.append((d, k))
+            d = math.hypot((cla - la) * 111320.0, (clo - lo) * 111320.0 * cos_la)
+            if d <= r + 2500.0:
+                out.append((d, k))
         out.sort(key=lambda t: t[0])
-        return [k for d, k in out if d <= r + 2500.0], r
+        ordered = [k for _d, k in out]
+        if route_xy is not None and len(route_xy) >= 2:
+            import routeahead
+            r_pts = routeahead.corridor_points_xy(route_xy, x, y, r, step_m=400.0)
+            if r_pts:
+                xy_arr = np.array([[p[0], p[1], 0.0] for p in r_pts], dtype=np.float64)
+                r_lla = geotiles.world_to_geodetic(self.frame, xy_arr)
+                rdla = CELL_REACH_M / 111320.0
+                rdlo = CELL_REACH_M / (111320.0 * cos_la)
+                r_keys = mapcells.cells_near_points(np.asarray(r_lla[0]), np.asarray(r_lla[1]), rdla, rdlo)
+                merged = list(dict.fromkeys(list(r_keys) + ordered))
+                return merged, r
+        return ordered, r
 
-    def update_cells(self, x, y, vx, vy, limit=CELLS_PER_ROUND):
+    def update_cells(self, x, y, vx, vy, limit=CELLS_PER_ROUND, route_xy=None):
         """Load the cells round the car that are on disk and not in the graph yet (at most limit, the nearest first),
         drop the ones out of reach. Worker thread (reads the cells' files; the graph only under the lock: grow runs on
         the event loop). Returns the cells added."""
         t0 = time.perf_counter()
-        keys, _r = self.cells_wanted(x, y, vx, vy)
+        keys, _r = self.cells_wanted(x, y, vx, vy, route_xy=route_xy)
         with self.lock:
             have = set(self.net.cell_keys())
         added = 0

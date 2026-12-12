@@ -10,8 +10,8 @@ use pyo3::types::{PyDict, PyList, PyString, PyTuple, PyType};
 use super::pyobj::Contract;
 
 /// _spec_json of each spec of specs (None for None): {field: value} in the fields' order, an exact bool / int / float
-/// / str / None as it is, a numpy scalar as its item(), a tuple (sides, a Street) as list(v); "street" left out where
-/// it is None.
+/// / str / None as it is, a numpy scalar as its item(), a tuple (sides, a Street) as list(v); "street" and
+/// "smoothness" left out where None.
 #[pyfunction]
 pub fn specs_json<'py>(py: Python<'py>, specs: Bound<'py, PyAny>, spec: Bound<'py, PyType>, street: Bound<'py, PyType>)
                        -> PyResult<Bound<'py, PyList>> {
@@ -21,6 +21,7 @@ pub fn specs_json<'py>(py: Python<'py>, specs: Bound<'py, PyAny>, spec: Bound<'p
     let fields: Vec<Bound<'py, PyString>> = spec.getattr("_fields")?.cast_into::<PyTuple>()?.iter()
         .map(|f| f.cast_into::<PyString>().map_err(PyErr::from)).collect::<PyResult<_>>()?;
     let street_at = fields.iter().position(|f| f.to_str().map(|s| s == "street").unwrap_or(false));
+    let smoothness_at = fields.iter().position(|f| f.to_str().map(|s| s == "smoothness").unwrap_or(false));
     let out = PyList::empty(py);
     for sp in specs.iter() {
         if sp.is_none() {
@@ -37,7 +38,7 @@ pub fn specs_json<'py>(py: Python<'py>, specs: Bound<'py, PyAny>, spec: Bound<'p
                 || v.is_exact_instance_of::<pyo3::types::PyInt>() || v.is_exact_instance_of::<pyo3::types::PyFloat>()
                 || v.is_exact_instance_of::<PyString>();
             if plain {
-                if Some(j) != street_at || !v.is_none() {
+                if (Some(j) != street_at && Some(j) != smoothness_at) || !v.is_none() {
                     d.set_item(f, &v)?;
                 }
             } else if k.scalar(&v) {

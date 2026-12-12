@@ -2554,13 +2554,8 @@ def _surface_rules():
 
 
 def _surface_value(feats, i):
-    """Feature i's surface value: the map's (_map_surface_value), else, for a road the map says nothing about, what the
-    regional photo's colour says (photosurface.py, BNE_PHOTO_SURFACE=1: "asphalt" for a road that is grey like it, "grass"
-    for a lane as green as its verges, "gravel" for a pale neutral one)."""
-    v = _map_surface_value(feats, i)
-    if v is None and photosurface.ON:
-        v = _photo_surface(feats).get(i)
-    return v
+    """Feature i's surface value: the map's (_map_surface_value)."""
+    return _map_surface_value(feats, i)
 
 
 _PHOTO_MISS_TL = threading.local()
@@ -2583,30 +2578,6 @@ def _note_photo_miss():
         _PHOTO_MISS_TL.revisit_count = getattr(_PHOTO_MISS_TL, "revisit_count", 0) + 1
         import revisit
         revisit.fault()
-
-
-def _photo_surface(feats):
-    """{feature index: "asphalt", "grass" or "gravel"} of feats' roads the photo says are paved, grass lanes or gravel, remembered on feats. A candidate whose photo
-    tile is not on the disk yet is not known: the verdicts stand for FACTS_SHORT_S s and _note_photo_miss ensures short-lived
-    road specs are not cached permanently (and suppresses revisit.fault inside grading plan builds via suppress_photo_faults)."""
-    st = feats.__dict__
-    got = st.get("_photo_surface")
-    if got is not None and (got[1] is None or time.monotonic() < got[1]):
-        if got[1] is not None:
-            _note_photo_miss()
-        return got[0]
-    if st.get("_photo_busy"):           # (asked again from inside its own making: the map's value alone)
-        return {}
-    st["_photo_busy"] = True
-    try:
-        v, missing = photosurface.verdicts(feats, lambda i: _map_surface_value(feats, i))
-    finally:
-        st["_photo_busy"] = False
-    v = {i: {"paved": "asphalt"}.get(k, k) for i, k in v.items()}     # ("grass" and "gravel" are surface values as they are)
-    if missing:
-        _note_photo_miss()
-    st["_photo_surface"] = (v, time.monotonic() + FACTS_SHORT_S if missing else None)
-    return v
 
 
 def _map_surface_value(feats, i):
@@ -2944,7 +2915,7 @@ def _road_specs_kept(feats, urban_fn=None, widths=None, left_hand=False):
             entry = short_memo.get(k)
             if entry is not None and entry[1] == id(ps_now) and entry[2] == ps_now[1]:
                 _note_photo_miss()
-                return _passage_widths(feats, list(entry[0]))
+                return list(entry[0])
         keep = True             # (specs made while a download failed are not remembered: asked again, PR #634)
         import germanroads
         extra = (widths is not None, bool(left_hand)) + ((MEASURED_SPECS,) if widths is not None else ()) + (
@@ -4413,30 +4384,6 @@ def _rule_cols(table, n):
 
 def _osm_values(feats, name, lo, hi):
     """_osm of every feature (NaN for None; earthfast roadnet::columns::osm_values)."""
-    if name == "maxspeed":
-        n = len(feats)
-        col = feats.attrs.get("osm_maxspeed")
-        if col is None:
-            return np.full(n, np.nan)
-        col = np.asarray(col)
-        if col.dtype.kind in "fiub":
-            v = col[:n].astype(np.float64)
-        else:
-            from de_street_enhancer import speed_limits as _de_sl
-
-            def _ms_num(x):
-                got = _de_sl.parse_maxspeed_kph(x)
-                return np.nan if (got is None or got <= 0.0) else float(got)
-
-            v = np.array([_ms_num(x) for x in col[:n].tolist()], np.float64)
-        with np.errstate(invalid="ignore"):
-            bad = ~np.isfinite(v)
-            if lo is not None:
-                bad |= v < lo
-            if hi is not None:
-                bad |= v > hi
-        v[bad] = np.nan
-        return v
     import fast
     fast.require(379, "osm_values")
     return fast._ef.osm_values(feats.attrs.get("osm_" + name), len(feats), None if lo is None else float(lo),
@@ -16113,7 +16060,6 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                             # Retain the strip in its original order until its replacement succeeds.
                             ch["_v3_fallback"] = True
                         chunks.append(ch)
-                        chunks.append(ch)
     decks_near = []                             # (retaining_walls: none under a bridge)
     traffic_decks = []                          # genuine bridge geometry only, never the tunnel vaults below
     deck_walk = {}                              # the bridges that carry sidewalks (deck_walks)
@@ -17865,10 +17811,13 @@ class GeoTracker:
         fwd_building = (fwd_building & self.building) | urgent_keys
         self.forward_pending = fwd_building
         pending_jobs = []
+        take_n = max(0, limit - len(self.building))
+        started_here = 0
         for item in ordered:
             k, content, skin, make = item
-            if len(self.building) < limit and k not in self.building and self.retry.get(k, 0.0) <= now:
+            if started_here < take_n and k not in self.building and self.retry.get(k, 0.0) <= now:
                 self._start_job(conn, aid, loop, build, k, content, skin, make, now, urgent=(k in urgent_keys))
+                started_here += 1
             elif k not in self.building:
                 pending_jobs.append(item)
         self._pending = (pending_jobs, conn, aid, loop, build, limit)
@@ -17963,7 +17912,7 @@ class GeoTracker:
         g0, epoch = self.skin_version(k), self.swap_epoch
         fut = self.futs[k] = loop.run_in_executor(self.pool, job, aid, k[0], k[1], content, skin, make)
         fut.add_done_callback(lambda f, kk=k, a=aid, c=content, sk=skin, m=make, lp=loop, g=g0, e=epoch:
-                              self._built(conn, a, kk, f, c, sk, m, lp, g, e))
+                              self._built(conn, a, kk, f, c, sk, m, g, e, lp))
 
     def _forget_left_shorts(self, now):
         """The short-build state (shorts, short_due) of a tile left without a drop."""
@@ -18062,7 +18011,7 @@ class GeoTracker:
                 continue
             self._start_job(conn, aid, loop, build, k, content, skin, make, now, urgent=(k in urgent_keys))
 
-    def _built(self, conn, aid, key, fut, content, skin, make, loop=None, gen=None, epoch=None):
+    def _built(self, conn, aid, key, fut, content, skin, make, gen=None, epoch=None, loop=None):
         fwd = getattr(self, "forward_pending", None)
         if fwd is not None:
             fwd.discard(key)
@@ -18104,7 +18053,6 @@ class GeoTracker:
             or ((local_swap or getattr(s, "roadstate", None) is not None) and global_gen != self.skin_gen))
         if obsolete_skin and not content and not make:
             # A reskin has already made the new generation due, even if this job failed.
-            return
             return
         try:
             res = fut.result()

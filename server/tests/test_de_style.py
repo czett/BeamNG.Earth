@@ -322,7 +322,7 @@ class TestDeStyleContract(unittest.TestCase):
         ring = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], dtype=np.float64)
         spec_st = buildings.Spec(
             ring=ring, floors=3, floor_h=2.8, height=8.4, min_h=0.0,
-            roof="gabled", cls="apartments", seed=0.42, door=(0, 5.0),
+            roof="gabled", cls="house", seed=0.42, door=(0, 5.0),
             street=(0,), front=0, de_in=True,
         )
         mat_idx = {m: (i, (255, 255, 255, 255)) for i, m in enumerate(buildings.MATERIALS)}

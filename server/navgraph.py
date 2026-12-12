@@ -56,6 +56,25 @@ SIMPLIFY_M = 0.6            # a shape point is kept where the chord would be off
 MAX_EDGE_M = 80.0           # long straight edges are split (the AI and the spawner like shorter ones)
 WINDOW_M = 1100.0           # half size of the square around the player the graph covers
 CURVE_ACCEL = 2.0           # m/s^2: comfortable lateral acceleration, a driving target rather than a posted limit
+MOTORWAY_CURVE_ACCEL = 3.2  # m/s^2: banked motorway/trunk sweeps (avoids AI braking on gentle Autobahn curves)
+HIGHWAY_CLASSES = {"motorway", "trunk"}
+ROAD_CLASS_CODES = {
+    "motorway": 1,
+    "motorway_link": 2,
+    "trunk": 3,
+    "trunk_link": 4,
+    "primary": 5,
+    "primary_link": 6,
+    "secondary": 7,
+    "secondary_link": 8,
+    "tertiary": 9,
+    "residential": 10,
+    "living_street": 11,
+    "unclassified": 12,
+    "service": 13,
+    "tertiary_link": 14,
+}
+DE_RICHTGESCHWINDIGKEIT_MS = 130.0 / 3.6
 BRAKE_ACCEL = 2.5           # m/s^2: spread a tight bend's target back along its approaches
 NARROW_M = 5.5              # narrower two-way town streets need slower encounters with oncoming traffic (parked cars,
 NARROW_MS = 30.0 / 3.6      # doors); a narrow rural road keeps its limit (the Netherlands' 60 km/h country roads, ~5 m
@@ -204,23 +223,80 @@ def rough_road(feats, i):
 
 
 # Corridor-specific longitudinal rumble strip inventories are not available in OSM. This deliberately narrow
-# country/road heuristic uses the road agency guidance documented in docs/RUMBLE_STRIPS.md.
+# country/road heuristic uses the road agency guidance documented in docs/RUMBLE_STRIPS.md, plus German
+# Autobahn outer-edge Rüttelstreifen (motorways only).
 RUMBLE_COUNTRIES = {"AU", "NZ", "US"}
+RUMBLE_MOTORWAY_ONLY_COUNTRIES = {"DE"}
 RUMBLE_RURAL_CLASSES = {"trunk", "primary", "secondary"}
 
 
 def rumble_eligible(country, spec):
     """Whether this carriageway gets the lane-departure rumble heuristic, not which painted lines exist."""
-    if str(country or "").upper() not in RUMBLE_COUNTRIES or getattr(spec, "kind", None) != "paved":
+    cc = str(country or "").upper()
+    if getattr(spec, "kind", None) != "paved" or getattr(spec, "link", False):
         return False
-    if getattr(spec, "link", False):
+    if cc in RUMBLE_MOTORWAY_ONLY_COUNTRIES:
+        return getattr(spec, "cls", None) == "motorway"
+    if cc not in RUMBLE_COUNTRIES:
         return False
     if getattr(spec, "cls", None) == "motorway":
         return True
     return getattr(spec, "cls", None) in RUMBLE_RURAL_CLASSES and not getattr(spec, "urban", True)
 
 
-def road_mph(feats, i, spec, mph=True, at=0.5, country=None, de_on=False):
+def is_unlimited_autobahn(feats, i, spec, at=0.5, country=None):
+    """Whether road feature i at fraction at is an unlimited German Autobahn mainline segment."""
+    if str(country or "").upper() != "DE":
+        return False
+    if spec is None or getattr(spec, "cls", None) != "motorway" or getattr(spec, "link", False):
+        return False
+    speed = getattr(feats, "rules", {}).get("max_speed_kmh")
+    if speed is not None:
+        for r in speed.rows(i):
+            if speed.start[r] <= at <= speed.end[r]:
+                v = float(speed.value[r])
+                if math.isfinite(v) and v > 0:
+                    return False
+    osm_ms = getattr(feats, "attrs", {}).get("osm_maxspeed")
+    if osm_ms is not None and 0 <= i < len(osm_ms) and osm_ms[i] is not None:
+        raw = str(osm_ms[i]).strip().lower()
+        if raw in ("none", "de:motorway", "0", "0.0"):
+            return True
+        if raw not in ("", "nan", "null", "unknown", "signals", "variable", "implicit"):
+            return False
+    return True
+
+
+def highway_flag(feats, i, spec, at=0.5, country=None):
+    """Optional edge[12] highway metadata: 2 = unlimited German Autobahn, 1 = posted motorway/trunk mainline, 0 = other."""
+    if spec is None or getattr(spec, "link", False) or getattr(spec, "cls", None) not in HIGHWAY_CLASSES:
+        return 0
+    if is_unlimited_autobahn(feats, i, spec, at=at, country=country):
+        return 2
+    return 1
+
+
+def road_class_name(spec):
+    """Canonical road-class name for navgraph edge metadata (e[13]), or None."""
+    if spec is None:
+        return None
+    cls = getattr(spec, "cls", None)
+    if getattr(spec, "link", False):
+        link_name = f"{cls}_link"
+        if link_name in ROAD_CLASS_CODES:
+            return link_name
+    if cls in ROAD_CLASS_CODES:
+        return cls
+    return None
+
+
+def road_class_code(spec):
+    """Compact integer road-class code (ROAD_CLASS_CODES) for navgraph edge[13], or 0."""
+    name = road_class_name(spec)
+    return ROAD_CLASS_CODES.get(name, 0) if name else 0
+
+
+def road_mph(feats, i, spec, mph=True, at=0.5, country=None, de_on=False, propagated=None):
     """The speed limit (mph) of road feature i at fraction at (default: its middle), else the class default
     (capped in town for arterials), or None for a class the AI does not drive. Shared by the graph and the speed-limit
     signs (speedsigns.py), so a sign shows what the traffic drives. de_on (the German junction signs, the graph's):
@@ -234,6 +310,14 @@ def road_mph(feats, i, spec, mph=True, at=0.5, country=None, de_on=False):
                 value = float(speed.value[r])
                 if math.isfinite(value) and value > 0:
                     return value / 1.609344
+    import de_enhancer
+    if country == "DE" and de_enhancer.enabled():
+        from de_street_enhancer import speed_limits as _de_sl
+        lim_kph = _de_sl.resolve_feature_limit_kph(feats, i, spec, at=at, country="DE", propagated=propagated)
+        if lim_kph is not None:
+            if lim_kph <= 0.0:
+                return _de_sl.DE_RICHTGESCHWINDIGKEIT_KMH / 1.609344
+            return lim_kph / 1.609344
     if de_on:
         zone = feats.attrs.get("osm_zone_maxspeed")
         if zone is not None and isinstance(zone[i], str):
@@ -291,7 +375,7 @@ def _rdp(p, tol):
     return np.flatnonzero(keep)
 
 
-def _speed_profile(xy, width, oneway, limit=math.inf, urban=True):
+def _speed_profile(xy, width, oneway, limit=math.inf, urban=True, curve_accel=CURVE_ACCEL):
     """Advisory speeds at graph points. Both directions can brake before a bend; legal limits stay in road_mph.
     No curve is invented between separate roads, and straight wide roads keep their original target."""
     target = min(limit, NARROW_MS) if urban and not oneway and width < NARROW_M else limit
@@ -307,7 +391,7 @@ def _speed_profile(xy, width, oneway, limit=math.inf, urban=True):
         radius[bend] = la[bend] * lb[bend] * chord[bend] / (2 * cross[bend])
         reversal = (~bend) & ((a * b).sum(1) < 0)
         radius[reversal] = 0.0
-        v2[1:-1] = np.minimum(v2[1:-1], np.maximum(dnp.sq(10 / 3.6), CURVE_ACCEL * radius))
+        v2[1:-1] = np.minimum(v2[1:-1], np.maximum(dnp.sq(10 / 3.6), curve_accel * radius))
     for j in range(1, len(xy)):
         v2[j] = min(v2[j], v2[j - 1] + 2 * BRAKE_ACCEL * lengths[j - 1])
     for j in range(len(xy) - 2, -1, -1):
@@ -509,6 +593,8 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
     posted = {}                 # id(edge) -> its posted limit where the AI's target is not it (posted_field)
     rough_edges = set()          # id(edge) -> OSM smoothness class says traffic should not overspeed
     rumble_edges = set()         # id(edge) -> likely ATLM/rural rumble strip corridor
+    highway_edges = {}           # id(edge) -> 1 (posted motorway/trunk) | 2 (unlimited DE Autobahn)
+    road_class_edges = {}        # id(edge) -> ROAD_CLASS_CODES int
     carriage, carriage_ll = [], []     # sampled ground carriageways, with heights batched below
     signal_parts, signal_walks, signal_depths, signal_seen = [], {}, {}, set()
     copies = roads.copies_of(feats_list)
@@ -541,6 +627,11 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
         bspecs = roads.bridge_specs(feats)
         tspecs = roads.tunnel_specs(feats)
         specs = [sp if sp is not None else bs if bs is not None else ts for sp, bs, ts in zip(rspecs, bspecs, tspecs)]
+        import de_enhancer
+        de_propagated = None
+        if country == "DE" and de_enhancer.enabled():
+            from de_street_enhancer import speed_limits as _de_sl
+            de_propagated = _de_sl.propagate_urban_limits(feats, specs, country="DE")
         rules = feats.rules
         sub = rules.get("subclass")
         con = rules.get("connectors")
@@ -695,7 +786,8 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                           if spec.lanes or tags else _lanes(w, False, n))
             else:
                 lo, li = _lanes(w, direction != 0, spec.lanes)
-            profile = _speed_profile(xy, w, direction != 0, urban=bool(getattr(spec, "urban", True)))
+            curve_a = MOTORWAY_CURVE_ACCEL if (spec.cls in HIGHWAY_CLASSES and not getattr(spec, "link", False)) else CURVE_ACCEL
+            profile = _speed_profile(xy, w, direction != 0, urban=bool(getattr(spec, "urban", True)), curve_accel=curve_a)
             # (a pass road's widened hairpins: its half width there, roads.hairpin_extra on its whole line)
             hx = roads.hairpin_extra(frame, spec, np.asarray(p, np.float64)[:, :2])
             hxm = np.zeros(len(full)) if hx is None else dnp.interp(full, s, hx)
@@ -707,12 +799,16 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                 incoming = direction == 0 or (direction > 0) == (end == -1)   # unless one-way out of it
                 approaches[(names[j], fid, end)] = (names[nb], incoming)
             rough = rough_road(feats, i)
+            rc = road_class_code(spec)
             for j in range(len(names) - 1):
                 a, b = names[j], names[j + 1]
                 if a == b:
                     continue
                 at = (full[j] + full[j + 1]) / (2 * L)
-                legal = road_mph(feats, i, spec, mph, at=at, country=country, de_on=de_on) * MPH
+                hwy_flag = highway_flag(feats, i, spec, at=at, country=country)
+                legal = road_mph(feats, i, spec, mph, at=at, country=country, de_on=de_on, propagated=de_propagated) * MPH
+                if hwy_flag == 2:
+                    legal = max(legal, DE_RICHTGESCHWINDIGKEIT_MS)
                 in_tunnel = False
                 if tunnel_ranges and any(t0 <= at <= t1 for t0, t1 in tunnel_ranges):
                     # each end inside the tunnel on its built floor (an end past a portal is on the ground)
@@ -770,6 +866,10 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
                     rough_edges.add(id(edges[-1]))
                 if rumble_eligible(country, spec):
                     rumble_edges.add(id(edges[-1]))
+                if hwy_flag:
+                    highway_edges[id(edges[-1])] = hwy_flag
+                if rc:
+                    road_class_edges[id(edges[-1])] = rc
                 if in_tunnel:
                     tube_edges.add(id(edges[-1]))
     # The static props use 3D solved roads/decks. A 2D graph clearance line would falsely block every level below
@@ -864,18 +964,24 @@ def build(frame, feats_list, elev, centre, urban_fn=None, window=WINDOW_M, decks
             uniq.append(e)
     if tube_edges:
         portal_taper(nodes, uniq, tube_edges, set(tunnel_node))
-    for e in uniq:              # (posted limit e[10], rough flag e[11], rumble candidate e[12], after optional portal radius e[9])
+    for e in uniq:              # (posted e[9], rough e[10], rumble e[11], highway/unlimited e[12], roadClass e[13], after optional portal radius e[8])
         pf = posted.get(id(e))
         rough = id(e) in rough_edges
         rumble = id(e) in rumble_edges
-        if pf is not None or rough or rumble:
+        hwy = highway_edges.get(id(e), 0)
+        rc = road_class_edges.get(id(e), 0)
+        if pf is not None or rough or rumble or hwy or rc:
             if len(e) == 8:
                 e.append(None)
             e.append(pf)
-            if rough or rumble:
-                e.append(bool(rough))      # (false, not null: no hole before the rumble flag in the mod's array)
-            if rumble:
-                e.append(True)
+            if rough or rumble or hwy or rc:
+                e.append(bool(rough))      # (false, not null: no hole before rumble/highway/roadClass in the mod's array)
+            if rumble or hwy or rc:
+                e.append(bool(rumble))
+            if hwy or rc:
+                e.append(int(hwy))
+            if rc:
+                e.append(int(rc))
     lines = [ln for ln in lines if max(abs(ln[0] - cx), abs(ln[1] - cy), abs(ln[2] - cx), abs(ln[3] - cy)) <= window]
     return {"nodes": nodes, "edges": uniq, "signals": signals, "lines": lines,
             "trafficProfile": _traffic_profile(frame, density_lines, cx, cy), "mph": bool(mph)}

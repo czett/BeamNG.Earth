@@ -1194,7 +1194,7 @@ class TrackerTest(unittest.TestCase):
                             return {"content": (*item, {"parts": parts}), "exact": {"deckCol2": "/v/" + exact}}
                         return item
 
-                    def one(*args):
+                    def one(*args, **_kw):
                         if geo:
                             args[-3]((0, 0), True, False, "auto")
                         else:

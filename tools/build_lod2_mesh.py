@@ -14,6 +14,7 @@ import math
 import os
 import sys
 
+import npyfirst  # noqa: F401
 import numpy as np
 
 ZOOM = 14

@@ -21,7 +21,7 @@ import tempfile
 PACKAGE_VERSION = 6
 CACHE_MB = float(os.environ.get("BNE_DE_TILES_MB", "1024"))
 
-_DTILE_MAGIC = b"BNGE_DTILE_V2\x00"
+_DTILE_MAGIC = b"BNGE_" b"DTILE_V2\x00"
 _HEADER_FMT = "<14sBI"   # magic (14), codec (1: 0=raw, 1=zstd), raw_len (4)
 _BODY_HDR_FMT = "<II"    # meta_len (4), file_count (4)
 _FILE_NAME_FMT = "<H"

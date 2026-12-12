@@ -320,7 +320,7 @@ class WarmRoadsAndDeckSpansTest(unittest.TestCase):
                         captured["kwargs"] = kwargs
                         from concurrent.futures import Future
                         f = Future()
-                        f.set_result((None, {}, set()))
+                        f.set_result((np.zeros((16, 16, 3), dtype=np.uint8), {}, set()))
                         return f
 
                 s.block_pools = [(_FakePool(), None)]
@@ -505,7 +505,7 @@ class GeoTrackerSinglePassAndBackoffTest(unittest.TestCase):
                     mock.patch.object(de_enhancer, "in_germany", return_value=True), \
                     mock.patch.object(blockworker, "_tile_parts", side_effect=fake_tile_parts), \
                     mock.patch.object(blockworker, "_write_geo_content", side_effect=fake_write_geo), \
-                    mock.patch.object(blockworker, "_geo_skin", side_effect=lambda *a: (skin_ckeys.append(a[-1]), ("/v/rs.json", {"h": "s1"}))[1]), \
+                    mock.patch.object(blockworker, "_geo_skin", side_effect=lambda *a, **_kw: (skin_ckeys.append(a[12]), ("/v/rs.json", {"h": "s1"}))[1]), \
                     mock.patch.object(revisit, "ON", True):
                 full_ckey = blockworker._geo_content_key(
                     tile.key, 15, True, False, True, False, 0.0, None, "DE",

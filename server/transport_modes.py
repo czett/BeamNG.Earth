@@ -20,6 +20,7 @@ import urllib.parse
 import numpy as np
 
 import dmath
+import dnp
 import mapcells
 import netfetch
 import randomplace
@@ -420,8 +421,8 @@ def dist_m(lat1, lon1, lat2, lon2):
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dp = p2 - p1
     dl = math.radians(lon2 - lon1)
-    a = dmath.sin(dp / 2.0) ** 2 + dmath.cos(p1) * dmath.cos(p2) * dmath.sin(dl / 2.0) ** 2
-    return 2.0 * 6371008.8 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+    a = dnp.sq(dmath.sin(dp / 2.0)) + dmath.cos(p1) * dmath.cos(p2) * dnp.sq(dmath.sin(dl / 2.0))
+    return 2.0 * 6371008.8 * dmath.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
 
 
 def bearing_deg(lat1, lon1, lat2, lon2):
@@ -431,7 +432,7 @@ def bearing_deg(lat1, lon1, lat2, lon2):
     dy = (lat2 - lat1) * M_LAT
     if abs(dx) < 1e-9 and abs(dy) < 1e-9:
         return 0.0
-    return (math.degrees(math.atan2(dx, dy)) + 360.0) % 360.0
+    return (math.degrees(dmath.atan2(dx, dy)) + 360.0) % 360.0
 
 
 def offset_latlon(lat, lon, distance_m, bearing):
@@ -852,7 +853,7 @@ def _cells_around(lat, lon, radius_m, max_cells=16):
         return keys
     # Sort closest to (lat, lon) first using cell center approximation
     home = mapcells.cell_of(lat, lon)
-    keys.sort(key=lambda c: (c[1] - home[1]) ** 2 + (c[2] - home[2]) ** 2)
+    keys.sort(key=lambda c: dnp.sq(c[1] - home[1]) + dnp.sq(c[2] - home[2]))
     return keys[:max_cells]
 
 
@@ -969,7 +970,7 @@ def _seg_nearest(xy, p):
 
 
 def dnp_hypot(x, y):
-    return np.hypot(x, y)
+    return dnp.hypot(x, y)
 
 
 def snap_to_road(md, lat, lon, radius_m=350.0, classes=DRIVABLE_CLASSES, deadline=None, road_cells=None):
@@ -1008,7 +1009,7 @@ def snap_to_road(md, lat, lon, radius_m=350.0, classes=DRIVABLE_CLASSES, deadlin
                     continue
                 xy = np.stack([(arr[:, 0] - lon) * M_LAT * k, (arr[:, 1] - lat) * M_LAT], axis=1)
                 diffs = np.diff(xy, axis=0)
-                seg_lens = np.hypot(diffs[:, 0], diffs[:, 1])
+                seg_lens = dnp.hypot(diffs[:, 0], diffs[:, 1])
                 s = np.r_[0.0, np.cumsum(seg_lens)]
                 if s[-1] < 1.0:
                     continue
@@ -1022,10 +1023,10 @@ def snap_to_road(md, lat, lon, radius_m=350.0, classes=DRIVABLE_CLASSES, deadlin
                 at = s[j] + t * (s[j + 1] - s[j])
                 if s[-1] > 2.0 * END_CLEAR_M:
                     at = min(max(at, END_CLEAR_M), s[-1] - END_CLEAR_M)
-                qx = float(np.interp(at, s, xy[:, 0]))
-                qy = float(np.interp(at, s, xy[:, 1]))
+                qx = float(dnp.interp(at, s, xy[:, 0]))
+                qy = float(dnp.interp(at, s, xy[:, 1]))
                 seg_dx, seg_dy = float(diffs[j, 0]), float(diffs[j, 1])
-                brg = (math.degrees(math.atan2(seg_dx, seg_dy)) + 360.0) % 360.0 if (seg_dx * seg_dx + seg_dy * seg_dy) > 1e-6 else 0.0
+                brg = (math.degrees(dmath.atan2(seg_dx, seg_dy)) + 360.0) % 360.0 if (seg_dx * seg_dx + seg_dy * seg_dy) > 1e-6 else 0.0
                 slat = round(float(lat + qy / M_LAT), 6)
                 slon = round(float(lon + qx / (M_LAT * k)), 6)
                 rname = _clean(name_col[i])
@@ -1071,16 +1072,16 @@ def _road_candidates(md, lat, lon, min_m, max_m, classes=DRIVABLE_CLASSES, deadl
                     continue
                 xy = np.stack([(arr[:, 0] - lon) * M_LAT * k, (arr[:, 1] - lat) * M_LAT], axis=1)
                 diffs = np.diff(xy, axis=0)
-                s = np.r_[0.0, np.cumsum(np.hypot(diffs[:, 0], diffs[:, 1]))]
+                s = np.r_[0.0, np.cumsum(dnp.hypot(diffs[:, 0], diffs[:, 1]))]
                 if s[-1] < 8.0:
                     continue
                 mid_s = s[-1] * 0.5
-                qx = float(np.interp(mid_s, s, xy[:, 0]))
-                qy = float(np.interp(mid_s, s, xy[:, 1]))
+                qx = float(dnp.interp(mid_s, s, xy[:, 0]))
+                qy = float(dnp.interp(mid_s, s, xy[:, 1]))
                 d = math.hypot(qx, qy)
                 if min_m <= d <= max_m:
                     mid_j = max(0, min(len(diffs) - 1, int(np.searchsorted(s, mid_s) - 1)))
-                    brg = (math.degrees(math.atan2(float(diffs[mid_j, 0]), float(diffs[mid_j, 1]))) + 360.0) % 360.0
+                    brg = (math.degrees(dmath.atan2(float(diffs[mid_j, 0]), float(diffs[mid_j, 1]))) + 360.0) % 360.0
                     out.append({
                         "lat": round(float(lat + qy / M_LAT), 6),
                         "lon": round(float(lon + qx / (M_LAT * k)), 6),
@@ -1383,7 +1384,7 @@ def _snap_site_aisle(md, poi_lat, poi_lon, road_cells, bld_polys, max_dist_m=SIT
                     continue
                 xy = np.stack([(arr[:, 0] - poi_lon) * M_LAT * k, (arr[:, 1] - poi_lat) * M_LAT], axis=1)
                 diffs = np.diff(xy, axis=0)
-                seg_lens = np.hypot(diffs[:, 0], diffs[:, 1])
+                seg_lens = dnp.hypot(diffs[:, 0], diffs[:, 1])
                 s = np.r_[0.0, np.cumsum(seg_lens)]
                 if s[-1] < 5.0:
                     continue
@@ -1394,14 +1395,14 @@ def _snap_site_aisle(md, poi_lat, poi_lon, road_cells, bld_polys, max_dist_m=SIT
                 at0 = min(max(s[j] + t * (s[j + 1] - s[j]), end_clr), s[-1] - end_clr)
                 cand_s = [at0, s[-1] * 0.5, end_clr, s[-1] - end_clr]
                 for at in cand_s:
-                    qx = float(np.interp(at, s, xy[:, 0]))
-                    qy = float(np.interp(at, s, xy[:, 1]))
+                    qx = float(dnp.interp(at, s, xy[:, 0]))
+                    qy = float(dnp.interp(at, s, xy[:, 1]))
                     cd = math.hypot(qx, qy)
                     if cd > max_dist_m:
                         continue
                     sj = max(0, min(len(diffs) - 1, int(np.searchsorted(s, at) - 1)))
                     seg_dx, seg_dy = float(diffs[sj, 0]), float(diffs[sj, 1])
-                    brg = (math.degrees(math.atan2(seg_dx, seg_dy)) + 360.0) % 360.0 if (seg_dx * seg_dx + seg_dy * seg_dy) > 1e-6 else 0.0
+                    brg = (math.degrees(dmath.atan2(seg_dx, seg_dy)) + 360.0) % 360.0 if (seg_dx * seg_dx + seg_dy * seg_dy) > 1e-6 else 0.0
                     slat = float(poi_lat + qy / M_LAT)
                     slon = float(poi_lon + qx / (M_LAT * k))
                     if not _clear_of_buildings(slat, slon, poi_lat, poi_lon, bld_polys, BLD_CLEAR_M, brg, 3.5, 1.5):
@@ -1449,11 +1450,11 @@ def _snap_parking_lot(md, poi_lat, poi_lon, infra_cells, land_cells, road_cells,
                     continue
                 pts = np.vstack([oxy, oxy[:1]]) if not np.allclose(oxy[0], oxy[-1]) else oxy
                 edges = np.diff(pts, axis=0)
-                elens = np.hypot(edges[:, 0], edges[:, 1])
+                elens = dnp.hypot(edges[:, 0], edges[:, 1])
                 if not len(elens) or elens.max() < 3.0:
                     continue
                 li = int(elens.argmax())
-                brg = (math.degrees(math.atan2(float(edges[li, 0]), float(edges[li, 1]))) + 360.0) % 360.0
+                brg = (math.degrees(dmath.atan2(float(edges[li, 0]), float(edges[li, 1]))) + 360.0) % 360.0
                 cx, cy = float(oxy[:, 0].mean()), float(oxy[:, 1].mean())
                 cands = [(0.0, 0.0)]
                 _, nj, nt = _seg_nearest(pts, np.zeros(2))
@@ -1524,7 +1525,7 @@ def _snap_building_perimeter_bay(md, poi_lat, poi_lon, road_cells, bld_polys, ma
                 continue
             if math.hypot(px - rx, py - ry) < 4.5:
                 continue
-            brg = (math.degrees(math.atan2(ex, ey)) + 360.0) % 360.0
+            brg = (math.degrees(dmath.atan2(ex, ey)) + 360.0) % 360.0
             slat = float(poi_lat + py / M_LAT)
             slon = float(poi_lon + px / (M_LAT * k))
             if not _clear_of_buildings(slat, slon, poi_lat, poi_lon, bld_polys, BLD_CLEAR_M, brg, 3.5, 1.5):

@@ -97,6 +97,21 @@ class GraphTest(unittest.TestCase):
         self.assertFalse(navgraph.rumble_eligible("GB", rural_primary))
         self.assertFalse(navgraph.rumble_eligible("AU", link))
         self.assertFalse(navgraph.rumble_eligible("AU", gravel))
+        # German Autobahn outer edge Rüttelstreifen: motorways only (not links or lower classes)
+        self.assertTrue(navgraph.rumble_eligible("DE", motorway))
+        self.assertFalse(navgraph.rumble_eligible("DE", rural_primary))
+        self.assertFalse(navgraph.rumble_eligible("DE", urban_primary))
+        self.assertFalse(navgraph.rumble_eligible("DE", link))
+        self.assertFalse(navgraph.rumble_eligible("DE", gravel))
+
+    def test_rumble_flag_is_serialized_for_german_autobahn(self):
+        f = features([[(0, 0), (500, 0)]], ["motorway"])
+        f.rules["connectors"] = rules([(0, "A", 0.0, 0.0), (0, "B", 1.0, 1.0)])
+        de = navgraph.build(FRAME, [f], flat, (0.0, 0.0), mph=False, country="DE",
+                            urban_fn=lambda lat, lon: np.zeros_like(lat, dtype=bool))
+        self.assertTrue(de["edges"])
+        self.assertTrue(all(len(e) > 11 and e[11] is True for e in de["edges"]),
+                        "German Autobahn mainline edges carry the rumble flag")
 
     def test_rumble_flag_is_serialized_for_rural_australian_highway(self):
         f = features([[(0, 0), (500, 0)]], ["primary"])
@@ -118,7 +133,9 @@ class GraphTest(unittest.TestCase):
         self.assertAlmostEqual(p["roadDensityKmKm2"], 0.3 / (np.pi * 0.75 ** 2), places=2)
         self.assertEqual(p["roadClass"], "primary")
         self.assertIn("target", p)
-        self.assertTrue(all(len(e) == 8 for e in g["edges"]), "the edges as before")
+        self.assertTrue(all(len(e) >= 14 and e[13] == navgraph.ROAD_CLASS_CODES["primary"] and e[12] == 0
+                            for e in g["edges"]),
+                        "primary edges carry compact roadClass code and highway flag 0")
 
     def test_rough_osm_smoothness_marks_road_without_changing_speed_targets(self):
         """Roughness is metadata for the traffic driver profile, not a fabricated speed limit."""
@@ -1112,10 +1129,6 @@ class RulesTest(unittest.TestCase):
         self.assertFalse(navgraph.road_rules("FR")["mph"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PostedLimitTest(unittest.TestCase):
     """GitHub #1061: an edge's posted limit (e[9]) where its AI target (e[5]) is not it, or not mapped."""
 
@@ -1126,3 +1139,74 @@ class PostedLimitTest(unittest.TestCase):
         self.assertEqual(ng.posted_field(24.6, 18.0, True), 24.6)     # (a bend: the limit)
         self.assertEqual(ng.posted_field(24.6, 18.0, False), -24.6)   # (the class's default: negative)
         self.assertIsNone(ng.posted_field(None, 10.0, True))
+
+
+class AutobahnMetadataTest(unittest.TestCase):
+    """Loop 8: Autobahn unlimited vs posted motorway edge metadata (e[12]) and motorway curve comfort."""
+
+    def test_german_autobahn_unlimited_vs_posted_edge_flag(self):
+        f = features([[(0, 0), (400, 0)]], ["motorway"])
+        f.rules["connectors"] = rules([(0, "A", 0.0, 0.0), (0, "B", 1.0, 1.0)])
+        f.rules["oneway"] = rules([(0, 1.0)], "float")
+        g_unlim = navgraph.build(FRAME, [f], flat, (0.0, 0.0), mph=False, country="DE",
+                                 urban_fn=lambda lat, lon: np.zeros_like(lat, dtype=bool))
+        self.assertTrue(g_unlim["edges"])
+        self.assertTrue(all(len(e) >= 13 and e[12] == 2 for e in g_unlim["edges"]),
+                        "untagged rural DE motorway emits unlimited Autobahn flag e[12] == 2")
+        self.assertTrue(all(e[5] >= navgraph.DE_RICHTGESCHWINDIGKEIT_MS - 0.1 for e in g_unlim["edges"]),
+                        "unlimited DE Autobahn keeps >= 130 km/h baseline target")
+
+        f.rules["max_speed_kmh"] = rules([(0, 120.0)], "float")
+        g_posted = navgraph.build(FRAME, [f], flat, (0.0, 0.0), mph=False, country="DE",
+                                  urban_fn=lambda lat, lon: np.zeros_like(lat, dtype=bool))
+        self.assertTrue(all(len(e) >= 13 and e[12] == 1 for e in g_posted["edges"]),
+                        "posted 120 km/h DE motorway emits highway flag e[12] == 1, not unlimited")
+
+    def test_motorway_gentle_curve_uses_higher_lateral_accel(self):
+        # Arc of radius ~500 m: standard CURVE_ACCEL (2.0) caps at ~31.6 m/s (114 km/h),
+        # while MOTORWAY_CURVE_ACCEL (3.2) allows ~40.0 m/s (144 km/h).
+        r = 500.0
+        ang = np.linspace(0.0, 0.4, 9)
+        xy = np.column_stack([r * np.sin(ang), r * (1.0 - np.cos(ang))])
+        v_std = navgraph._speed_profile(xy, 7.4, True, limit=40.0, urban=False, curve_accel=navgraph.CURVE_ACCEL)
+        v_mw = navgraph._speed_profile(xy, 7.4, True, limit=40.0, urban=False, curve_accel=navgraph.MOTORWAY_CURVE_ACCEL)
+        self.assertGreater(float(v_mw.min()), float(v_std.min()) + 5.0,
+                           "banked motorway curve profile avoids unnecessary braking")
+
+    def test_road_class_codes_emitted_and_survive_short_ids(self):
+        expected = [
+            ("motorway", False, "motorway"),
+            ("motorway", True, "motorway_link"),
+            ("trunk", False, "trunk"),
+            ("trunk", True, "trunk_link"),
+            ("primary", False, "primary"),
+            ("primary", True, "primary_link"),
+            ("secondary", False, "secondary"),
+            ("secondary", True, "secondary_link"),
+            ("tertiary", False, "tertiary"),
+            ("tertiary", True, "tertiary_link"),
+            ("residential", False, "residential"),
+            ("living_street", False, "living_street"),
+            ("unclassified", False, "unclassified"),
+            ("service", False, "service"),
+        ]
+        self.assertEqual({name for _, _, name in expected}, set(navgraph.ROAD_CLASS_CODES))
+        for cls, is_link, name in expected:
+            with self.subTest(name=name):
+                f = features([[(0, 0), (120, 0)]], [cls], subclasses=[(0, "link")] if is_link else [])
+                f.rules["connectors"] = rules([(0, "A", 0.0, 0.0), (0, "B", 1.0, 1.0)])
+                g = navgraph.build(FRAME, [f], flat, (0.0, 0.0), mph=False)
+                self.assertTrue(g["edges"])
+                want_code = navgraph.ROAD_CLASS_CODES[name]
+                for e in g["edges"]:
+                    self.assertGreaterEqual(len(e), 14)
+                    self.assertEqual(e[13], want_code)
+                short = navgraph.short_ids(g)
+                self.assertTrue(short["edges"])
+                for e in short["edges"]:
+                    self.assertGreaterEqual(len(e), 14)
+                    self.assertEqual(e[13], want_code)
+
+
+if __name__ == "__main__":
+    unittest.main()

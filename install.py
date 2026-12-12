@@ -226,7 +226,10 @@ def choose_user_dir(args):
 
 # files made in the installed copy at install time, not in the source (skypatch.py): not part of its hash. (The DDS
 # textures made from mod/texture_sources, modtextures.py, are not either: they are checked against its stamp.)
-GENERATED = ("lua/ge/extensions/beamngEarth/skypatch_flag.lua",)
+GENERATED = (
+    "lua/ge/extensions/beamngEarth/skypatch_flag.lua",
+    "lua/ge/extensions/beamngEarth/interiorpatch_flag.lua",
+)
 
 
 def tree_hash(path, skip=()):

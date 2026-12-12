@@ -8,10 +8,16 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+os.environ.setdefault("BNE_REGIONAL_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "regional"))
 
+import borderfixtures  # noqa: E402
 import geodesy  # noqa: E402
 import roads  # noqa: E402
 from de_street_enhancer import TileDiskCache, placement, sto_signs  # noqa: E402
+
+
+def setUpModule():
+    borderfixtures.require()
 
 
 # Munich center (DE) so germany.de_at(...) returns True

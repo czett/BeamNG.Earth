@@ -257,7 +257,7 @@ class RequestTest(unittest.TestCase):
         self.assertEqual((q["past_hours"], q["forecast_hours"]), ([str(weather.HIST_HOURS)], ["1"]))
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(weather.url(39.29, -76.53, history=False)).query)
         self.assertEqual(q["hourly"][0].split(","), list(weather.HOURLY))
-        self.assertNotIn("past_hours", q)
+        self.assertEqual(q["past_hours"], [str(weather.PAST_HOURS)])
 
     def test_thunder_fields(self):
         """CAPE always (0 without it), the lightning potential only where the model has one (ICON-D2)."""

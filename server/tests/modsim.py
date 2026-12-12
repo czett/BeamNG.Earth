@@ -379,6 +379,7 @@ class Governor:
         self.heavy_frame = -math.inf
         self.quiet = 0
         self.blocked = False
+        self.heavy_ramp = None
         if target_ms is not None:
             self.set_target(target_ms)
 
@@ -428,6 +429,7 @@ class Governor:
         self.lane_use["far"] *= g["LANE_DECAY"]
         if self.heavy_pending and self.heavy_req < self.frame - 1:
             self.heavy_pending = False
+            self.heavy_ramp = None
         target = self.target_now()
         self.b_prev = self.b
         if self.quiet > 0:
@@ -442,7 +444,7 @@ class Governor:
         if self.b > g["LOADING_TARGET_MS"] and not self.heavy_pending:
             self.b = max(target, self.b - 1.0)
         if self.heavy_pending:
-            self.b = max(0.0, self.b - g["RAMP_DOWN_HEAVY"])
+            self.b = max(0.0, self.b - (self.heavy_ramp or g["RAMP_DOWN_HEAVY"]))
         elif has_work:
             if self.b < target:
                 self.b = min(target, self.b + (g["RAMP_UP_LOADING"] if self.loading else g["RAMP_UP"]))
@@ -498,20 +500,25 @@ class Governor:
 
     def _grant(self):
         self.heavy_pending, self.heavy_since = False, None
+        self.heavy_ramp = None
         self.heavy_frame = self.frame
         self.quiet = int(GOV["QUIET_AFTER"])
         self.b, self.tokens, self.blocked = 0.0, 0.0, True
         self.prev_heavy = True
         return True
 
-    def request_heavy(self, urgent=False):
+    def request_heavy(self, urgent=False, fast=False):
         g = GOV
         if self.heavy_frame == self.frame:
             return True
         if not self.heavy_pending:
             self.heavy_pending, self.heavy_since = True, self.frame
+            b0 = self.b_prev if (self.frame_units == 0 and not self.blocked) else self.b
+            self.heavy_ramp = max(g["RAMP_DOWN_HEAVY"], b0 / 6.0) if (fast or b0 > g["DEFAULT_TARGET_MS"]) else g["RAMP_DOWN_HEAVY"]
             if self.frame_units == 0 and not self.blocked:
-                self.b = max(0.0, self.b_prev - g["RAMP_DOWN_HEAVY"])
+                self.b = max(0.0, self.b_prev - self.heavy_ramp)
+        elif fast:
+            self.heavy_ramp = max(self.heavy_ramp or g["RAMP_DOWN_HEAVY"], self.b / 6.0)
         self.heavy_req = self.frame
         self.tokens = min(self.tokens, self.b)
         if urgent or self.cover:

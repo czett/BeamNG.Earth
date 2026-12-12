@@ -391,7 +391,7 @@ def _prism_ring(m, ring, z0: float, z1: float, mat, uv_scale: float = 4.0, cap_t
 def _ngon_ring(center, radius: float, sides: int = 12, phase: float = 0.0) -> np.ndarray:
     a = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False) + phase
     c = np.asarray(center, np.float64)[:2]
-    return np.column_stack((c[0] + radius * np.cos(a), c[1] + radius * np.sin(a)))
+    return np.column_stack((c[0] + radius * dnp.cos(a), c[1] + radius * dnp.sin(a)))
 
 
 def _cone(m, center, radius: float, z_eave: float, rise: float, sides: int, mat, cap_bot: bool = True) -> None:
@@ -411,7 +411,7 @@ def _cone(m, center, radius: float, z_eave: float, rise: float, sides: int, mat,
 
 def _gable_roof(m, c, u, v, hl: float, hw: float, z_eave: float, pitch_deg: float, roof_mat, wall_mat, overhang: float = 0.35) -> float:
     """Overhanging gabled roof + closed gable triangles; returns ridge Z."""
-    tan_p = math.tan(math.radians(float(np.clip(pitch_deg, 8.0, 68.0))))
+    tan_p = dmath.tan(math.radians(float(np.clip(pitch_deg, 8.0, 68.0))))
     hl_o = hl + overhang
     hw_o = hw + overhang
     ze = z_eave - overhang * tan_p
@@ -444,7 +444,7 @@ def _gable_roof(m, c, u, v, hl: float, hw: float, z_eave: float, pitch_deg: floa
 
 
 def _hip_roof(m, c, u, v, hl: float, hw: float, z_eave: float, pitch_deg: float, roof_mat, overhang: float = 0.35) -> float:
-    tan_p = math.tan(math.radians(float(np.clip(pitch_deg, 8.0, 65.0))))
+    tan_p = dmath.tan(math.radians(float(np.clip(pitch_deg, 8.0, 65.0))))
     hl_o, hw_o = hl + overhang, hw + overhang
     ze = z_eave - overhang * tan_p
     zr = z_eave + hw * tan_p
@@ -486,7 +486,7 @@ def _mansard_roof(m, c, u, v, hl: float, hw: float, z_eave: float, roof_mat) -> 
 
 def _barrel_roof(m, c, u, v, hl: float, hw: float, z_eave: float, rise: float, roof_mat, wall_mat, segs: int = 8) -> float:
     ts = [-hw + 2.0 * hw * k / segs for k in range(segs + 1)]
-    zs = [z_eave + rise * math.sqrt(max(0.0, 1.0 - (t / max(hw, 1e-4)) ** 2)) for t in ts]
+    zs = [z_eave + rise * math.sqrt(max(0.0, 1.0 - dnp.sq(t / max(hw, 1e-4)))) for t in ts]
 
     def at(s, t, z):
         p = c + u * s + v * t
@@ -599,7 +599,7 @@ def _draw_church(m, spec, ring, c, u, v, hl: float, hw: float, z0: float, z_eave
         apse_base = c_nave + u * hl_nave
         apse_z = z_eave - max(0.4, (z_eave - z0) * 0.10)
         angles = np.linspace(-math.pi / 2.0, math.pi / 2.0, 5)
-        ap_pts = [apse_base + u * (apse_r * math.cos(a)) + v * (apse_r * math.sin(a)) for a in angles]
+        ap_pts = [apse_base + u * (apse_r * dmath.cos(a)) + v * (apse_r * dmath.sin(a)) for a in angles]
         for p0, p1 in zip(ap_pts[:-1], ap_pts[1:]):
             m.quad((float(p0[0]), float(p0[1]), z0), (float(p1[0]), float(p1[1]), z0),
                    (float(p1[0]), float(p1[1]), apse_z), (float(p0[0]), float(p0[1]), apse_z),
@@ -678,7 +678,7 @@ def _draw_church(m, spec, ring, c, u, v, hl: float, hw: float, z0: float, z_eave
         elif steeple == "campanile":
             over = 0.25
             o = t_side + over
-            rise_c = o * math.tan(math.radians(25.0))
+            rise_c = o * dmath.tan(math.radians(25.0))
             pts_c = [t_pos + u * sx * o + v * sy * o for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
             apex_c = (float(t_pos[0]), float(t_pos[1]), float(z_shaft_top + rise_c))
             for i in range(4):
@@ -848,7 +848,7 @@ def _draw_fire_station(m, spec, ring, c, u, v, hl: float, hw: float, z0: float, 
         if L_e >= 4.0:
             du = (eb - ea) / L_e
             out_e = np.array([du[1], -du[0]], dtype=np.float64)
-            if abs(float(out_e @ u)) > abs(float(out_e @ v)):
+            if abs(float(dnp.matmul(out_e, u))) > abs(float(dnp.matmul(out_e, v))):
                 bay_along = v
                 bay_edge_v = out_e
                 bay_L = 2.0 * hw
@@ -1013,13 +1013,13 @@ def _draw_stadium(m, spec, ring, c, u, v, hl: float, hw: float, z0: float, z_eav
     gmax = z_eave - float(spec.height or 12.0)
     sides = 10 if lite else 16
     angles = np.linspace(0.0, 2.0 * math.pi, sides, endpoint=False)
-    outer = np.array([c + u * (hl * math.cos(a)) + v * (hw * math.sin(a)) for a in angles])
+    outer = np.array([c + u * (hl * dmath.cos(a)) + v * (hw * dmath.sin(a)) for a in angles])
 
     # Outer bowl & tiered stepped rings
     _prism_ring(m, outer, z0, gmax + (z_eave - gmax) * 0.45, conc_mat, uv_scale=4.0)
-    mid_ring = np.array([c + u * (hl * 0.86 * math.cos(a)) + v * (hw * 0.86 * math.sin(a)) for a in angles])
+    mid_ring = np.array([c + u * (hl * 0.86 * dmath.cos(a)) + v * (hw * 0.86 * dmath.sin(a)) for a in angles])
     _prism_ring(m, mid_ring, gmax + (z_eave - gmax) * 0.40, gmax + (z_eave - gmax) * 0.78, tier_mat, uv_scale=4.0)
-    rim_ring = np.array([c + u * (hl * 0.74 * math.cos(a)) + v * (hw * 0.74 * math.sin(a)) for a in angles])
+    rim_ring = np.array([c + u * (hl * 0.74 * dmath.cos(a)) + v * (hw * 0.74 * dmath.sin(a)) for a in angles])
     _prism_ring(m, rim_ring, gmax + (z_eave - gmax) * 0.74, z_eave, fascia_mat, uv_scale=4.0)
 
     # 4 corner floodlight pylons
@@ -1162,12 +1162,12 @@ def _draw_silo(m, spec, ring, c, u, v, hl: float, hw: float, z0: float, z_eave: 
     if not lite:
         for i in range(0, sides, 2):
             ang = 2.0 * math.pi * i / sides
-            dir_r = np.array([math.cos(ang), math.sin(ang)], dtype=np.float64)
+            dir_r = np.array([dmath.cos(ang), dmath.sin(ang)], dtype=np.float64)
             _box(m, c + dir_r * (rad + 0.03), dir_r, 0.04, 0.06, z0, z_eave, rib_mat)
 
     # Overhanging 30 deg conical roof
     over_r = rad + 0.35
-    cone_rise = over_r * math.tan(math.radians(30.0))
+    cone_rise = over_r * dmath.tan(math.radians(30.0))
     _cone(m, c, over_r, z_eave, cone_rise, sides, roof_mat)
 
 
@@ -1325,7 +1325,7 @@ def draw_skyline(m, spec, gmin: float, gmax: float, mat_idx, day: bool = False) 
             a, b = sr[i], sr[(i + 1) % 12]
             m.quad((float(a[0]), float(a[1]), z0), (float(b[0]), float(b[1]), z0),
                    (float(b[0]), float(b[1]), z1), (float(a[0]), float(a[1]), z1), uv, uv, uv, uv, plain_wall)
-        cone_top = (float(c[0]), float(c[1]), z1 + (rad + 0.35) * math.tan(math.radians(30.0)))
+        cone_top = (float(c[0]), float(c[1]), z1 + (rad + 0.35) * dmath.tan(math.radians(30.0)))
         for i in range(12):
             a, b = sr[i], sr[(i + 1) % 12]
             m.tri((float(a[0]), float(a[1]), z1), (float(b[0]), float(b[1]), z1), cone_top, uv, uv, uv, roof)
@@ -1350,7 +1350,7 @@ def draw_skyline(m, spec, gmin: float, gmax: float, mat_idx, day: bool = False) 
             a, b = p5[i], p5[(i + 1) % 5]
             m.quad((float(a[0]), float(a[1]), z0), (float(b[0]), float(b[1]), z0),
                    (float(b[0]), float(b[1]), z1), (float(a[0]), float(a[1]), z1), uv, uv, uv, uv, plain_wall)
-        zr = z1 + hw * math.tan(math.radians(float(spec.pitch or 48.0)))
+        zr = z1 + hw * dmath.tan(math.radians(float(spec.pitch or 48.0)))
         r_pt = cn + u * hl_n
         l_pt = cn - u * hl_n
         m.quad((float(p5[0][0]), float(p5[0][1]), z1), (float(p5[1][0]), float(p5[1][1]), z1),
@@ -1390,7 +1390,7 @@ def draw_skyline(m, spec, gmin: float, gmax: float, mat_idx, day: bool = False) 
     if kind == "townhall":
         # Block (16) + roof (8) + 2 stepped gable silhouettes (8) + Dachreiter shaft (16) + 4-tri spire (12) = 60 verts
         _sky_box_walls(m, c, u, v, hl, hw, z0, z1, wall)
-        zr = z1 + hw * math.tan(math.radians(float(spec.pitch or 44.0)))
+        zr = z1 + hw * dmath.tan(math.radians(float(spec.pitch or 44.0)))
         m.quad(tuple((c - u * hl - v * hw).tolist()) + (z1,), tuple((c + u * hl - v * hw).tolist()) + (z1,),
                tuple((c + u * hl).tolist()) + (zr,), tuple((c - u * hl).tolist()) + (zr,), uv, uv, uv, uv, roof)
         m.quad(tuple((c + u * hl + v * hw).tolist()) + (z1,), tuple((c - u * hl + v * hw).tolist()) + (z1,),
@@ -1428,7 +1428,7 @@ def draw_skyline(m, spec, gmin: float, gmax: float, mat_idx, day: bool = False) 
         _sky_box_walls(m, c, u, v, hl, hw, z0, z1, wall)
         rise = max(1.2, hw * 0.24)
         ts = [-hw, -hw * 0.4, hw * 0.4, hw]
-        zs = [z1 + rise * math.sqrt(max(0.0, 1.0 - (t / max(hw, 1e-4)) ** 2)) for t in ts]
+        zs = [z1 + rise * math.sqrt(max(0.0, 1.0 - dnp.sq(t / max(hw, 1e-4)))) for t in ts]
         for k in range(3):
             a0 = c + u * hl + v * ts[k]
             a1 = c + u * hl + v * ts[k + 1]
@@ -1485,7 +1485,7 @@ def draw_skyline(m, spec, gmin: float, gmax: float, mat_idx, day: bool = False) 
 
     if kind == "stadium":
         # 8-sided bowl (32) + 2 floodlight towers (24) = 56 verts
-        sr = np.array([c + u * (hl * math.cos(a)) + v * (hw * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 8, endpoint=False)])
+        sr = np.array([c + u * (hl * dmath.cos(a)) + v * (hw * dmath.sin(a)) for a in np.linspace(0, 2 * math.pi, 8, endpoint=False)])
         for i in range(8):
             a, b = sr[i], sr[(i + 1) % 8]
             m.quad((float(a[0]), float(a[1]), z0), (float(b[0]), float(b[1]), z0),
@@ -1503,7 +1503,7 @@ def draw_skyline(m, spec, gmin: float, gmax: float, mat_idx, day: bool = False) 
     if kind in ("palace", "train_station", "farm"):
         # Block (16) + pitched/mansard roof (14) + central cupola/risalit (16) = 46 verts
         _sky_box_walls(m, c, u, v, hl, hw, z0, z1, wall)
-        zr = z1 + hw * math.tan(math.radians(float(spec.pitch or 34.0)))
+        zr = z1 + hw * dmath.tan(math.radians(float(spec.pitch or 34.0)))
         m.quad(tuple((c - u * hl - v * hw).tolist()) + (z1,), tuple((c + u * hl - v * hw).tolist()) + (z1,),
                tuple((c + u * hl).tolist()) + (zr,), tuple((c - u * hl).tolist()) + (zr,), uv, uv, uv, uv, roof)
         m.quad(tuple((c + u * hl + v * hw).tolist()) + (z1,), tuple((c - u * hl + v * hw).tolist()) + (z1,),

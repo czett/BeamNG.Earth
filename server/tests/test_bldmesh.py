@@ -58,7 +58,12 @@ def digest(b):
         looks = b._Looks(sp.seed)
         lite = r.random() < 0.3
         m = b.Mesh()
-        ring = b.drawn_ring(sp)
+        if sp.roof != "flat" and sp.roof not in b.DOME_ROOFS and not getattr(sp, "hf", False):
+            c, u, hl, hw = b.oriented_box(sp.ring)
+            v = np.array([-u[1], u[0]])
+            ring = np.array([c - u * hl - v * hw, c + u * hl - v * hw, c + u * hl + v * hw, c - u * hl + v * hw])
+        else:
+            ring = b.drawn_ring(sp)
         sp.stoop, sp.sign = (r.randrange(len(ring)), r.uniform(0, 8)), r.randrange(len(ring))   # (on the drawn walls)
         z = r.uniform(3, 40)
         b._roof(m, sp, ring, z, looks, lite)

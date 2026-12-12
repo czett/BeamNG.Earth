@@ -1634,8 +1634,12 @@
     "macroDistances": [
       0,
       0,
-      150,
-      1500
+      100,
+      200
+    ],
+    "macroDistAtten": [
+      0,
+      1
     ],
     "baseColorDetailStrength": [
       0.3,
@@ -1667,9 +1671,9 @@
     ],
     "baseColorBaseTex": "/levels/beamng_earth/art/terrains/bngEarth_base_b.png",
     "baseColorBaseTexSize": 256,
-    "baseColorDetailTex": "/assets/materials/terrain/asphalt/asphalt/t_asphalt_b.png",
+    "baseColorDetailTex": "/temp/beamngEarth/terraintex/bne_rc_asphalt__asphalt__t_asphalt_b.png",
     "baseColorDetailTexSize": 4,
-    "baseColorMacroTex": "/assets/materials/terrain/asphalt/macro_asphalt/t_macro_asphalt_b.png",
+    "baseColorMacroTex": "/temp/beamngEarth/terraintex/bne_rc_asphalt__macro_asphalt__t_macro_asphalt_b.png",
     "baseColorMacroTexSize": 32,
     "normalBaseTex": "/levels/beamng_earth/art/terrains/bngEarth_base_nm.png",
     "normalBaseTexSize": 256,

@@ -555,7 +555,7 @@ def _standalone_towers(frame, md, elev, subs, layers, box, props, clearance):
     la2, lo2 = np.asarray(la2, np.float64), np.asarray(lo2, np.float64)
     _, _, z = frame.geodetic_to_enu(la2, lo2, np.asarray(elev(la2, lo2), np.float64))
     for x, y, zz in zip(e, n, np.asarray(z, np.float64)):
-        if len(placed_xy) and np.hypot(placed_xy[:, 0] - x, placed_xy[:, 1] - y).min() < DEDUPE_M:
+        if len(placed_xy) and dnp.hypot(placed_xy[:, 0] - x, placed_xy[:, 1] - y).min() < DEDUPE_M:
             continue
         row = [G_PYLON, round(float(x), 2), round(float(y), 2), round(float(zz), 2), 0.0, 1.0, PYLON_H, 0.0]
         if clearance is None or clearance.clear(row):

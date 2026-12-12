@@ -434,7 +434,7 @@ class SidecarSitesTest(unittest.TestCase):
         ("native/earthfast/src/host/restore_tiles.rs", "write"): "restore: places the entry's mask side if any",
         ("mod/beamng_earth/lua/ge/extensions/beamngEarth/satmat.lua", "maskOf"): "the mod: maskOf, by existence",
     }
-    PAT = re.compile(r"road_mask_name|put_road_mask|mask\.dds|_road\.dds|_road%\.dds|\"_road\"|'_road'|road_mask\b")
+    PAT = re.compile(r"road_mask_name|put_road_mask|(?<![a-z_])mask\.dds|_road\.dds|_road%\.dds|\"_road\"|'_road'|road_mask\b")
     DEF = {".py": re.compile(r"^(?:    )?(?:def|class)\s+(\w+)|^(\w+)\s*="),     # (module and method level)
            ".rs": re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)"),
            ".lua": re.compile(r"^\s*(?:local\s+)?function\s+(?:\w+[.:])?(\w+)")}
@@ -466,8 +466,9 @@ class SidecarSitesTest(unittest.TestCase):
     def test_every_site_known(self):
         found = self.scan()
         sidecar = {k: v for k, v in found.items()
-                   if any(t in "".join(v) for t in ("road_mask_name", "put_road_mask", "mask.dds", "_road.dds",
-                                                    "_road%.dds", "_road\""))}
+                   if any(t in "".join(v) for t in ("road_mask_name", "put_road_mask", "_road.dds",
+                                                    "_road%.dds", "_road\""))
+                   or re.search(r"(?<![a-z_])mask\.dds", "".join(v))}
         unknown = sorted(set(sidecar) - set(self.SITES))
         self.assertEqual(unknown, [], "a new reader or writer of the road mask file: through put_road_mask, "
                                       "then listed here")
