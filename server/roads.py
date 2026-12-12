@@ -369,6 +369,21 @@ def paints_edge_line(cls, style):
     return cls == "busway" or cls in (style.edge_classes or EDGE_LINE_CLASSES)
 
 
+def region_road_style(lat=None, lon=None, country=None):
+    """Resolve RegionPack-driven road markings & shoulder styling for (lat, lon, country)."""
+    import region_packs
+    pack = region_packs.resolve_region_pack(lat, lon, country_code=country)
+    return {
+        "pack_id": pack.id,
+        "centerline_color": pack.road_centerline_color,
+        "centerline_material": pack.road_centerline_material,
+        "double_yellow_centerline": pack.road_double_yellow_centerline,
+        "edge_line_material": pack.road_edge_line_material,
+        "shoulder_style": pack.road_shoulder_style,
+        "narrow_urban_sidelines": pack.narrow_urban_sidelines,
+    }
+
+
 # urban arterials not lined by buildings (roadwidth.py measures those): 4 lanes (Moab's Main Street, US-191,
 # 4 lanes + a turn lane in the photos, was drawn 9 m)
 # Ramps and slip roads (Overture subclass "link", any class): one lane and its shoulders, whatever the class
@@ -7329,7 +7344,7 @@ def section_lines(ex, feats, i, spec, pts, frame, lon, left_hand, country, ws):
 
 
 def extras(spec, pts, lon, left_hand=False, country=None, osm=None, ws=None, shift=None, defer_dashes=False, phase=0.,
-           lane_growth=None):
+           lane_growth=None, lat=None, region_pack=None):
     """The sidewalk / gutter / marking polylines of one road: [(look dict with m / tl / p, width, pts)].
     pts: its centreline (k, 3) in the anchor frame (a whole ground part: its broken lines' dashes start their cycle at
     its start, so they meet across tiles); lon: its longitude; country: ISO code (markings.style: the country's line
@@ -7338,9 +7353,13 @@ def extras(spec, pts, lon, left_hand=False, country=None, osm=None, ws=None, shi
     it tapers (taper_widths: its edges, curbs and lane lines follow); shift: its lines' shift (m, + left) at
     each point at a merge or split (shift_at: its markings only). Pure."""
     import markings
+    import region_packs
     from europewalks import LOW_EDGE_HEIGHT
     out = []
     st = markings.style(country, lon)
+    rpack = region_pack if region_pack is not None else (
+        region_packs.resolve_region_pack(lat, lon, country_code=country) if lat is not None else None
+    )
     import roadmarkings
     profile = roadmarkings.for_road(spec, country, lon)
     w, kind, urban, cls = spec[:4]
@@ -7485,14 +7504,17 @@ def extras(spec, pts, lon, left_hand=False, country=None, osm=None, ws=None, shi
         # the centre line (MUTCD 3B.01-02, TSRGD / RMS / IISR centre lines): too narrow a road has none; four lanes or
         # more get a solid line (the Americas: double solid yellow), and in the US a town's street a double solid one;
         # otherwise one broken line in the country's colour and town / country pattern
-        solid = lanes >= 4 or (st.double_centre_urban and urban)
-        if solid and (st.centre == "line_yellow" or sweden):
+        solid = lanes >= 4 or (st.double_centre_urban and urban) or (
+            rpack is not None and rpack.road_double_yellow_centerline and not spec.oneway
+        )
+        centre_mat = rpack.road_centerline_material if (rpack is not None and rpack.road_double_yellow_centerline) else st.centre
+        if solid and (centre_mat == "line_yellow" or sweden):
             for side in (1, -1):
-                mark("centre", st.centre, lw_, offset_polyline(pts, side * (st.double_gap + lw_) / 2))
+                mark("centre", centre_mat, lw_, offset_polyline(pts, side * (st.double_gap + lw_) / 2))
         elif solid:
-            mark("centre", st.centre, lw_, pts.copy())
+            mark("centre", centre_mat, lw_, pts.copy())
         else:
-            mark("centre", st.centre, lw_, pts.copy(), st.centre_urban if urban else st.centre_rural)
+            mark("centre", centre_mat, lw_, pts.copy(), st.centre_urban if urban else st.centre_rural)
     if plan is None and kind == "paved" and cls in LANE_CLASSES:
         # lane lines between the lanes of one direction, broken in the country's pattern
         pat = st.lane_motorway if motorway else (st.lane_urban if urban else st.lane_rural)
@@ -7508,11 +7530,18 @@ def extras(spec, pts, lon, left_hand=False, country=None, osm=None, ws=None, shi
                     mark("lane", "line_white", lw_, offset_polyline(pts, side * k * lw * scale), pat)
     if kind == "paved" and not has_sidewalks(spec):          # no curb: the asphalt's edge
         dw = EDGE_DECAL["w"]
+        edge_look = GRAVEL_EDGE_DECAL if (
+            GRAVEL_EDGE_DECAL is not None and rpack is not None and rpack.road_shoulder_style == "limestone_gravel"
+        ) else EDGE_DECAL
         for side in (1, -1):
             line = offset_polyline(base, side * (wv / 2 + (EDGE_DECAL_AT - 0.5) * dw))
             # (u runs from the ribbon's left to its right: the road is on the right of the left side's, so the right
             # side's runs backwards)
-            out.append(({**EDGE_DECAL, "side": side}, dw, line if side > 0 else line[::-1].copy()))
+            out.append(({**edge_look, "side": side}, dw, line if side > 0 else line[::-1].copy()))
+    if rpack is not None and rpack.narrow_urban_sidelines and kind == "paved" and urban \
+            and cls in ("residential", "unclassified") and w >= 3.5:
+        for side in (1, -1):
+            mark("edge", rpack.road_edge_line_material, 0.10, offset_polyline(pts, side * (wv / 2 - 0.18)), side=side)
     if kind == "paved" and (not urban or not has_sidewalks(spec)) and paints_edge_line(cls, st):
         # no curb: edge lines
         # the right edge white; a one-way carriageway's left edge yellow where the country says so (MUTCD 3B.09:

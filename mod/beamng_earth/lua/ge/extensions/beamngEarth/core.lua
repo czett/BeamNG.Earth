@@ -691,6 +691,12 @@ local function commitTeleport(msg)
   st.anchor, st.anchorId, st.anchorKey = geodesy.newAnchor(msg.lat, msg.lon), msg.anchorId, msg.anchorKey
   st.koppen = tonumber(msg.koppen)  -- (anchor_ready.koppen: the place's Koppen-Geiger class, server climate.py; nil when not
                                     -- sent: the full leaf cycle; seasonlook.climateFactor, baretrees.lua)
+  do
+    local sm = M._mod('satmat')
+    if sm and sm.setBiome then
+      sm.setBiome(msg.biome or sm.resolveBiome(msg.lat, msg.lon, st.koppen))
+    end
+  end
   st.leaf = type(msg.leaf) == 'table' and msg.leaf or nil  -- (anchor_ready.leaf: the place's leaf calendar, server
                                     -- leafcycle.py, only with BNE_LEAF_CYCLE; baretrees.lua's trees by their own dates)
   trees.reanchor(st.anchor)       -- (the geotiles it has: placed into the new world; the server drops the far ones)
@@ -764,6 +770,12 @@ local function finishRebase()
   local oldAnchor = st.anchor
   st.anchor, st.anchorId, st.anchorKey = rb.newAnchor, msg.anchorId, msg.anchorKey
   st.koppen = tonumber(msg.koppen) or st.koppen    -- (a rebase nearby: the same climate when not sent)
+  do
+    local sm = M._mod('satmat')
+    if sm and sm.setBiome then
+      sm.setBiome(msg.biome or sm.resolveBiome(st.anchor.lat, st.anchor.lon, st.koppen))
+    end
+  end
   -- the leaf calendar: every anchor_ready carries it while the server's BNE_LEAF_CYCLE is on; a rebase that lacks it (its
   -- lookup failed) keeps the one taken, a resync (a new server session, perhaps restarted with Leaf cycle off) does not
   if type(msg.leaf) == 'table' then st.leaf = msg.leaf elseif rb.purpose == 'resync' then st.leaf = nil end
