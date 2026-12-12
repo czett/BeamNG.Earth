@@ -3388,7 +3388,81 @@ def build_parts(specs_and_ground, lite=False, max_verts=MAX_MESH_VERTS, with_lod
                 parts[0] = merged + (first[6],) if len(first) > 6 else merged
             else:
                 parts.append(rprops + (None,) if make_lod else rprops)
+    if not lite and parts:
+        brand_mesh = _build_global_brand_fascias(specs_and_ground)
+        if brand_mesh is not None:
+            first = parts[0]
+            if len(first[0]) + len(brand_mesh[0]) <= max_verts:
+                merged = _concat([first[:6], brand_mesh])
+                parts[0] = merged + (first[6],) if len(first) > 6 else merged
+            else:
+                parts.append(brand_mesh + (None,) if make_lod else brand_mesh)
     return parts
+
+
+def _build_global_brand_fascias(specs_and_ground):
+    """Batch Tier-1 global brand fascia signs for buildings carrying brand/name metadata."""
+    sign_quads = []
+    gb = None
+    for item in specs_and_ground:
+        spec = item[0]
+        brand = getattr(spec, "brand", None)
+        brand_wd = getattr(spec, "brand_wikidata", None)
+        name = getattr(spec, "name", None)
+        if not (brand or brand_wd or name):
+            continue
+        if gb is None:
+            import global_brands as gb
+        cat = getattr(spec, "cls", None) or getattr(spec, "subtype", None)
+        sp, _lbl, uv_rect = gb.match_global_brand(
+            brand_wikidata=brand_wd,
+            brand_name=brand,
+            name=name,
+            category=cat,
+            lat=getattr(spec, "lat", None),
+            lon=getattr(spec, "lon", None),
+        )
+        if sp is None or uv_rect is None:
+            continue
+        ring = getattr(spec, "ring", None)
+        if ring is None or len(ring) < 3:
+            continue
+        pts = np.asarray(ring, dtype=np.float64)
+        if np.allclose(pts[0], pts[-1]):
+            pts = pts[:-1]
+        if len(pts) < 3:
+            continue
+        # Pick longest wall for clean street-facing fascia mount
+        x, y = pts[:, 0], pts[:, 1]
+        ccw = float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)) >= 0.0
+        best_len, best_wall = 0.0, None
+        for k in range(len(pts)):
+            a, b = pts[k], pts[(k + 1) % len(pts)]
+            dx, dy = float(b[0] - a[0]), float(b[1] - a[1])
+            ln = math.hypot(dx, dy)
+            if ln > best_len:
+                best_len = ln
+                tx, ty = dx / ln, dy / ln
+                nx, ny = (ty, -tx) if ccw else (-ty, tx)
+                best_wall = (0.5 * (float(a[0]) + float(b[0])), 0.5 * (float(a[1]) + float(b[1])), tx, ty, nx, ny)
+        if best_wall is None or best_len < 3.0:
+            continue
+        mx, my, tx, ty, nx, ny = best_wall
+        g_info = item[1] if len(item) > 1 else 0.0
+        gz = float(g_info[0]) if isinstance(g_info, (tuple, list)) else float(g_info)
+        bh = float(getattr(spec, "height", 6.0) or 6.0)
+        cz = gz + min(2.9, max(2.2, bh - 1.1))
+        sign_quads.append({
+            "center": (mx, my, cz),
+            "tangent": (tx, ty),
+            "normal": (nx, ny),
+            "width": min(3.4, max(2.0, best_len * 0.5)),
+            "height": 0.78,
+            "uv_rect": uv_rect,
+        })
+    if not sign_quads or gb is None:
+        return None
+    return gb.build_brand_fascia_mesh(sign_quads)
 
 
 # A parking structure you can drive into (the user, 2026-10-14: "garage buildings ... are solid"): open storeys of

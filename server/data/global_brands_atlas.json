@@ -1,0 +1,3873 @@
+{
+  "version": 1,
+  "atlas_size": 2048,
+  "cols": 16,
+  "rows": 24,
+  "slot_w": 128,
+  "slot_h": 84,
+  "total_brands": 351,
+  "total_chains": 330,
+  "slots": {
+    "rewe": {
+      "slot": 0,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.001953,
+        0.060547,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "edeka": {
+      "slot": 1,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.001953,
+        0.123047,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "kaufland": {
+      "slot": 2,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.001953,
+        0.185547,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "globus": {
+      "slot": 3,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.001953,
+        0.248047,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "tegut": {
+      "slot": 4,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.001953,
+        0.310547,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "hit": {
+      "slot": 5,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.001953,
+        0.373047,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "famila": {
+      "slot": 6,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.001953,
+        0.435547,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "combi": {
+      "slot": 7,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.001953,
+        0.498047,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "wasgau": {
+      "slot": 8,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.001953,
+        0.560547,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "marktkauf": {
+      "slot": 9,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.001953,
+        0.623047,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "buenting": {
+      "slot": 10,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.001953,
+        0.685547,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "nahkauf": {
+      "slot": 11,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.001953,
+        0.748047,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "cap_markt": {
+      "slot": 12,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.001953,
+        0.810547,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "alnatura": {
+      "slot": 13,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.001953,
+        0.873047,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "denns": {
+      "slot": 14,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.001953,
+        0.935547,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "bio_company": {
+      "slot": 15,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.001953,
+        0.998047,
+        0.039062
+      ],
+      "illuminated": true
+    },
+    "spar": {
+      "slot": 16,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.042969,
+        0.060547,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "eurospar": {
+      "slot": 17,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.042969,
+        0.123047,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "interspar": {
+      "slot": 18,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.042969,
+        0.185547,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "migros": {
+      "slot": 19,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.042969,
+        0.248047,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "coop": {
+      "slot": 20,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.042969,
+        0.310547,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "carrefour": {
+      "slot": 21,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.042969,
+        0.373047,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "auchan": {
+      "slot": 22,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.042969,
+        0.435547,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "leclerc": {
+      "slot": 23,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.042969,
+        0.498047,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "albert_heijn": {
+      "slot": 24,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.042969,
+        0.560547,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "jumbo": {
+      "slot": 25,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.042969,
+        0.623047,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "delhaize": {
+      "slot": 26,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.042969,
+        0.685547,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "billa": {
+      "slot": 27,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.042969,
+        0.748047,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "hofer": {
+      "slot": 28,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.042969,
+        0.810547,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "aldi_sued": {
+      "slot": 29,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.042969,
+        0.873047,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "aldi_nord": {
+      "slot": 30,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.042969,
+        0.935547,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "lidl": {
+      "slot": 31,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.042969,
+        0.998047,
+        0.080078
+      ],
+      "illuminated": true
+    },
+    "penny": {
+      "slot": 32,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.083984,
+        0.060547,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "netto": {
+      "slot": 33,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.083984,
+        0.123047,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "netto_schwarz": {
+      "slot": 34,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.083984,
+        0.185547,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "norma": {
+      "slot": 35,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.083984,
+        0.248047,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "action": {
+      "slot": 36,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.083984,
+        0.310547,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "tedi": {
+      "slot": 37,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.083984,
+        0.373047,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "kik": {
+      "slot": 38,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.083984,
+        0.435547,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "woolworth": {
+      "slot": 39,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.083984,
+        0.498047,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "thomas_philipps": {
+      "slot": 40,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.083984,
+        0.560547,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "sonderpreis_baumarkt": {
+      "slot": 41,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.083984,
+        0.623047,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "nkd": {
+      "slot": 42,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.083984,
+        0.685547,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "mac_geiz": {
+      "slot": 43,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.083984,
+        0.748047,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "euroshop": {
+      "slot": 44,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.083984,
+        0.810547,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "dm": {
+      "slot": 45,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.083984,
+        0.873047,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "rossmann": {
+      "slot": 46,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.083984,
+        0.935547,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "mueller": {
+      "slot": 47,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.083984,
+        0.998047,
+        0.121094
+      ],
+      "illuminated": true
+    },
+    "budni": {
+      "slot": 48,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.125,
+        0.060547,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "obi": {
+      "slot": 49,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.125,
+        0.123047,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "bauhaus": {
+      "slot": 50,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.125,
+        0.185547,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "hornbach": {
+      "slot": 51,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.125,
+        0.248047,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "toom": {
+      "slot": 52,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.125,
+        0.310547,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "hagebau": {
+      "slot": 53,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.125,
+        0.373047,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "hellweg": {
+      "slot": 54,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.125,
+        0.435547,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "globus_baumarkt": {
+      "slot": 55,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.125,
+        0.498047,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "baywa_bau": {
+      "slot": 56,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.125,
+        0.560547,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "mediamarkt": {
+      "slot": 57,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.125,
+        0.623047,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "saturn": {
+      "slot": 58,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.125,
+        0.685547,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "expert": {
+      "slot": 59,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.125,
+        0.748047,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "euronics": {
+      "slot": 60,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.125,
+        0.810547,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "conrad": {
+      "slot": 61,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.125,
+        0.873047,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "cyberport": {
+      "slot": 62,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.125,
+        0.935547,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "apple_store": {
+      "slot": 63,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.125,
+        0.998047,
+        0.162109
+      ],
+      "illuminated": true
+    },
+    "vodafone": {
+      "slot": 64,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.166016,
+        0.060547,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "telekom": {
+      "slot": 65,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.166016,
+        0.123047,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "o2": {
+      "slot": 66,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.166016,
+        0.185547,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "c_and_a": {
+      "slot": 67,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.166016,
+        0.248047,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "h_and_m": {
+      "slot": 68,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.166016,
+        0.310547,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "zara": {
+      "slot": 69,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.166016,
+        0.373047,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "peek_cloppenburg": {
+      "slot": 70,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.166016,
+        0.435547,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "takko": {
+      "slot": 71,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.166016,
+        0.498047,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "ernstings_family": {
+      "slot": 72,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.166016,
+        0.560547,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "deichmann": {
+      "slot": 73,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.166016,
+        0.623047,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "reno": {
+      "slot": 74,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.166016,
+        0.685547,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "new_yorker": {
+      "slot": 75,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.166016,
+        0.748047,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "s_oliver": {
+      "slot": 76,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.166016,
+        0.810547,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "esprit": {
+      "slot": 77,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.166016,
+        0.873047,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "bonita": {
+      "slot": 78,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.166016,
+        0.935547,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "decathlon": {
+      "slot": 79,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.166016,
+        0.998047,
+        0.203125
+      ],
+      "illuminated": true
+    },
+    "intersport": {
+      "slot": 80,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.207031,
+        0.060547,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "sportscheck": {
+      "slot": 81,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.207031,
+        0.123047,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "ikea": {
+      "slot": 82,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.207031,
+        0.185547,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "poco": {
+      "slot": 83,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.207031,
+        0.248047,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "roller": {
+      "slot": 84,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.207031,
+        0.310547,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "xxxlutz": {
+      "slot": 85,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.207031,
+        0.373047,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "hoeffner": {
+      "slot": 86,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.207031,
+        0.435547,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "moemax": {
+      "slot": 87,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.207031,
+        0.498047,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "jysk": {
+      "slot": 88,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.207031,
+        0.560547,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "depot": {
+      "slot": 89,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.207031,
+        0.623047,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "nanu_nana": {
+      "slot": 90,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.207031,
+        0.685547,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "douglas": {
+      "slot": 91,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.207031,
+        0.748047,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "christ": {
+      "slot": 92,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.207031,
+        0.810547,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "fielmann": {
+      "slot": 93,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.207031,
+        0.873047,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "apollo_optik": {
+      "slot": 94,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.207031,
+        0.935547,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "thalia": {
+      "slot": 95,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.207031,
+        0.998047,
+        0.244141
+      ],
+      "illuminated": true
+    },
+    "hugendubel": {
+      "slot": 96,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.248047,
+        0.060547,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "fressnapf": {
+      "slot": 97,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.248047,
+        0.123047,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "futterhaus": {
+      "slot": 98,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.248047,
+        0.185547,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "mcdonalds": {
+      "slot": 99,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.248047,
+        0.248047,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "burger_king": {
+      "slot": 100,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.248047,
+        0.310547,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "kfc": {
+      "slot": 101,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.248047,
+        0.373047,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "subway": {
+      "slot": 102,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.248047,
+        0.435547,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "nordsee": {
+      "slot": 103,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.248047,
+        0.498047,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "starbucks": {
+      "slot": 104,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.248047,
+        0.560547,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "backwerk": {
+      "slot": 105,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.248047,
+        0.623047,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "kamps": {
+      "slot": 106,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.248047,
+        0.685547,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "ditsch": {
+      "slot": 107,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.248047,
+        0.748047,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "yormas": {
+      "slot": 108,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.248047,
+        0.810547,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "le_crobag": {
+      "slot": 109,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.248047,
+        0.873047,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "dean_and_david": {
+      "slot": 110,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.248047,
+        0.935547,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "losteria": {
+      "slot": 111,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.248047,
+        0.998047,
+        0.285156
+      ],
+      "illuminated": true
+    },
+    "vapiano": {
+      "slot": 112,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.289062,
+        0.060547,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "hans_im_glueck": {
+      "slot": 113,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.289062,
+        0.123047,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "dominos": {
+      "slot": 114,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.289062,
+        0.185547,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "pizza_hut": {
+      "slot": 115,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.289062,
+        0.248047,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "tchibo": {
+      "slot": 116,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.289062,
+        0.310547,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "dunkin": {
+      "slot": 117,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.289062,
+        0.373047,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "kochloeffel": {
+      "slot": 118,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.289062,
+        0.435547,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "sparkasse": {
+      "slot": 119,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.289062,
+        0.498047,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "volksbank": {
+      "slot": 120,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.289062,
+        0.560547,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "deutsche_bank": {
+      "slot": 121,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.289062,
+        0.623047,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "commerzbank": {
+      "slot": 122,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.289062,
+        0.685547,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "postbank": {
+      "slot": 123,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.289062,
+        0.748047,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "targobank": {
+      "slot": 124,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.289062,
+        0.810547,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "santander": {
+      "slot": 125,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.289062,
+        0.873047,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "sparda_bank": {
+      "slot": 126,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.289062,
+        0.935547,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "ing": {
+      "slot": 127,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.289062,
+        0.998047,
+        0.326172
+      ],
+      "illuminated": true
+    },
+    "hypovereinsbank": {
+      "slot": 128,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.330078,
+        0.060547,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "bw_bank": {
+      "slot": 129,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.330078,
+        0.123047,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "psd_bank": {
+      "slot": 130,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.330078,
+        0.185547,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "deutsche_post": {
+      "slot": 131,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.330078,
+        0.248047,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "dhl": {
+      "slot": 132,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.330078,
+        0.310547,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "hermes": {
+      "slot": 133,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.330078,
+        0.373047,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "dpd": {
+      "slot": 134,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.330078,
+        0.435547,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "gls": {
+      "slot": 135,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.330078,
+        0.498047,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "ups": {
+      "slot": 136,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.330078,
+        0.560547,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "atu": {
+      "slot": 137,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.330078,
+        0.623047,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "carglass": {
+      "slot": 138,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.330078,
+        0.685547,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "pitstop": {
+      "slot": 139,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.330078,
+        0.748047,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "euromaster": {
+      "slot": 140,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.330078,
+        0.810547,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "vergoelst": {
+      "slot": 141,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.330078,
+        0.873047,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "bosch_car_service": {
+      "slot": 142,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.330078,
+        0.935547,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "volkswagen": {
+      "slot": 143,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.330078,
+        0.998047,
+        0.367188
+      ],
+      "illuminated": true
+    },
+    "audi": {
+      "slot": 144,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.371094,
+        0.060547,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "bmw": {
+      "slot": 145,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.371094,
+        0.123047,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "mercedes_benz": {
+      "slot": 146,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.371094,
+        0.185547,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "opel": {
+      "slot": 147,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.371094,
+        0.248047,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "ford": {
+      "slot": 148,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.371094,
+        0.310547,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "porsche": {
+      "slot": 149,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.371094,
+        0.373047,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "skoda": {
+      "slot": 150,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.371094,
+        0.435547,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "seat": {
+      "slot": 151,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.371094,
+        0.498047,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "toyota": {
+      "slot": 152,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.371094,
+        0.560547,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "hyundai": {
+      "slot": 153,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.371094,
+        0.623047,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "renault": {
+      "slot": 154,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.371094,
+        0.685547,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "adac": {
+      "slot": 155,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.371094,
+        0.748047,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "sixt": {
+      "slot": 156,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.371094,
+        0.810547,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "europcar": {
+      "slot": 157,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.371094,
+        0.873047,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "hertz": {
+      "slot": 158,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.371094,
+        0.935547,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "avis": {
+      "slot": 159,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.371094,
+        0.998047,
+        0.408203
+      ],
+      "illuminated": true
+    },
+    "motel_one": {
+      "slot": 160,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.412109,
+        0.060547,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "ibis": {
+      "slot": 161,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.412109,
+        0.123047,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "bb_hotels": {
+      "slot": 162,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.412109,
+        0.185547,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "premier_inn": {
+      "slot": 163,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.412109,
+        0.248047,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "mercure": {
+      "slot": 164,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.412109,
+        0.310547,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "novotel": {
+      "slot": 165,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.412109,
+        0.373047,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "best_western": {
+      "slot": 166,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.412109,
+        0.435547,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "holiday_inn": {
+      "slot": 167,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.412109,
+        0.498047,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "nh_hotels": {
+      "slot": 168,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.412109,
+        0.560547,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "hilton": {
+      "slot": 169,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.412109,
+        0.623047,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "marriott": {
+      "slot": 170,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.412109,
+        0.685547,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "steigenberger": {
+      "slot": 171,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.412109,
+        0.748047,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "dorint": {
+      "slot": 172,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.412109,
+        0.810547,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "ao_hostels": {
+      "slot": 173,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.412109,
+        0.873047,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "djh": {
+      "slot": 174,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.412109,
+        0.935547,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "aral": {
+      "slot": 175,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.412109,
+        0.998047,
+        0.449219
+      ],
+      "illuminated": true
+    },
+    "shell": {
+      "slot": 176,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.453125,
+        0.060547,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "esso": {
+      "slot": 177,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.453125,
+        0.123047,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "totalenergies": {
+      "slot": 178,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.453125,
+        0.185547,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "jet": {
+      "slot": 179,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.453125,
+        0.248047,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "avia": {
+      "slot": 180,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.453125,
+        0.310547,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "bft": {
+      "slot": 181,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.453125,
+        0.373047,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "star": {
+      "slot": 182,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.453125,
+        0.435547,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "orlen": {
+      "slot": 183,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.453125,
+        0.498047,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "hem": {
+      "slot": 184,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.453125,
+        0.560547,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "westfalen": {
+      "slot": 185,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.453125,
+        0.623047,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "q1": {
+      "slot": 186,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.453125,
+        0.685547,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "classic": {
+      "slot": 187,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.453125,
+        0.748047,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "hoyer": {
+      "slot": 188,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.453125,
+        0.810547,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "oil": {
+      "slot": 189,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.453125,
+        0.873047,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "agip": {
+      "slot": 190,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.453125,
+        0.935547,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "raiffeisen_tank": {
+      "slot": 191,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.453125,
+        0.998047,
+        0.490234
+      ],
+      "illuminated": true
+    },
+    "apotheke": {
+      "slot": 192,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.494141,
+        0.060547,
+        0.53125
+      ],
+      "illuminated": true
+    },
+    "baeckerei": {
+      "slot": 193,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.494141,
+        0.123047,
+        0.53125
+      ],
+      "illuminated": false
+    },
+    "metzgerei": {
+      "slot": 194,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.494141,
+        0.185547,
+        0.53125
+      ],
+      "illuminated": false
+    },
+    "dorfkrug": {
+      "slot": 195,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.494141,
+        0.248047,
+        0.53125
+      ],
+      "illuminated": false
+    },
+    "biergarten": {
+      "slot": 196,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.494141,
+        0.310547,
+        0.53125
+      ],
+      "illuminated": false
+    },
+    "gasthof": {
+      "slot": 197,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.314453,
+        0.494141,
+        0.373047,
+        0.53125
+      ],
+      "illuminated": false
+    },
+    "doener": {
+      "slot": 198,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.376953,
+        0.494141,
+        0.435547,
+        0.53125
+      ],
+      "illuminated": true
+    },
+    "friseur": {
+      "slot": 199,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.439453,
+        0.494141,
+        0.498047,
+        0.53125
+      ],
+      "illuminated": false
+    },
+    "blumen": {
+      "slot": 200,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.501953,
+        0.494141,
+        0.560547,
+        0.53125
+      ],
+      "illuminated": false
+    },
+    "optiker": {
+      "slot": 201,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.564453,
+        0.494141,
+        0.623047,
+        0.53125
+      ],
+      "illuminated": true
+    },
+    "buchhandlung": {
+      "slot": 202,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.626953,
+        0.494141,
+        0.685547,
+        0.53125
+      ],
+      "illuminated": false
+    },
+    "eiscafe": {
+      "slot": 203,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.689453,
+        0.494141,
+        0.748047,
+        0.53125
+      ],
+      "illuminated": true
+    },
+    "arztpraxis": {
+      "slot": 204,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.751953,
+        0.494141,
+        0.810547,
+        0.53125
+      ],
+      "illuminated": false
+    },
+    "rechtsanwalt": {
+      "slot": 205,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.814453,
+        0.494141,
+        0.873047,
+        0.53125
+      ],
+      "illuminated": false
+    },
+    "autowerkstatt": {
+      "slot": 206,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.876953,
+        0.494141,
+        0.935547,
+        0.53125
+      ],
+      "illuminated": false
+    },
+    "weinhandlung": {
+      "slot": 207,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.939453,
+        0.494141,
+        0.998047,
+        0.53125
+      ],
+      "illuminated": false
+    },
+    "schuhhaus": {
+      "slot": 208,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.001953,
+        0.535156,
+        0.060547,
+        0.572266
+      ],
+      "illuminated": false
+    },
+    "schneider": {
+      "slot": 209,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.064453,
+        0.535156,
+        0.123047,
+        0.572266
+      ],
+      "illuminated": false
+    },
+    "cafe_local": {
+      "slot": 210,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.126953,
+        0.535156,
+        0.185547,
+        0.572266
+      ],
+      "illuminated": false
+    },
+    "kiosk_local": {
+      "slot": 211,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.189453,
+        0.535156,
+        0.248047,
+        0.572266
+      ],
+      "illuminated": true
+    },
+    "local_shop": {
+      "slot": 212,
+      "region": "dach_eu",
+      "uv_rect": [
+        0.251953,
+        0.535156,
+        0.310547,
+        0.572266
+      ],
+      "illuminated": false
+    },
+    "bp": {
+      "slot": 213,
+      "region": "global",
+      "uv_rect": [
+        0.314453,
+        0.535156,
+        0.373047,
+        0.572266
+      ],
+      "illuminated": true
+    },
+    "texaco": {
+      "slot": 214,
+      "region": "global",
+      "uv_rect": [
+        0.376953,
+        0.535156,
+        0.435547,
+        0.572266
+      ],
+      "illuminated": true
+    },
+    "chevron": {
+      "slot": 215,
+      "region": "global",
+      "uv_rect": [
+        0.439453,
+        0.535156,
+        0.498047,
+        0.572266
+      ],
+      "illuminated": true
+    },
+    "orange": {
+      "slot": 216,
+      "region": "global",
+      "uv_rect": [
+        0.501953,
+        0.535156,
+        0.560547,
+        0.572266
+      ],
+      "illuminated": true
+    },
+    "seven_eleven": {
+      "slot": 217,
+      "region": "global",
+      "uv_rect": [
+        0.564453,
+        0.535156,
+        0.623047,
+        0.572266
+      ],
+      "illuminated": true
+    },
+    "taco_bell": {
+      "slot": 218,
+      "region": "global",
+      "uv_rect": [
+        0.626953,
+        0.535156,
+        0.685547,
+        0.572266
+      ],
+      "illuminated": true
+    },
+    "wendys": {
+      "slot": 219,
+      "region": "global",
+      "uv_rect": [
+        0.689453,
+        0.535156,
+        0.748047,
+        0.572266
+      ],
+      "illuminated": true
+    },
+    "costa_coffee": {
+      "slot": 220,
+      "region": "global",
+      "uv_rect": [
+        0.751953,
+        0.535156,
+        0.810547,
+        0.572266
+      ],
+      "illuminated": true
+    },
+    "nike": {
+      "slot": 221,
+      "region": "global",
+      "uv_rect": [
+        0.814453,
+        0.535156,
+        0.873047,
+        0.572266
+      ],
+      "illuminated": true
+    },
+    "adidas": {
+      "slot": 222,
+      "region": "global",
+      "uv_rect": [
+        0.876953,
+        0.535156,
+        0.935547,
+        0.572266
+      ],
+      "illuminated": true
+    },
+    "samsung": {
+      "slot": 223,
+      "region": "global",
+      "uv_rect": [
+        0.939453,
+        0.535156,
+        0.998047,
+        0.572266
+      ],
+      "illuminated": true
+    },
+    "sephora": {
+      "slot": 224,
+      "region": "global",
+      "uv_rect": [
+        0.001953,
+        0.576172,
+        0.060547,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "mango": {
+      "slot": 225,
+      "region": "global",
+      "uv_rect": [
+        0.064453,
+        0.576172,
+        0.123047,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "pull_and_bear": {
+      "slot": 226,
+      "region": "global",
+      "uv_rect": [
+        0.126953,
+        0.576172,
+        0.185547,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "bershka": {
+      "slot": 227,
+      "region": "global",
+      "uv_rect": [
+        0.189453,
+        0.576172,
+        0.248047,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "primark": {
+      "slot": 228,
+      "region": "global",
+      "uv_rect": [
+        0.251953,
+        0.576172,
+        0.310547,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "tesco": {
+      "slot": 229,
+      "region": "global",
+      "uv_rect": [
+        0.314453,
+        0.576172,
+        0.373047,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "sainsburys": {
+      "slot": 230,
+      "region": "global",
+      "uv_rect": [
+        0.376953,
+        0.576172,
+        0.435547,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "asda": {
+      "slot": 231,
+      "region": "global",
+      "uv_rect": [
+        0.439453,
+        0.576172,
+        0.498047,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "boots": {
+      "slot": 232,
+      "region": "global",
+      "uv_rect": [
+        0.501953,
+        0.576172,
+        0.560547,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "leroy_merlin": {
+      "slot": 233,
+      "region": "global",
+      "uv_rect": [
+        0.564453,
+        0.576172,
+        0.623047,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "intermarche": {
+      "slot": 234,
+      "region": "global",
+      "uv_rect": [
+        0.626953,
+        0.576172,
+        0.685547,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "monoprix": {
+      "slot": 235,
+      "region": "global",
+      "uv_rect": [
+        0.689453,
+        0.576172,
+        0.748047,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "hyatt": {
+      "slot": 236,
+      "region": "global",
+      "uv_rect": [
+        0.751953,
+        0.576172,
+        0.810547,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "sheraton": {
+      "slot": 237,
+      "region": "global",
+      "uv_rect": [
+        0.814453,
+        0.576172,
+        0.873047,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "radisson": {
+      "slot": 238,
+      "region": "global",
+      "uv_rect": [
+        0.876953,
+        0.576172,
+        0.935547,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "four_seasons": {
+      "slot": 239,
+      "region": "global",
+      "uv_rect": [
+        0.939453,
+        0.576172,
+        0.998047,
+        0.613281
+      ],
+      "illuminated": true
+    },
+    "tim_hortons": {
+      "slot": 240,
+      "region": "global",
+      "uv_rect": [
+        0.001953,
+        0.617188,
+        0.060547,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "jawwal": {
+      "slot": 241,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.064453,
+        0.617188,
+        0.123047,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "ooredoo": {
+      "slot": 242,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.126953,
+        0.617188,
+        0.185547,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "zain": {
+      "slot": 243,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.189453,
+        0.617188,
+        0.248047,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "paltel": {
+      "slot": 244,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.251953,
+        0.617188,
+        0.310547,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "bank_of_palestine": {
+      "slot": 245,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.314453,
+        0.617188,
+        0.373047,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "arab_bank": {
+      "slot": 246,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.376953,
+        0.617188,
+        0.435547,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "al_quds_bank": {
+      "slot": 247,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.439453,
+        0.617188,
+        0.498047,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "cairo_amman_bank": {
+      "slot": 248,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.501953,
+        0.617188,
+        0.560547,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "housing_bank": {
+      "slot": 249,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.564453,
+        0.617188,
+        0.623047,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "jordan_kuwait_bank": {
+      "slot": 250,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.626953,
+        0.617188,
+        0.685547,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "bank_audi": {
+      "slot": 251,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.689453,
+        0.617188,
+        0.748047,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "cib_egypt": {
+      "slot": 252,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.751953,
+        0.617188,
+        0.810547,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "nbe_egypt": {
+      "slot": 253,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.814453,
+        0.617188,
+        0.873047,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "bravo_supermarket": {
+      "slot": 254,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.876953,
+        0.617188,
+        0.935547,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "shini_extra": {
+      "slot": 255,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.939453,
+        0.617188,
+        0.998047,
+        0.654297
+      ],
+      "illuminated": true
+    },
+    "al_masri": {
+      "slot": 256,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.001953,
+        0.658203,
+        0.060547,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "zadona": {
+      "slot": 257,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.064453,
+        0.658203,
+        0.123047,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "spinneys": {
+      "slot": 258,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.126953,
+        0.658203,
+        0.185547,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "lulu_hypermarket": {
+      "slot": 259,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.189453,
+        0.658203,
+        0.248047,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "albaik": {
+      "slot": 260,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.251953,
+        0.658203,
+        0.310547,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "habiba_sweets": {
+      "slot": 261,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.314453,
+        0.658203,
+        0.373047,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "sonol": {
+      "slot": 262,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.376953,
+        0.658203,
+        0.435547,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "dor_alon": {
+      "slot": 263,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.439453,
+        0.658203,
+        0.498047,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "paz": {
+      "slot": 264,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.501953,
+        0.658203,
+        0.560547,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "delek": {
+      "slot": 265,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.564453,
+        0.658203,
+        0.623047,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "jopetrol": {
+      "slot": 266,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.626953,
+        0.658203,
+        0.685547,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "manaseer": {
+      "slot": 267,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.689453,
+        0.658203,
+        0.748047,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "adnoc": {
+      "slot": 268,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.751953,
+        0.658203,
+        0.810547,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "wataniya_fuel": {
+      "slot": 269,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.814453,
+        0.658203,
+        0.873047,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "coral_oil": {
+      "slot": 270,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.876953,
+        0.658203,
+        0.935547,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "medco": {
+      "slot": 271,
+      "region": "levant_mena",
+      "uv_rect": [
+        0.939453,
+        0.658203,
+        0.998047,
+        0.695312
+      ],
+      "illuminated": true
+    },
+    "fantastico": {
+      "slot": 272,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.001953,
+        0.699219,
+        0.060547,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "t_market": {
+      "slot": 273,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.064453,
+        0.699219,
+        0.123047,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "metro_cash": {
+      "slot": 274,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.126953,
+        0.699219,
+        0.185547,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "cba": {
+      "slot": 275,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.189453,
+        0.699219,
+        0.248047,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "maxi": {
+      "slot": 276,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.251953,
+        0.699219,
+        0.310547,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "idea_market": {
+      "slot": 277,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.314453,
+        0.699219,
+        0.373047,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "mega_image": {
+      "slot": 278,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.376953,
+        0.699219,
+        0.435547,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "profi": {
+      "slot": 279,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.439453,
+        0.699219,
+        0.498047,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "sklavenitis": {
+      "slot": 280,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.501953,
+        0.699219,
+        0.560547,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "ab_vassilopoulos": {
+      "slot": 281,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.564453,
+        0.699219,
+        0.623047,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "konzum": {
+      "slot": 282,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.626953,
+        0.699219,
+        0.685547,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "mercator": {
+      "slot": 283,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.689453,
+        0.699219,
+        0.748047,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "lukoil": {
+      "slot": 284,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.751953,
+        0.699219,
+        0.810547,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "omv": {
+      "slot": 285,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.814453,
+        0.699219,
+        0.873047,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "eko_fuel": {
+      "slot": 286,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.876953,
+        0.699219,
+        0.935547,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "petrol_fuel": {
+      "slot": 287,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.939453,
+        0.699219,
+        0.998047,
+        0.736328
+      ],
+      "illuminated": true
+    },
+    "rompetrol": {
+      "slot": 288,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.001953,
+        0.740234,
+        0.060547,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "nis_petrol": {
+      "slot": 289,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.064453,
+        0.740234,
+        0.123047,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "mol_fuel": {
+      "slot": 290,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.126953,
+        0.740234,
+        0.185547,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "ina_fuel": {
+      "slot": 291,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.189453,
+        0.740234,
+        0.248047,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "lilly_drogerie": {
+      "slot": 292,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.251953,
+        0.740234,
+        0.310547,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "benu_pharmacy": {
+      "slot": 293,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.314453,
+        0.740234,
+        0.373047,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "a1_telecom": {
+      "slot": 294,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.376953,
+        0.740234,
+        0.435547,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "vivacom": {
+      "slot": 295,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.439453,
+        0.740234,
+        0.498047,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "yettel": {
+      "slot": 296,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.501953,
+        0.740234,
+        0.560547,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "cosmote": {
+      "slot": 297,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.564453,
+        0.740234,
+        0.623047,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "digi_telecom": {
+      "slot": 298,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.626953,
+        0.740234,
+        0.685547,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "unicredit": {
+      "slot": 299,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.689453,
+        0.740234,
+        0.748047,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "dsk_bank": {
+      "slot": 300,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.751953,
+        0.740234,
+        0.810547,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "fibank": {
+      "slot": 301,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.814453,
+        0.740234,
+        0.873047,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "otp_bank": {
+      "slot": 302,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.876953,
+        0.740234,
+        0.935547,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "raiffeisen_bank": {
+      "slot": 303,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.939453,
+        0.740234,
+        0.998047,
+        0.777344
+      ],
+      "illuminated": true
+    },
+    "banca_transilvania": {
+      "slot": 304,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.001953,
+        0.78125,
+        0.060547,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "alpha_bank": {
+      "slot": 305,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.064453,
+        0.78125,
+        0.123047,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "eurobank": {
+      "slot": 306,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.126953,
+        0.78125,
+        0.185547,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "piraeus_bank": {
+      "slot": 307,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.189453,
+        0.78125,
+        0.248047,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "erste_bank": {
+      "slot": 308,
+      "region": "balkan_med",
+      "uv_rect": [
+        0.251953,
+        0.78125,
+        0.310547,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "walmart": {
+      "slot": 309,
+      "region": "north_america",
+      "uv_rect": [
+        0.314453,
+        0.78125,
+        0.373047,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "target": {
+      "slot": 310,
+      "region": "north_america",
+      "uv_rect": [
+        0.376953,
+        0.78125,
+        0.435547,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "cvs": {
+      "slot": 311,
+      "region": "north_america",
+      "uv_rect": [
+        0.439453,
+        0.78125,
+        0.498047,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "walgreens": {
+      "slot": 312,
+      "region": "north_america",
+      "uv_rect": [
+        0.501953,
+        0.78125,
+        0.560547,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "kroger": {
+      "slot": 313,
+      "region": "north_america",
+      "uv_rect": [
+        0.564453,
+        0.78125,
+        0.623047,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "costco": {
+      "slot": 314,
+      "region": "north_america",
+      "uv_rect": [
+        0.626953,
+        0.78125,
+        0.685547,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "exxon": {
+      "slot": 315,
+      "region": "north_america",
+      "uv_rect": [
+        0.689453,
+        0.78125,
+        0.748047,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "mobil": {
+      "slot": 316,
+      "region": "north_america",
+      "uv_rect": [
+        0.751953,
+        0.78125,
+        0.810547,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "circle_k": {
+      "slot": 317,
+      "region": "north_america",
+      "uv_rect": [
+        0.814453,
+        0.78125,
+        0.873047,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "home_depot": {
+      "slot": 318,
+      "region": "north_america",
+      "uv_rect": [
+        0.876953,
+        0.78125,
+        0.935547,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "lowes": {
+      "slot": 319,
+      "region": "north_america",
+      "uv_rect": [
+        0.939453,
+        0.78125,
+        0.998047,
+        0.818359
+      ],
+      "illuminated": true
+    },
+    "best_buy": {
+      "slot": 320,
+      "region": "north_america",
+      "uv_rect": [
+        0.001953,
+        0.822266,
+        0.060547,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "whole_foods": {
+      "slot": 321,
+      "region": "north_america",
+      "uv_rect": [
+        0.064453,
+        0.822266,
+        0.123047,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "trader_joes": {
+      "slot": 322,
+      "region": "north_america",
+      "uv_rect": [
+        0.126953,
+        0.822266,
+        0.185547,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "safeway": {
+      "slot": 323,
+      "region": "north_america",
+      "uv_rect": [
+        0.189453,
+        0.822266,
+        0.248047,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "publix": {
+      "slot": 324,
+      "region": "north_america",
+      "uv_rect": [
+        0.251953,
+        0.822266,
+        0.310547,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "chick_fil_a": {
+      "slot": 325,
+      "region": "north_america",
+      "uv_rect": [
+        0.314453,
+        0.822266,
+        0.373047,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "chipotle": {
+      "slot": 326,
+      "region": "north_america",
+      "uv_rect": [
+        0.376953,
+        0.822266,
+        0.435547,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "panera_bread": {
+      "slot": 327,
+      "region": "north_america",
+      "uv_rect": [
+        0.439453,
+        0.822266,
+        0.498047,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "five_guys": {
+      "slot": 328,
+      "region": "north_america",
+      "uv_rect": [
+        0.501953,
+        0.822266,
+        0.560547,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "wawa": {
+      "slot": 329,
+      "region": "north_america",
+      "uv_rect": [
+        0.564453,
+        0.822266,
+        0.623047,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "chase_bank": {
+      "slot": 330,
+      "region": "north_america",
+      "uv_rect": [
+        0.626953,
+        0.822266,
+        0.685547,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "bank_of_america": {
+      "slot": 331,
+      "region": "north_america",
+      "uv_rect": [
+        0.689453,
+        0.822266,
+        0.748047,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "wells_fargo": {
+      "slot": 332,
+      "region": "north_america",
+      "uv_rect": [
+        0.751953,
+        0.822266,
+        0.810547,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "citibank": {
+      "slot": 333,
+      "region": "north_america",
+      "uv_rect": [
+        0.814453,
+        0.822266,
+        0.873047,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "sunoco": {
+      "slot": 334,
+      "region": "north_america",
+      "uv_rect": [
+        0.876953,
+        0.822266,
+        0.935547,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "marathon_fuel": {
+      "slot": 335,
+      "region": "north_america",
+      "uv_rect": [
+        0.939453,
+        0.822266,
+        0.998047,
+        0.859375
+      ],
+      "illuminated": true
+    },
+    "valero": {
+      "slot": 336,
+      "region": "north_america",
+      "uv_rect": [
+        0.001953,
+        0.863281,
+        0.060547,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "familymart": {
+      "slot": 337,
+      "region": "east_asia",
+      "uv_rect": [
+        0.064453,
+        0.863281,
+        0.123047,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "lawson": {
+      "slot": 338,
+      "region": "east_asia",
+      "uv_rect": [
+        0.126953,
+        0.863281,
+        0.185547,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "uniqlo": {
+      "slot": 339,
+      "region": "east_asia",
+      "uv_rect": [
+        0.189453,
+        0.863281,
+        0.248047,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "muji": {
+      "slot": 340,
+      "region": "east_asia",
+      "uv_rect": [
+        0.251953,
+        0.863281,
+        0.310547,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "daiso": {
+      "slot": 341,
+      "region": "east_asia",
+      "uv_rect": [
+        0.314453,
+        0.863281,
+        0.373047,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "aeon": {
+      "slot": 342,
+      "region": "east_asia",
+      "uv_rect": [
+        0.376953,
+        0.863281,
+        0.435547,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "don_quijote": {
+      "slot": 343,
+      "region": "east_asia",
+      "uv_rect": [
+        0.439453,
+        0.863281,
+        0.498047,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "yoshinoya": {
+      "slot": 344,
+      "region": "east_asia",
+      "uv_rect": [
+        0.501953,
+        0.863281,
+        0.560547,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "mos_burger": {
+      "slot": 345,
+      "region": "east_asia",
+      "uv_rect": [
+        0.564453,
+        0.863281,
+        0.623047,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "gs25": {
+      "slot": 346,
+      "region": "east_asia",
+      "uv_rect": [
+        0.626953,
+        0.863281,
+        0.685547,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "cu_mart": {
+      "slot": 347,
+      "region": "east_asia",
+      "uv_rect": [
+        0.689453,
+        0.863281,
+        0.748047,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "eneos": {
+      "slot": 348,
+      "region": "east_asia",
+      "uv_rect": [
+        0.751953,
+        0.863281,
+        0.810547,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "sinopec": {
+      "slot": 349,
+      "region": "east_asia",
+      "uv_rect": [
+        0.814453,
+        0.863281,
+        0.873047,
+        0.900391
+      ],
+      "illuminated": true
+    },
+    "miniso": {
+      "slot": 350,
+      "region": "east_asia",
+      "uv_rect": [
+        0.876953,
+        0.863281,
+        0.935547,
+        0.900391
+      ],
+      "illuminated": true
+    }
+  }
+}
