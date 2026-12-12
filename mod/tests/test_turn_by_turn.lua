@@ -432,4 +432,44 @@ do
   N._resetForTest()
 end
 
+------------------------------------------------------------------------------------------
+-- 10. Synced Map & Navigation Preferences Persistence (Theme, Style, 3D Buildings, Grid, Chevrons)
+------------------------------------------------------------------------------------------
+do
+  N._resetForTest()
+  local saved = nil
+  local origWrite, origRead, origFs = _G.jsonWriteFile, _G.jsonReadFile, _G.FS
+  _G.jsonWriteFile = function(_, data) saved = data; return true end
+  _G.jsonReadFile = function() return saved end
+  _G.FS = { fileExists = function() return saved ~= nil end }
+
+  local v1, ok1 = N.setMapPref('mapTheme', 'light')
+  T.check(ok1 == true and v1 == 'light', 'setMapPref accepts valid mapTheme')
+  local vBad, okBad = N.setMapPref('mapTheme', 'neon_slop')
+  T.check(okBad == false and vBad == 'light', 'setMapPref rejects invalid mapTheme')
+  local v2, ok2 = N.setMapPref('mapStyle', 'hybrid')
+  T.check(ok2 == true and v2 == 'hybrid', 'setMapPref accepts valid mapStyle')
+  local v3, ok3 = N.setMapPref('buildings3d', false)
+  T.check(ok3 == true and v3 == false, 'setMapPref toggles buildings3d')
+  local v4, ok4 = N.setMapPref('telemetryGrid', true)
+  T.check(ok4 == true and v4 == true, 'setMapPref toggles telemetryGrid')
+  local v5, ok5 = N.setMapPref('routeChevrons', false)
+  T.check(ok5 == true and v5 == false, 'setMapPref toggles routeChevrons')
+  local v6, ok6 = N.setMapPref('autoZoom', false)
+  T.check(ok6 == true and v6 == false, 'setMapPref toggles autoZoom')
+
+  N._resetForTest()
+  T.check(N.loadPrefs() == true, 'loadPrefs restores saved map preferences')
+  local st = N.uiState()
+  T.check(st.mapTheme == 'light', 'persisted mapTheme restored')
+  T.check(st.mapStyle == 'hybrid', 'persisted mapStyle restored')
+  T.check(st.buildings3d == false, 'persisted buildings3d restored')
+  T.check(st.telemetryGrid == true, 'persisted telemetryGrid restored')
+  T.check(st.routeChevrons == false, 'persisted routeChevrons restored')
+  T.check(st.autoZoom == false, 'persisted autoZoom restored')
+
+  _G.jsonWriteFile, _G.jsonReadFile, _G.FS = origWrite, origRead, origFs
+  N._resetForTest()
+end
+
 T.done('test_turn_by_turn')

@@ -1367,6 +1367,10 @@ function M.uiMapState()
       local lr = ext('beamngEarth_locationRadio')
       return lr and lr.uiState and lr.uiState() or nil
     end)(),
+    nav = (function()
+      local nv = ext('beamngEarth_turnByTurn')
+      return nv and nv.uiState and nv.uiState() or nil
+    end)(),
   }
 end
 
@@ -1428,6 +1432,21 @@ end
 function M.uiPlantsResult(id)
   local core = ext('beamngEarth_core')
   return core and core.takePlants and core.takePlants(tonumber(id)) or nil
+end
+
+local mapDetailsAskId = 0
+function M.uiMapDetails(s, w, n, e, z, opts)
+  local core = ext('beamngEarth_core')
+  if not core or not core.requestMapDetails then return { error = 'BeamNG.Earth is not loaded' } end
+  mapDetailsAskId = mapDetailsAskId + 1
+  if not core.requestMapDetails(mapDetailsAskId, tonumber(s), tonumber(w), tonumber(n), tonumber(e), tonumber(z), opts) then
+    return { error = 'Companion server not connected' }
+  end
+  return { id = mapDetailsAskId }
+end
+function M.uiMapDetailsResult(id)
+  local core = ext('beamngEarth_core')
+  return core and core.takeMapDetails and core.takeMapDetails(tonumber(id)) or nil
 end
 
 -- The station finder's map layers (finder.lua, server stationindex.py): ask (lat, lon, rKm, kinds {'fuel', 'ev'}, mode
@@ -1601,6 +1620,12 @@ function M.uiNavSetMinimapSize(size)
   local nav = ext('beamngEarth_turnByTurn')
   if not nav or not nav.setMinimapSize then return { ok = false, error = 'Turn-by-Turn Navigation not loaded' } end
   return { ok = true, minimapSize = nav.setMinimapSize(size), state = nav.uiState() }
+end
+function M.uiNavSetMapPref(key, val)
+  local nav = ext('beamngEarth_turnByTurn')
+  if not nav or not nav.setMapPref then return { ok = false, error = 'Turn-by-Turn Navigation not loaded' } end
+  local v, ok = nav.setMapPref(key, val)
+  return { ok = ok, key = key, value = v, state = nav.uiState() }
 end
 
 -- The map's search-as-you-type: send (q -> { id } or { error }) and poll (id -> nil while waiting, else

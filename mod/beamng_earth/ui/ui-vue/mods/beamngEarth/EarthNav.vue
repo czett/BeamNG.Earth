@@ -80,6 +80,26 @@
           </BngRow>
 
           <BngRow class="nv-row">
+            <template #label>Map &amp; Minimap Theme</template>
+            <BngSelect
+              :value="st.mapTheme || 'auto'"
+              :options="themeOptions"
+              :config="selectCfg"
+              @valueChanged="val => setMapPref('mapTheme', val)"
+            />
+          </BngRow>
+
+          <BngRow class="nv-row">
+            <template #label>Route Direction Chevrons</template>
+            <BngSwitch :modelValue="st.routeChevrons !== false" @update:modelValue="val => setMapPref('routeChevrons', val)" />
+          </BngRow>
+
+          <BngRow class="nv-row">
+            <template #label>Auto-Zoom with Speed</template>
+            <BngSwitch :modelValue="st.autoZoom !== false" @update:modelValue="val => setMapPref('autoZoom', val)" />
+          </BngRow>
+
+          <BngRow class="nv-row">
             <template #label>Distance Units</template>
             <BngSelect
               :value="st.units || 'metric'"
@@ -133,7 +153,7 @@ import {
 } from "@/common/components/base"
 import {
   navState, navError, start, stop,
-  setEnabled, setDesign, cycleDesign, setChimeEnabled, setUnits, setHideWorldMarkers, setNorthUp, setMinimapSize, resetTrip,
+  setEnabled, setDesign, cycleDesign, setChimeEnabled, setUnits, setHideWorldMarkers, setNorthUp, setMinimapSize, setMapPref, resetTrip,
 } from "./earthNavStore.js"
 
 onMounted(start)
@@ -163,6 +183,12 @@ const designOptions = [
 const unitOptions = [
   { value: "metric", label: "Metric (km / m)" },
   { value: "imperial", label: "Imperial (mi / ft)" },
+]
+
+const themeOptions = [
+  { value: "auto", label: "Auto (Time of Day)" },
+  { value: "light", label: "Light (Apple Day)" },
+  { value: "dark", label: "Dark (Slate Night)" },
 ]
 
 const activeDesignDesc = computed(() => {
