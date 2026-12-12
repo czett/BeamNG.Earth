@@ -103,6 +103,22 @@ def adapt_building(spec, attrs, lat, lon):
     return _adapt_building(spec, attrs, lat, lon)
 
 
+def propagate_tile_palettes(items, *, radius_m: float = 120.0, nrw_samples=None) -> int:
+    """Propagate seeded wall colors/materials to untagged neighbors across a tile when enabled."""
+    if not enabled() or not items:
+        return 0
+    from de_street_enhancer.neighborhood_palette import propagate_tile_palettes as _propagate
+    return _propagate(items, radius_m=radius_m, nrw_samples=nrw_samples)
+
+
+def sample_tile_wall_colors(buildings, *, cache_dir=None, allow_network: bool = False, timeout_s: float = 1.5) -> dict:
+    """Sample NRW 3D-Mesh wall colors for a tile's buildings when enabled."""
+    if not enabled() or not buildings:
+        return {}
+    from de_street_enhancer.nrw_mesh_color import sample_tile_wall_colors as _sample
+    return _sample(buildings, cache_dir=cache_dir, allow_network=allow_network, timeout_s=timeout_s)
+
+
 def apply_roof_overhangs(items) -> None:
     """Compute neighbor-safe per-edge roof overhangs across tile building items."""
     if not enabled() or not items:
