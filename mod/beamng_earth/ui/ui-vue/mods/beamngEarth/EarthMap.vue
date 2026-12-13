@@ -7,15 +7,16 @@
     ref="rootEl"
     v-bng-on-ui-nav:action_2,context="onNavDeclared"
   >
-    <!-- Map canvas: tiles, 3D buildings, cache/debug overlays, vector SVG, interactive pins -->
+    <!-- Map canvas: GPU-transformed stage (tiles, vector/3D buildings, overlays, interactive pins) -->
     <div
       class="map-view"
       ref="viewEl"
-      @mousedown="onDown"
+      @pointerdown="onDown"
       @wheel.prevent="onWheel"
       @dblclick.prevent="onDblClick"
       @contextmenu.prevent="onContext"
     >
+      <div class="map-stage" ref="stageEl">
       <template v-for="L in tileLayers" :key="L.id">
         <img
           v-for="t in L.fallback"
@@ -39,13 +40,11 @@
         />
       </template>
 
-      <!-- Crisp HiDPI Vector Map (z >= 14.0) + 2D/3D Building Footprints -->
+      <!-- Crisp HiDPI Vector Map (z >= 14.0) + 2D/3D Building Footprints (with overscan padding for zero-redraw GPU panning) -->
       <canvas v-show="vectorVisible" ref="vectorEl" class="vector-canvas"
-              :width="Math.round(w * dpr)" :height="Math.round(h * dpr)"
-              :style="{ width: w + 'px', height: h + 'px', transform: vectorTransform, transformOrigin: '0 0' }" />
+              :style="{ left: -vecPad + 'px', top: -vecPad + 'px', width: vecW + 'px', height: vecH + 'px' }" />
       <canvas v-show="buildings3dVisible" ref="buildingsEl" class="buildings-canvas"
-              :width="Math.round(w * dpr)" :height="Math.round(h * dpr)"
-              :style="{ width: w + 'px', height: h + 'px', transform: vectorTransform, transformOrigin: '0 0' }" />
+              :style="{ left: -vecPad + 'px', top: -vecPad + 'px', width: vecW + 'px', height: vecH + 'px' }" />
       <canvas v-show="debugOn" ref="debugEl" class="debug-canvas" :width="w" :height="h" />
       <canvas v-show="cacheOn" ref="cacheEl" class="cache-canvas" :width="w" :height="h" />
 
@@ -130,6 +129,7 @@
         :key="'p' + p.id"
         class="marker place"
         :style="{ left: p.sx + 'px', top: p.sy + 'px' }"
+        @pointerdown.stop
         @mousedown.stop
         @click.stop="openPlaceCard({ lat: p.lat, lon: p.lon, name: p.name, kind: 'place', savedId: p.id })"
       >
@@ -147,6 +147,7 @@
         :class="[m.kind, { cluster: m.cluster }]"
         :style="{ left: m.sx + 'px', top: m.sy + 'px', '--pin-color': m.color }"
         :title="m.name || m.badge"
+        @pointerdown.stop
         @mousedown.stop
         @click.stop="onPoiClick(m)"
       >
@@ -167,6 +168,7 @@
         :class="{ done: ts.done, current: ts.current }"
         :style="{ left: ts.sx + 'px', top: ts.sy + 'px' }"
         :title="ts.name + (ts.address ? ' · ' + ts.address : '')"
+        @pointerdown.stop
         @mousedown.stop
         @click.stop="focusTransportStop(ts)"
       >
@@ -182,6 +184,7 @@
         :class="{ closed: m.closed }"
         :style="{ left: m.sx + 'px', top: m.sy + 'px' }"
         :title="mp.title(m)"
+        @pointerdown.stop
         @mousedown.stop
         @click.stop="openPlaceCard({ lat: m.lat, lon: m.lon, name: m.name || 'Power plant', kind: 'landmark', badge: m.fuel || 'Power' })"
       >
@@ -197,6 +200,7 @@
         :class="{ ground: a.g }"
         :style="{ left: a.sx + 'px', top: a.sy + 'px' }"
         :title="a.title"
+        @pointerdown.stop
         @mousedown.stop
         @click.stop="openPlaceCard({ lat: a.lat, lon: a.lon, name: a.label, kind: 'landmark', badge: 'Aircraft' })"
       >
@@ -243,13 +247,22 @@
       <div v-for="o in otherMarkers" :key="'o' + o.pid" class="marker other" :class="{ followed: follow === o.pid }"
            :style="{ left: o.sx + 'px', top: o.sy + 'px' }">
         <div class="arrow" :style="{ transform: 'rotate(' + (o.h || 0) + 'deg)' }" :class="{ noheading: o.h == null }"></div>
-        <span class="marker-label" :title="follow === o.pid ? 'Stop following' : 'Follow on the map'" @mousedown.stop @click.stop="followPlayer(o)" @dblclick.stop>{{ o.name }}</span>
+        <span class="marker-label" :title="follow === o.pid ? 'Stop following' : 'Follow on the map'" @pointerdown.stop @mousedown.stop @click.stop="followPlayer(o)" @dblclick.stop>{{ o.name }}</span>
       </div>
 
       <!-- Player vehicle marker (BeamNG Signal Orange #FF6600) -->
       <div v-if="playerScreen" class="marker player" :style="{ left: playerScreen.x + 'px', top: playerScreen.y + 'px' }">
         <div class="player-pulse"></div>
         <div class="arrow" :style="{ transform: 'rotate(' + (state.player.heading || 0) + 'deg)' }" :class="{ noheading: state.player.heading == null }"></div>
+      </div>
+      </div>
+
+      <!-- Fixed HUD overlays inside map-view (not transformed with map-stage) -->
+      <div v-if="selecting" class="pad-hint" :class="{ 'below-gps': !!state.gps }">{{ selectHint }}</div>
+      <div v-if="padMode" class="pad-cross" />
+      <div v-if="padMode && !selecting" class="pad-hint" :class="{ 'below-gps': !!state.gps }">
+        Right stick: move &middot; LT / RT: zoom &middot; A: {{ state.gps ? "clear GPS" : "set GPS here" }}
+        &middot; X: teleport &middot; Y: {{ state.gps && state.gps.autodrive ? "stop autodrive" : "autodrive" }} &middot; B: back
       </div>
     </div>
 
@@ -850,9 +863,12 @@ import { applyRadioState } from "./earthRadioStore.js"
 const props = defineProps({ embedded: { type: Boolean, default: false } })
 const embedded = props.embedded
 
-const rootEl = ref(null), viewEl = ref(null), searchEl = ref(null), vectorEl = ref(null), buildingsEl = ref(null)
+const rootEl = ref(null), viewEl = ref(null), stageEl = ref(null), searchEl = ref(null), vectorEl = ref(null), buildingsEl = ref(null)
 const w = ref(1280), h = ref(720)
-const dpr = computed(() => Math.min(2, typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1))
+const dpr = computed(() => Math.min(mv.SETTLE_MAX_DPR, typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1))
+const vecPad = computed(() => Math.min(240, Math.round(Math.max(w.value, h.value) * 0.25)))
+const vecW = computed(() => w.value + vecPad.value * 2)
+const vecH = computed(() => h.value + vecPad.value * 2)
 const view = ref({ lat: 20, lon: 0, z: 3 })
 const follow = ref(true)
 const state = ref({ places: [], recent: [], loading: true })
@@ -961,18 +977,79 @@ function centreOn(lat, lon, z) {
   view.value = { lat, lon, z }
 }
 
-// ---- Smooth Fly-To & Inertial Panning ----------------------------------------------------
+// ---- Smooth Fly-To & Zero-Redraw GPU Pan / Zoom -----------------------------------------
 let flyAnim = null, flyFrame = 0
 let inertia = null, inertiaFrame = 0
-let targetZoom = null, zoomAnchor = null, zoomAnimFrame = 0, vectorRebuildTimer = null
-const zooming = ref(false)
-const vectorSnapshot = ref(null)
+let targetZoom = null, zoomAnchor = null, zoomAnimFrame = 0
+let liveView = null, settleTimer = null, gestureMotion = false, lastCommitMs = 0
+let panDx = 0, panDy = 0, panFrame = 0
 const nextFrame = window.requestAnimationFrame ? f => window.requestAnimationFrame(f) : f => setTimeout(f, 16)
+
+function currentView() {
+  return liveView || view.value
+}
+
+function applyStageTransform() {
+  const el = stageEl.value
+  if (!el) return
+  if (!liveView) {
+    el.style.transform = ""
+    return
+  }
+  const v = view.value
+  const lv = liveView
+  const tr = mv.gestureTransform(v, lv, (lat, lon) => mm.toScreen(lat, lon, lv.lat, lv.lon, lv.z, w.value, h.value), w.value, h.value)
+  el.style.transform = tr === "none" ? "" : tr
+}
+
+function commitLiveView(isFinal = true) {
+  clearTimeout(settleTimer)
+  settleTimer = null
+  const lv = liveView
+  if (!lv) {
+    if (isFinal && gestureMotion) {
+      gestureMotion = false
+      queueBuildingsDraw()
+    }
+    applyStageTransform()
+    return
+  }
+  if (isFinal) liveView = null
+  gestureMotion = !isFinal
+  lastCommitMs = performance.now()
+  view.value = { lat: lv.lat, lon: lv.lon, z: lv.z }
+  nextTick(() => {
+    if (buildingsFrame !== null && window.cancelAnimationFrame) {
+      window.cancelAnimationFrame(buildingsFrame)
+      buildingsFrame = null
+    }
+    drawVectorAndBuildings()
+    applyStageTransform()
+  })
+}
+
+function scheduleSettleCommit(delayMs = mv.DEBOUNCE_REDRAW_MS) {
+  clearTimeout(settleTimer)
+  settleTimer = setTimeout(() => { commitLiveView(true) }, delayMs)
+}
+
+function maybeThrottleCommit(now) {
+  if (!liveView) return
+  const v = view.value
+  const scale = Math.pow(2, liveView.z - v.z)
+  const p = mm.toScreen(v.lat, v.lon, liveView.lat, liveView.lon, liveView.z, w.value, h.value)
+  const dx = p.x - scale * (w.value * 0.5)
+  const dy = p.y - scale * (h.value * 0.5)
+  const limit = Math.max(80, vecPad.value * 0.85)
+  const outOfPad = Math.abs(dx) > limit || Math.abs(dy) > limit || scale > 1.85 || scale < 0.54
+  if (outOfPad && (now - lastCommitMs) >= 140) {
+    commitLiveView(false)
+  }
+}
 
 function stopZoom() {
   targetZoom = null
   zoomAnchor = null
-  zooming.value = false
   if (zoomAnimFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(zoomAnimFrame)
   zoomAnimFrame = 0
 }
@@ -981,15 +1058,26 @@ function stopMotion() {
   flyAnim = null
   inertia = null
   stopZoom()
+  clearTimeout(settleTimer)
+  settleTimer = null
+  if (panFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(panFrame)
   if (flyFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(flyFrame)
   if (inertiaFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(inertiaFrame)
+  panFrame = 0
   flyFrame = 0
   inertiaFrame = 0
+  panDx = 0
+  panDy = 0
+  if (liveView) commitLiveView(true)
+  else if (gestureMotion) {
+    gestureMotion = false
+    queueBuildingsDraw()
+  }
 }
 
 function flyTo(lat, lon, z, durationMs = 420) {
   stopMotion()
-  const v = view.value
+  const v = currentView()
   flyAnim = {
     lat0: v.lat, lon0: v.lon, z0: v.z,
     lat1: lat, dLon: mm.wrapLon(lon - v.lon), z1: Math.max(mm.MIN_Z, Math.min(mm.MAX_Z, z)),
@@ -1010,6 +1098,7 @@ function stepFly(now) {
 
 function startInertia(vx, vy) {
   if (Math.hypot(vx, vy) < 0.35) return
+  gestureMotion = true
   inertia = { vx, vy, last: performance.now() }
   if (!inertiaFrame) inertiaFrame = nextFrame(stepInertia) || 1
 }
@@ -1023,10 +1112,16 @@ function stepInertia(now) {
   const decay = Math.pow(0.91, dt / 16)
   inertia.vx *= decay
   inertia.vy *= decay
-  if (Math.hypot(inertia.vx, inertia.vy) < 0.08) { inertia = null; return }
-  const v = view.value
-  const c = mm.pan(v.lat, v.lon, v.z, inertia.vx * dt, inertia.vy * dt)
-  view.value = { ...v, lat: c.lat, lon: c.lon }
+  if (Math.hypot(inertia.vx, inertia.vy) < 0.08) {
+    inertia = null
+    scheduleSettleCommit(mv.DEBOUNCE_REDRAW_MS)
+    return
+  }
+  const lv = liveView || { ...view.value }
+  const c = mm.pan(lv.lat, lv.lon, lv.z, inertia.vx * dt, inertia.vy * dt)
+  liveView = { lat: c.lat, lon: c.lon, z: lv.z }
+  applyStageTransform()
+  maybeThrottleCommit(t)
   inertiaFrame = nextFrame(stepInertia) || 1
 }
 
@@ -1235,47 +1330,53 @@ function askMapDetails() {
   })
 }
 
-const vectorTransform = computed(() => {
-  const snap = vectorSnapshot.value
-  const v = view.value
-  if (!snap || (!zooming.value && Math.abs(v.z - snap.z) < 1e-4)) return "none"
-  return mv.subZoomTransform(snap, v.z, screen, w.value, h.value)
-})
-
 function drawVectorAndBuildings() {
   buildingsFrame = null
-  vectorSnapshot.value = { lat: view.value.lat, lon: view.value.lon, z: view.value.z }
+  const pad = vecPad.value
+  const cw = w.value + pad * 2
+  const ch = h.value + pad * 2
+  const activeDpr = gestureMotion ? Math.min(mv.MOTION_MAX_DPR, dpr.value) : dpr.value
+  const pw = Math.max(1, Math.round(cw * activeDpr))
+  const ph = Math.max(1, Math.round(ch * activeDpr))
+  const vecScreen = (lat, lon) => {
+    const p = screen(lat, lon)
+    return { x: p.x + pad, y: p.y + pad }
+  }
   const vcv = vectorEl.value
   if (vcv) {
+    if (vcv.width !== pw) vcv.width = pw
+    if (vcv.height !== ph) vcv.height = ph
     const vctx = vcv.getContext("2d")
     if (vctx) {
       if (!vectorVisible.value) {
         if (typeof vctx.setTransform === "function") vctx.setTransform(1, 0, 0, 1, 0, 0)
-        vctx.clearRect(0, 0, vcv.width, vcv.height)
+        vctx.clearRect(0, 0, pw, ph)
       } else {
         mv.paintVectorMap(vctx, {
           roads: mapDetailsRoads.value,
           water: mapDetailsWater.value,
           landuse: mapDetailsLanduse.value,
         }, {
-          screen, z: view.value.z, theme: resolvedTheme.value, style: mapSettings.value.style,
-          width: w.value, height: h.value, dpr: dpr.value,
+          screen: vecScreen, z: view.value.z, theme: resolvedTheme.value, style: mapSettings.value.style,
+          width: cw, height: ch, dpr: activeDpr,
         })
       }
     }
   }
   const cv = buildingsEl.value
   if (!cv) return
+  if (cv.width !== pw) cv.width = pw
+  if (cv.height !== ph) cv.height = ph
   const ctx2d = cv.getContext("2d")
   if (!ctx2d) return
   if (!buildings3dVisible.value) {
     if (typeof ctx2d.setTransform === "function") ctx2d.setTransform(1, 0, 0, 1, 0, 0)
-    ctx2d.clearRect(0, 0, cv.width, cv.height)
+    ctx2d.clearRect(0, 0, pw, ph)
     return
   }
   mb.paintBuildings3d(ctx2d, mapDetailsBuildings.value, {
-    screen, z: view.value.z, theme: resolvedTheme.value, width: w.value, height: h.value,
-    dpr: dpr.value, footprintsMinZ: mv.VECTOR_MIN_Z,
+    screen: vecScreen, z: view.value.z, theme: resolvedTheme.value, width: cw, height: ch,
+    dpr: activeDpr, footprintsMinZ: mv.VECTOR_MIN_Z,
   })
 }
 
@@ -1283,23 +1384,14 @@ function queueBuildingsDraw() {
   if (buildingsFrame === null) buildingsFrame = nextFrame(drawVectorAndBuildings) || 1
 }
 
-function scheduleVectorRebuild(delayMs = 90) {
-  clearTimeout(vectorRebuildTimer)
-  vectorRebuildTimer = setTimeout(() => { nextTick(queueBuildingsDraw) }, delayMs)
-}
-
 watch([view, w, h, dpr], () => {
   scheduleMapDetails(220)
-  if (zooming.value) {
-    scheduleVectorRebuild(90)
-  } else {
-    nextTick(queueBuildingsDraw)
-  }
+  nextTick(queueBuildingsDraw)
 })
 watch([mapDetailsBuildings, mapDetailsRoads, mapDetailsWater, mapDetailsLanduse, buildings3dVisible, vectorVisible, resolvedTheme, () => mapSettings.value.style], () => nextTick(queueBuildingsDraw))
 watch(() => [mapSettings.value.buildings3d, mapSettings.value.poiPins, mapSettings.value.speedCameras], () => scheduleMapDetails(40))
 onUnmounted(() => {
-  detailsSeq++; clearTimeout(detailsTimer); clearTimeout(detailsPoll); clearTimeout(vectorRebuildTimer)
+  detailsSeq++; clearTimeout(detailsTimer); clearTimeout(detailsPoll); clearTimeout(settleTimer)
   stopZoom()
   if (buildingsFrame !== null && window.cancelAnimationFrame) window.cancelAnimationFrame(buildingsFrame)
 })
@@ -1532,14 +1624,14 @@ const cursorText = computed(() => {
   return c ? `${mm.fmtLatLon(c.lat, c.lon)} · ${z}` : z
 })
 
-// ---- Mouse: Inertial Panning, Cursor-Anchored Wheel Zoom, Click-to-Place-Card ------------
+// ---- Mouse & Pointer: Zero-Redraw GPU Panning, Wheel Zoom, Click-to-Place-Card ----------
 function localXY(ev) {
   const r = viewEl.value.getBoundingClientRect()
   return { x: ev.clientX - r.left, y: ev.clientY - r.top }
 }
 
 function onDown(ev) {
-  if (ev.button !== 0) return
+  if (ev.pointerType === "mouse" && ev.button !== 0) return
   stopMotion()
   layersPanel.value = false
   if (playersPanel.value) { closePlayers(); return }
@@ -1547,26 +1639,38 @@ function onDown(ev) {
   dismissSearch()
   if (selecting.value || ev.shiftKey) { startBox(ev); return }
   const p = localXY(ev)
-  drag = { x: p.x, y: p.y, sx: p.x, sy: p.y, moved: false, vx: 0, vy: 0, t: performance.now() }
-  window.addEventListener("mousemove", onMove)
-  window.addEventListener("mouseup", onUp)
+  drag = { x: p.x, y: p.y, sx: p.x, sy: p.y, moved: false, vx: 0, vy: 0, t: performance.now(), pointerId: ev.pointerId }
+  window.addEventListener("pointermove", onMove)
+  window.addEventListener("pointerup", onUp)
+  window.addEventListener("pointercancel", onUp)
 }
 
-function onHover(ev) {
-  if (!viewEl.value) return
-  const p = localXY(ev)
-  const v = view.value
+let hoverPending = null, hoverRaf = 0, lastHoverMs = 0
+function flushHover() {
+  hoverRaf = 0
+  if (!hoverPending || !viewEl.value || drag || inertia || zoomAnimFrame) { hoverPending = null; return }
+  const p = hoverPending
+  hoverPending = null
+  lastHoverMs = performance.now()
+  const v = currentView()
   cursor.value = mm.fromScreen(p.x, p.y, v.lat, v.lon, v.z, w.value, h.value)
 }
+function onHover(ev) {
+  if (!viewEl.value || drag || inertia || zoomAnimFrame || panFrame) return
+  hoverPending = localXY(ev)
+  if (performance.now() - lastHoverMs < 48) return
+  if (!hoverRaf) hoverRaf = nextFrame(flushHover) || 1
+}
 
-let panDx = 0, panDy = 0, panFrame = 0
 function applyPan() {
   panFrame = 0
   if (!panDx && !panDy) return
-  const v = view.value
-  const c = mm.pan(v.lat, v.lon, v.z, panDx, panDy)
+  const lv = liveView || { ...view.value }
+  const c = mm.pan(lv.lat, lv.lon, lv.z, panDx, panDy)
   panDx = 0; panDy = 0
-  view.value = { ...v, lat: c.lat, lon: c.lon }
+  liveView = { lat: c.lat, lon: c.lon, z: lv.z }
+  applyStageTransform()
+  maybeThrottleCommit(performance.now())
 }
 
 function onMove(ev) {
@@ -1580,6 +1684,7 @@ function onMove(ev) {
   drag.vy = drag.vy * 0.45 + (dy / dt) * 0.55
   drag.t = now
   drag.moved = true
+  gestureMotion = true
   follow.value = false
   panDx += dx; panDy += dy
   drag.x = p.x; drag.y = p.y
@@ -1588,16 +1693,21 @@ function onMove(ev) {
 
 let clickTimer = null
 function onUp(ev) {
-  window.removeEventListener("mousemove", onMove)
-  window.removeEventListener("mouseup", onUp)
+  window.removeEventListener("pointermove", onMove)
+  window.removeEventListener("pointerup", onUp)
+  window.removeEventListener("pointercancel", onUp)
   applyPan()
   const d = drag
   drag = null
   if (d && d.moved) {
-    if (performance.now() - d.t < 90) startInertia(d.vx, d.vy)
+    if (performance.now() - d.t < 90 && Math.hypot(d.vx, d.vy) >= 0.35) {
+      startInertia(d.vx, d.vy)
+    } else {
+      scheduleSettleCommit(mv.DEBOUNCE_REDRAW_MS)
+    }
   } else if (d && !d.moved) {
     const p = localXY(ev)
-    const v = view.value
+    const v = currentView()
     const ll = mm.fromScreen(p.x, p.y, v.lat, v.lon, v.z, w.value, h.value)
     clearTimeout(clickTimer)
     clickTimer = setTimeout(() => {
@@ -1608,17 +1718,22 @@ function onUp(ev) {
 
 function stepContinuousZoom() {
   zoomAnimFrame = 0
-  if (targetZoom === null) { zooming.value = false; return }
-  const v = view.value
-  const step = mv.smoothZoomStep(v.z, targetZoom, mv.ZOOM_SMOOTH_ALPHA)
+  if (targetZoom === null) {
+    scheduleSettleCommit(mv.DEBOUNCE_REDRAW_MS)
+    return
+  }
+  const lv = liveView || { ...view.value }
+  const step = mv.smoothZoomStep(lv.z, targetZoom, mv.ZOOM_SMOOTH_ALPHA)
   const anchor = followingPlayer()
     ? { x: w.value / 2, y: h.value / 2 }
     : (zoomAnchor || { x: w.value / 2, y: h.value / 2 })
-  view.value = mm.zoomAt(v.lat, v.lon, v.z, step.z, anchor.x, anchor.y, w.value, h.value)
+  liveView = mm.zoomAt(lv.lat, lv.lon, lv.z, step.z, anchor.x, anchor.y, w.value, h.value)
+  applyStageTransform()
+  maybeThrottleCommit(performance.now())
   if (step.settled) {
     targetZoom = null
-    zooming.value = false
-    scheduleVectorRebuild(40)
+    zoomAnchor = null
+    scheduleSettleCommit(mv.DEBOUNCE_REDRAW_MS)
   } else {
     zoomAnimFrame = nextFrame(stepContinuousZoom) || 1
   }
@@ -1627,15 +1742,17 @@ function stepContinuousZoom() {
 function onWheel(ev) {
   flyAnim = null
   inertia = null
+  clearTimeout(settleTimer)
+  settleTimer = null
   if (flyFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(flyFrame)
   if (inertiaFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(inertiaFrame)
   flyFrame = 0
   inertiaFrame = 0
   const p = localXY(ev)
-  const v = view.value
+  const lv = liveView || { ...view.value }
   const rawDelta = -ev.deltaY * (ev.deltaMode === 1 ? 0.08 : 0.0028)
   const deltaZ = Math.max(-0.85, Math.min(0.85, rawDelta))
-  const baseZ = targetZoom !== null ? targetZoom : v.z
+  const baseZ = targetZoom !== null ? targetZoom : lv.z
   targetZoom = Math.max(mm.MIN_Z, Math.min(mm.MAX_Z, baseZ + deltaZ))
   if (followingPlayer()) {
     zoomAnchor = { x: w.value / 2, y: h.value / 2 }
@@ -1643,7 +1760,7 @@ function onWheel(ev) {
     zoomAnchor = p
     if (Math.abs(p.x - w.value / 2) > 2 || Math.abs(p.y - h.value / 2) > 2) follow.value = false
   }
-  zooming.value = true
+  gestureMotion = true
   if (!zoomAnimFrame) zoomAnimFrame = nextFrame(stepContinuousZoom) || 1
 }
 
@@ -1651,14 +1768,14 @@ function onDblClick(ev) {
   clearTimeout(clickTimer)
   if (Date.now() - followedAt < 500) return
   const p = localXY(ev)
-  const v = view.value
+  const v = currentView()
   const targetPt = followingPlayer() ? { lat: v.lat, lon: v.lon } : mm.fromScreen(p.x, p.y, v.lat, v.lon, v.z, w.value, h.value)
   if (!followingPlayer()) follow.value = false
   flyTo(targetPt.lat, targetPt.lon, Math.min(mm.MAX_Z, v.z + 1.2), 260)
 }
 
 function zoomBy(d) {
-  const v = view.value
+  const v = currentView()
   flyTo(v.lat, v.lon, Math.max(mm.MIN_Z, Math.min(mm.MAX_Z, Math.round(v.z + d))), 220)
 }
 
@@ -2192,10 +2309,10 @@ function startBox(ev) {
   boxStart.value = llAt(ev); boxEnd.value = boxStart.value
   const move = e => { boxEnd.value = llAt(e) }
   const up = e => {
-    window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up)
+    window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up)
     boxEnd.value = llAt(e); askArea()
   }
-  window.addEventListener("mousemove", move); window.addEventListener("mouseup", up)
+  window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up)
 }
 const pickedBox = computed(() => {
   const a = boxStart.value, b = boxEnd.value
@@ -2411,7 +2528,7 @@ function saveRecent(r) { placesCall(`uiPlaceAdd(${luaStr(r.name || "")}, ${luaSt
 // ---- Context Menu & GPS Route ------------------------------------------------------------
 const ctx = ref(null)
 function onContext(ev) {
-  const p = localXY(ev), v = view.value
+  const p = localXY(ev), v = currentView()
   const ll = mm.fromScreen(p.x, p.y, v.lat, v.lon, v.z, w.value, h.value)
   ctx.value = { x: Math.min(p.x, w.value - 200), y: Math.min(p.y, h.value - 260), lat: ll.lat, lon: ll.lon }
 }
@@ -2910,23 +3027,26 @@ function measure() {
 onMounted(() => {
   measure()
   if (window.ResizeObserver) { resizeObs = new ResizeObserver(measure); resizeObs.observe(viewEl.value) }
-  viewEl.value.addEventListener("mousemove", onHover)
+  viewEl.value.addEventListener("pointermove", onHover)
   engineLua("if beamngEarth_settings and beamngEarth_settings.mapOpened then beamngEarth_settings.mapOpened(true) end")
   askDebugAvail()
   poll()
   pollTimer = setInterval(poll, 1000)
-  nextTick(() => rootEl.value && rootEl.value.focus())
+  nextTick(() => { queueBuildingsDraw(); rootEl.value && rootEl.value.focus() })
 })
 
 onUnmounted(() => {
   clearInterval(pollTimer)
   if (resizeObs) resizeObs.disconnect()
-  window.removeEventListener("mousemove", onMove)
-  window.removeEventListener("mouseup", onUp)
+  if (viewEl.value) viewEl.value.removeEventListener("pointermove", onHover)
+  window.removeEventListener("pointermove", onMove)
+  window.removeEventListener("pointerup", onUp)
+  window.removeEventListener("pointercancel", onUp)
+  if (hoverRaf && window.cancelAnimationFrame) window.cancelAnimationFrame(hoverRaf)
   if (padFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(padFrame)
   if (glideFrame && window.cancelAnimationFrame) window.cancelAnimationFrame(glideFrame)
   stopMotion()
-  glide = null; padFrame = 0
+  glide = null; padFrame = 0; hoverRaf = 0
   engineLua("if beamngEarth_settings and beamngEarth_settings.mapOpened then beamngEarth_settings.mapOpened(false) end")
 })
 
@@ -3010,8 +3130,9 @@ const fmtLatLon = mm.fmtLatLon
 }
 
 /* Map canvas & tiles */
-.map-view { position: absolute; inset: 0; overflow: hidden; cursor: grab; background: var(--map-bg); }
+.map-view { position: absolute; inset: 0; overflow: hidden; cursor: grab; background: var(--map-bg); touch-action: none; }
 .map-view:active { cursor: grabbing; }
+.map-stage { position: absolute; inset: 0; transform-origin: 0 0; will-change: transform; }
 .map-tile { position: absolute; pointer-events: none; image-rendering: auto; }
 .map-tile.tile-standard-light { filter: contrast(1.03) saturate(0.95) brightness(1.03); }
 .map-tile.tile-standard-dark { filter: invert(1) hue-rotate(180deg) brightness(0.86) contrast(1.08) saturate(0.74); }
@@ -3020,7 +3141,8 @@ const fmtLatLon = mm.fmtLatLon
 .map-tile.tile-hybrid-dark { filter: brightness(0.84) contrast(1.06); }
 .map-tile.tile-labels-dark { filter: invert(1) hue-rotate(180deg) brightness(1.05); opacity: 0.92; }
 .map-tile.tile-labels-light { opacity: 0.95; }
-.vector-canvas, .buildings-canvas, .cache-canvas, .debug-canvas { position: absolute; inset: 0; pointer-events: none; }
+.vector-canvas, .buildings-canvas { position: absolute; pointer-events: none; }
+.cache-canvas, .debug-canvas { position: absolute; inset: 0; pointer-events: none; }
 
 /* Vector SVG overlays */
 .map-grid { position: absolute; left: 0; top: 0; pointer-events: none; }

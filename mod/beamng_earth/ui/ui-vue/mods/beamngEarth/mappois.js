@@ -55,17 +55,27 @@ const KIND_META = {
   place: { label: "Saved Place", color: "#FF6600" },
 }
 
+const metaCache = new WeakMap()
+
 export function poiMeta(item) {
+  if (item && typeof item === "object") {
+    const cached = metaCache.get(item)
+    if (cached) return cached
+  }
   const kind = (item && item.kind) || "place"
   const base = KIND_META[kind] || KIND_META.place
   const hay = `${item && item.brand ? item.brand : ""} ${item && item.name ? item.name : ""}`.toLowerCase()
+  let res = null
   for (let i = 0; i < BRAND_COLORS.length; i++) {
     const [key, color, badge] = BRAND_COLORS[i]
     if (hay.includes(key)) {
-      return { kind, label: badge, color, icon: POI_ICONS[kind] || POI_ICONS.place }
+      res = { kind, label: badge, color, icon: POI_ICONS[kind] || POI_ICONS.place }
+      break
     }
   }
-  return { kind, label: base.label, color: base.color, icon: POI_ICONS[kind] || POI_ICONS.place }
+  if (!res) res = { kind, label: base.label, color: base.color, icon: POI_ICONS[kind] || POI_ICONS.place }
+  if (item && typeof item === "object") metaCache.set(item, res)
+  return res
 }
 
 // Progressive Google-Maps-style zoom tiers & importance scoring.
@@ -123,26 +133,35 @@ export function filterPoisByZoom(items, z = 14, { poiPins = true, speedCameras =
 }
 
 // Grid-based spatial clustering & decluttering for interactive POI pins.
-// At z >= 15.2 pins are shown individually (decluttered labels); below z 15.2 dense pins cluster into crisp count pills.
+// Viewport-culls and caps candidates BEFORE resolving brand metadata; at z >= 15.2 pins expand with decluttered labels.
 export function clusterPois(items, { z = 14, screen, width = 1280, height = 720, poiPins = true, speedCameras = true } = {}) {
   if (!Array.isArray(items) || !items.length || typeof screen !== "function") return []
   const { maxTier, maxPins } = zoomTierConfig(z)
-  const candidates = []
+  const rawCands = []
+  const maxX = width + 36, maxY = height + 36
   for (let i = 0; i < items.length; i++) {
     const it = items[i]
-    if (!it || !Number.isFinite(Number(it.lat)) || !Number.isFinite(Number(it.lon))) continue
+    if (!it) continue
+    const lat = Number(it.lat), lon = Number(it.lon)
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
     const isCam = it.kind === "camera"
     if (isCam && !speedCameras) continue
     if (!isCam && !poiPins) continue
     const { tier, score } = poiTierAndScore(it)
     if (tier > maxTier) continue
-    const s = screen(Number(it.lat), Number(it.lon))
-    if (s.x < -36 || s.y < -36 || s.x > width + 36 || s.y > height + 36) continue
-    const meta = poiMeta(it)
-    candidates.push({ ...it, sx: s.x, sy: s.y, color: meta.color, badge: meta.label, icon: meta.icon, _score: score, _idx: i })
+    const s = screen(lat, lon)
+    if (s.x < -36 || s.y < -36 || s.x > maxX || s.y > maxY) continue
+    rawCands.push({ it, sx: s.x, sy: s.y, score, idx: i })
   }
-  candidates.sort((a, b) => (b._score - a._score) || (a._idx - b._idx))
-  const filtered = candidates.slice(0, maxPins)
+  if (!rawCands.length) return []
+  rawCands.sort((a, b) => (b.score - a.score) || (a.idx - b.idx))
+  const limit = Math.min(rawCands.length, maxPins)
+  const filtered = new Array(limit)
+  for (let i = 0; i < limit; i++) {
+    const c = rawCands[i]
+    const meta = poiMeta(c.it)
+    filtered[i] = { ...c.it, sx: c.sx, sy: c.sy, color: meta.color, badge: meta.label, icon: meta.icon }
+  }
 
   if (z >= 15.2) {
     return declutterLabels(filtered, width, height)

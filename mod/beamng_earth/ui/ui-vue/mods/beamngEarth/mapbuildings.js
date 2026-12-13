@@ -44,15 +44,19 @@ function roofColor(kind, pal) {
   return pal.roofDefault
 }
 
-function tracePoly(ctx, pts, ox, oy) {
-  ctx.beginPath()
+function appendPolySubpath(ctx, pts, ox, oy) {
   ctx.moveTo(pts[0].x + ox, pts[0].y + oy)
   for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x + ox, pts[i].y + oy)
   ctx.closePath()
 }
 
+function tracePoly(ctx, pts, ox, oy) {
+  ctx.beginPath()
+  appendPolySubpath(ctx, pts, ox, oy)
+}
+
 // Render 2D footprints (when `footprintsMinZ` <= z < 15.5) and 2.5D/3D building footprints with subtle shadow, walls, and roof tinting.
-export function paintBuildings3d(ctx, buildings, { screen, z, theme = "dark", width = 1280, height = 720, dpr = 1, footprintsMinZ = BUILDING_MIN_Z } = {}) {
+export function paintBuildings3d(ctx, buildings, { screen, z, theme = "dark", width = 1280, height = 720, dpr = 1, footprintsMinZ = BUILDING_MIN_Z, pad = 40 } = {}) {
   if (!ctx) return 0
   if (typeof ctx.setTransform === "function") ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.clearRect(0, 0, Math.round(width * dpr), Math.round(height * dpr))
@@ -64,7 +68,8 @@ export function paintBuildings3d(ctx, buildings, { screen, z, theme = "dark", wi
     ? Math.max(0, Math.min(1, (z - BUILDING_MIN_Z) / 0.6 + 0.25))
     : Math.max(0.25, Math.min(0.85, (z - footprintsMinZ) / 1.5 + 0.35))
 
-  // Project and cull to viewport with margin; sort south-to-north (larger screen y drawn last) for painter's order.
+  const minXBound = -pad, minYBound = -pad, maxXBound = width + pad, maxYBound = height + pad
+  // Project and cull to viewport with margin; precompute extrusion offset; sort south-to-north for painter's order.
   const projected = []
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i]
@@ -80,13 +85,21 @@ export function paintBuildings3d(ctx, buildings, { screen, z, theme = "dark", wi
       if (p.y < minY) minY = p.y
       if (p.y > maxY) maxY = p.y
     }
-    if (maxX < -40 || minX > width + 40 || maxY < -40 || minY > height + 40) continue
+    if (maxX < minXBound || minX > maxXBound || maxY < minYBound || minY > maxYBound) continue
     // Skip sub-pixel footprints
     if (maxX - minX < 2.5 && maxY - minY < 2.5) continue
-    projected.push({ pts, h: Number(b.h) || 9, kind: b.kind || "", cy: (minY + maxY) * 0.5 })
+    const h = Number(b.h) || 9
+    projected.push({
+      pts,
+      h,
+      kind: b.kind || "",
+      cy: (minY + maxY) * 0.5,
+      off: extrude3d ? extrusionOffset(h, z) : null,
+    })
   }
 
-  projected.sort((a, b) => a.cy - b.cy)
+  if (!projected.length) return 0
+  if (extrude3d) projected.sort((a, b) => a.cy - b.cy)
 
   ctx.save()
   if (dpr !== 1 && typeof ctx.scale === "function") ctx.scale(dpr, dpr)
@@ -94,48 +107,81 @@ export function paintBuildings3d(ctx, buildings, { screen, z, theme = "dark", wi
   ctx.lineJoin = "round"
 
   if (!extrude3d) {
+    // Batch 2D footprints by roof color, then batch all outlines in a single stroke()
+    const fillBuckets = new Map()
     for (let i = 0; i < projected.length; i++) {
       const item = projected[i]
-      tracePoly(ctx, item.pts, 0, 0)
-      ctx.fillStyle = roofColor(item.kind, pal)
-      ctx.fill()
-      ctx.strokeStyle = pal.stroke
-      ctx.lineWidth = 0.8
-      ctx.stroke()
+      const col = roofColor(item.kind, pal)
+      let list = fillBuckets.get(col)
+      if (!list) { list = []; fillBuckets.set(col, list) }
+      list.push(item.pts)
     }
+    for (const [col, polys] of fillBuckets) {
+      ctx.beginPath()
+      for (let i = 0; i < polys.length; i++) appendPolySubpath(ctx, polys[i], 0, 0)
+      ctx.fillStyle = col
+      ctx.fill()
+    }
+    ctx.beginPath()
+    for (let i = 0; i < projected.length; i++) appendPolySubpath(ctx, projected[i].pts, 0, 0)
+    ctx.strokeStyle = pal.stroke
+    ctx.lineWidth = 0.8
+    ctx.stroke()
     ctx.restore()
     return projected.length
   }
 
-  // Pass 1: subtle SE ground shadows
+  // Pass 1: batched subtle SE ground shadows (single fill call)
   ctx.fillStyle = pal.shadow
+  ctx.beginPath()
   for (let i = 0; i < projected.length; i++) {
     const item = projected[i]
-    const off = extrusionOffset(item.h, z)
-    tracePoly(ctx, item.pts, -off.dx * 0.75, -off.dy * 0.55)
-    ctx.fill()
+    appendPolySubpath(ctx, item.pts, -item.off.dx * 0.75, -item.off.dy * 0.55)
   }
+  ctx.fill()
 
-  // Pass 2: extruded side walls + roof polygons
+  // Pass 2: extruded side walls (batched light/dark per building to preserve painter's order) + roof polygons
   for (let i = 0; i < projected.length; i++) {
     const item = projected[i]
     const pts = item.pts
-    const off = extrusionOffset(item.h, z)
+    const off = item.off
+    const lightWalls = []
+    const darkWalls = []
 
     for (let j = 0; j < pts.length; j++) {
       const a = pts[j]
       const b = pts[(j + 1) % pts.length]
-      // Only draw walls facing generally south/east (visible from our NW roof lift)
       const ex = b.x - a.x, ey = b.y - a.y
       const cross = ex * off.dy - ey * off.dx
       if (cross === 0) continue
-      ctx.fillStyle = ex >= 0 ? pal.wallLight : pal.wallDark
+      const target = ex >= 0 ? lightWalls : darkWalls
+      target.push(a, b)
+    }
+
+    if (lightWalls.length) {
+      ctx.fillStyle = pal.wallLight
       ctx.beginPath()
-      ctx.moveTo(a.x, a.y)
-      ctx.lineTo(b.x, b.y)
-      ctx.lineTo(b.x + off.dx, b.y + off.dy)
-      ctx.lineTo(a.x + off.dx, a.y + off.dy)
-      ctx.closePath()
+      for (let j = 0; j < lightWalls.length; j += 2) {
+        const a = lightWalls[j], b = lightWalls[j + 1]
+        ctx.moveTo(a.x, a.y)
+        ctx.lineTo(b.x, b.y)
+        ctx.lineTo(b.x + off.dx, b.y + off.dy)
+        ctx.lineTo(a.x + off.dx, a.y + off.dy)
+        ctx.closePath()
+      }
+      ctx.fill()
+    }
+    if (darkWalls.length) {
+      ctx.fillStyle = pal.wallDark
+      ctx.beginPath()
+      for (let j = 0; j < darkWalls.length; j += 2) {
+        const a = darkWalls[j], b = darkWalls[j + 1]
+        ctx.moveTo(a.x, a.y)
+        ctx.lineTo(b.x, b.y)
+        ctx.lineTo(b.x + off.dx, b.y + off.dy)
+        ctx.lineTo(a.x + off.dx, a.y + off.dy)
+        ctx.closePath()
+      }
       ctx.fill()
     }
 

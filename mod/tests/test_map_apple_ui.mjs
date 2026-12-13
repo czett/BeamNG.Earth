@@ -160,8 +160,10 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
   const t3 = poi.filterPoisByZoom(many, 17.2)
   assert.equal(t3.length, 70, "z >= 16.8 reveals EV/ATM/small shops up to 70 pins")
 
-  // Smooth continuous inertia zoom & sub-zoom matrix transform
+  // Smooth continuous inertia zoom & sub-zoom / GPU gesture transforms
   assert.equal(mv.ZOOM_SMOOTH_ALPHA, 0.22)
+  assert.equal(mv.MOTION_MAX_DPR, 1.5)
+  assert.equal(mv.DEBOUNCE_REDRAW_MS, 100)
   const step1 = mv.smoothZoomStep(14.0, 16.0)
   assert.equal(step1.settled, false)
   assert.ok(Math.abs(step1.z - 14.44) < 1e-6)
@@ -171,6 +173,18 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
   const mat = mv.subZoomTransform({ lat: 51.5, lon: 7.46, z: 15.0 }, 16.0, () => ({ x: 400, y: 300 }), 800, 600)
   assert.ok(mat.startsWith("matrix(2.000000, 0, 0, 2.000000,"), `expected 2x scale matrix, got ${mat}`)
 
+  // GPU-accelerated translate3d + scale gestureTransform
+  assert.equal(mv.gestureTransform({ lat: 51.5, lon: 7.46, z: 15.0 }, { lat: 51.5, lon: 7.46, z: 15.0 }, () => ({ x: 400, y: 300 }), 800, 600), "none")
+  const panTr = mv.gestureTransform({ lat: 51.5, lon: 7.46, z: 15.0 }, { lat: 51.5, lon: 7.45, z: 15.0 }, () => ({ x: 520, y: 340 }), 800, 600)
+  assert.equal(panTr, "translate3d(120.00px, 40.00px, 0) scale(1.000000)")
+  const zoomTr = mv.gestureTransform({ lat: 51.5, lon: 7.46, z: 15.0 }, { lat: 51.5, lon: 7.46, z: 16.0 }, () => ({ x: 400, y: 300 }), 800, 600)
+  assert.equal(zoomTr, "translate3d(-400.00px, -300.00px, 0) scale(2.000000)")
+
+  // Viewport bbox segment clipping
+  assert.equal(mv.clipSegment(-200, -200, -100, -100, -48, -48, 848, 648), null, "offscreen segment culled")
+  const clipped = mv.clipSegment(-200, 300, 1000, 300, -48, -48, 848, 648)
+  assert.deepEqual(clipped, [-48, 300, 848, 300], "crossing segment clipped to padded viewport")
+
   // Independent toggles
   const camsOnly = poi.clusterPois(items, { z: 16.0, screen, width: 800, height: 600, poiPins: false, speedCameras: true })
   assert.deepEqual(camsOnly.map(m => m.kind), ["camera"])
@@ -178,24 +192,90 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
   assert.ok(poisOnly.every(m => m.kind !== "camera"))
 }
 
-// 5. In-game minimap / TBT HUD app syntax, frosted-glass tokens & off-route connector check
+// 5. In-game minimap / TBT HUD app: Dark-First high-contrast palette, uncluttered layout & ring controls
 {
   const appSrc = readFileSync(new URL("../beamng_earth/ui/modules/apps/BeamNGEarthNav/app.js", import.meta.url), "utf8")
   new Function("angular", appSrc) // Syntax-check app.js
-  assert.match(appSrc, /#1A73E8/, "minimap uses Navigation Blue route")
+  assert.match(appSrc, /rgba\(15,\s*18,\s*24,\s*0\.88\)/, "minimap uses deep obsidian dark-first circular disc")
+  assert.match(appSrc, /#5B6675/, "minor streets use crisp #5B6675")
+  assert.match(appSrc, /#8A96A6/, "secondary streets use #8A96A6")
+  assert.match(appSrc, /#D2DCE8/, "primary roads use #D2DCE8")
+  assert.match(appSrc, /#D4C38A/, "highways use warm muted gold #D4C38A")
+  assert.match(appSrc, /#3B82F6/, "minimap uses vivid Navigation Blue #3B82F6 route")
+  assert.match(appSrc, /#FF6600/, "minimap uses glowing BeamNG Orange vehicle arrow")
   assert.match(appSrc, /bng-nav-route-chev/, "minimap renders directional route chevrons")
   assert.match(appSrc, /bng-nav-route-conn/, "minimap renders subtle dotted off-route connector")
   assert.match(appSrc, /stroke-dasharray/, "off-route connector uses dotted/dashed stroke")
-  assert.match(appSrc, /MM_THEMES/, "minimap supports synced Light & Dark themes")
+  assert.match(appSrc, /MM_THEMES/, "minimap defines theme palette")
+  assert.doesNotMatch(appSrc, /nav\.mapTheme\s*===\s*'light'/, "HUD minimap does NOT force light full-screen mapTheme")
+  assert.match(appSrc, /nav\.hudTheme\s*===\s*'light'/, "HUD stays dark-first independent of full-screen mapTheme")
+  assert.match(appSrc, /bng-nav-ring-ctrls/, "round minimap tucks view-mode and mute controls on the ring edge")
+  assert.match(appSrc, /bng-nav-hover-ctrls/, "cards tuck view-mode and mute controls into hover controls")
+  assert.match(appSrc, /bng-nav-street-full/, "maneuver card renders full non-truncated street name")
+  assert.match(appSrc, /bng-nav-mm-footer/, "speed-limit badge and ETA pill align cleanly below the minimap ring")
   assert.match(appSrc, /backdrop-filter:var\(--nav-blur\)/, "HUD app uses frosted-glass backdrop blur")
-  assert.match(appSrc, /blur\(18px\)/, "HUD app matches EarthMap 18px frosted glass blur")
+  assert.match(appSrc, /blur\(18px\)/, "HUD app matches 18px frosted glass blur")
   assert.match(appSrc, /bng-nav-bezel/, "round minimap has frosted-glass circular bezel")
   assert.match(appSrc, /bng-nav-pill/, "round minimap has frosted-glass ETA/distance pill")
   assert.doesNotMatch(appSrc, /#14532d|#125c32/, "flat green legacy banner removed")
   assert.doesNotMatch(appSrc, /"AUTOBAHN EXIT" : "NAVIGATION"/, "disjointed top floating strip removed")
+
+  const earthNavSrc = readFileSync(new URL("../beamng_earth/ui/ui-vue/mods/beamngEarth/EarthNav.vue", import.meta.url), "utf8")
+  assert.match(earthNavSrc, /Full-Screen Map Theme/, "EarthNav clarifies theme setting is for full-screen map")
+
+  // Runtime check of BeamNGEarthNav directive link: stays dark-first even when mapTheme === 'light' and isNight === false
+  let directiveFactory = null
+  const angularStub = {
+    module() {
+      return {
+        directive(name, arr) {
+          if (name === "beamngEarthNav") directiveFactory = arr[arr.length - 1]
+          return this
+        },
+      }
+    },
+  }
+  const prevWin = globalThis.window
+  const prevBng = globalThis.bngApi
+  globalThis.window = { requestAnimationFrame: () => 0, cancelAnimationFrame: () => {} }
+  globalThis.bngApi = { engineLua: () => {} }
+  try {
+    new Function("angular", appSrc)(angularStub)
+    assert.ok(directiveFactory, "beamngEarthNav directive registered")
+    const def = directiveFactory()
+    const handlers = {}
+    const scope = {
+      $on(ev, fn) { handlers[ev] = fn },
+      $evalAsync(fn) { fn() },
+    }
+    def.link(scope, [null])
+    assert.ok(typeof handlers.BeamNGEarthHud === "function", "subscribes to BeamNGEarthHud")
+    handlers.BeamNGEarthHud(null, {
+      hidden: false,
+      nav: {
+        enabled: true, active: true, navDesign: "round_minimap",
+        mapTheme: "light", isNight: false, units: "metric",
+        streetName: "Marsbruchstraße · A 44", distToTurnM: 250,
+        remainingM: 4000, etaSec: 360, approachProgress: 0.5,
+      },
+    })
+    assert.equal(scope.isLightTheme, false, "in-game nav stays dark-first even when mapTheme=light & daytime")
+    assert.equal(scope.mmTheme.bg, "rgba(15, 18, 24, 0.88)")
+    assert.equal(scope.mmTheme.rf3, "#5B6675")
+    assert.equal(scope.mmTheme.rf2, "#8A96A6")
+    assert.equal(scope.mmTheme.rf1, "#D2DCE8")
+    assert.equal(scope.mmTheme.rf0, "#D4C38A")
+    assert.equal(scope.primaryTitle, "Marsbruchstraße · A 44")
+    assert.equal(scope.remText, "4.0 km")
+    assert.equal(scope.etaText, "6 min")
+    handlers.$destroy()
+  } finally {
+    globalThis.window = prevWin
+    globalThis.bngApi = prevBng
+  }
 }
 
-// 6. Crisp HiDPI vector map renderer (z >= 14.0), default-off cache overlay & migration, hidden infoBar
+// 6. Crisp HiDPI batched vector renderer (z >= 14.0), GPU pan/zoom in EarthMap.vue, cache overlay & infoBar
 {
   assert.equal(mv.VECTOR_MIN_Z, 14.0)
   let fills = 0, strokes = 0, texts = 0
@@ -210,12 +290,19 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
   const vecData = {
     water: [{ pts: [[51.499, 7.459], [51.499, 7.460], [51.500, 7.460], [51.500, 7.459]], cls: "water", line: false }],
     landuse: [{ pts: [[51.500, 7.460], [51.500, 7.462], [51.502, 7.462], [51.502, 7.460]], cls: "park", line: false }],
-    roads: [{ pts: [[51.500, 7.458], [51.500, 7.464]], sub: "road", cls: "primary", name: "Marsbruchstrasse", rank: 7 }],
+    roads: [
+      { pts: [[51.500, 7.458], [51.500, 7.464]], sub: "road", cls: "primary", name: "Marsbruchstrasse", rank: 7 },
+      ...Array.from({ length: 12 }, (_, i) => ({
+        pts: [[51.500 + i * 0.0002, 7.459], [51.500 + i * 0.0002, 7.463]],
+        sub: "road", cls: "residential", name: "",
+      })),
+    ],
   }
   assert.equal(mv.paintVectorMap(fakeCtx, vecData, { screen, z: 13.5, theme: "light" }), 0)
   const drawn = mv.paintVectorMap(fakeCtx, vecData, { screen, z: 16.0, theme: "dark", dpr: 2 })
-  assert.equal(drawn, 1)
-  assert.ok(fills > 0 && strokes > 0 && texts === 1)
+  assert.equal(drawn, 13)
+  // Batched strokes: 1 water + 2 casing buckets (primary, residential) + 2 fill buckets + 1 text halo = 6 strokes (NOT 26+!)
+  assert.ok(fills > 0 && strokes <= 8 && texts === 1, `expected batched strokes <= 8, got ${strokes}`)
 
   // Cache overlay defaults strictly to "off" and migrates/clears legacy stuck flags
   const mem = new Map([
@@ -246,6 +333,10 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
   assert.match(earthMapSrc, /Cache Overlay/)
   assert.match(earthMapSrc, /World Built/)
   assert.match(earthMapSrc, /Elevation/)
+  assert.match(earthMapSrc, /class="map-stage"/, "EarthMap wraps moving layers in GPU-composited .map-stage")
+  assert.match(earthMapSrc, /mv\.gestureTransform/, "EarthMap applies GPU translate3d/scale transform during drag & zoom")
+  assert.match(earthMapSrc, /scheduleSettleCommit/, "EarthMap debounces vector/building redraw until gesture settles")
+  assert.match(earthMapSrc, /mv\.MOTION_MAX_DPR/, "EarthMap caps DPR during motion and restores full DPR on settle")
   const idxSrc = readFileSync(new URL("../beamng_earth/ui/ui-vue/mods/beamngEarth/index.js", import.meta.url), "utf8")
   assert.match(idxSrc, /infoBar:\s*\{\s*visible:\s*false\s*\}/)
 }

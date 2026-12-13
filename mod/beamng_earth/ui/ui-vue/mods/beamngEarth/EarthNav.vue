@@ -80,7 +80,7 @@
           </BngRow>
 
           <BngRow class="nv-row">
-            <template #label>Map &amp; Minimap Theme</template>
+            <template #label>Full-Screen Map Theme</template>
             <BngSelect
               :value="st.mapTheme || 'auto'"
               :options="themeOptions"
@@ -166,17 +166,17 @@ const designOptions = [
   {
     value: "gmaps_card",
     label: "Maps Card",
-    desc: "Frosted-glass turn-by-turn card with navigation maneuver chip, Signal Orange approach bar, 'Then' preview, and telemetry footer.",
+    desc: "Dark-first frosted-glass turn-by-turn card with spacious non-truncated street names, Signal Orange progress bar, 'Then' preview, and telemetry footer.",
   },
   {
     value: "round_minimap",
     label: "Round Minimap",
-    desc: "Frosted-glass turn header docked above a glass-bezel circular minimap with full route polyline, speed limit badge, and ETA pill.",
+    desc: "Vanilla-inspired dark obsidian circular radar with high-contrast roads, vivid blue route, ring-edge controls, spacious turn header, and aligned ETA pill.",
   },
   {
     value: "ets_advisor",
     label: "Route Advisor",
-    desc: "Wide frosted-glass cockpit bar with compass strip, speed-limit sign badge, next turn/exit chip, and ETA telemetry.",
+    desc: "Dark-first cockpit bar with compass strip, speed-limit sign badge, next turn/exit chip, and ETA telemetry.",
   },
 ]
 

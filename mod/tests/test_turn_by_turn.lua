@@ -174,6 +174,8 @@ do
   N.setChimeEnabled(false)
   N.setUnits('imperial')
   N.setHideWorldMarkers(true)
+  local themeVal, themeOk = N.setMapPref('mapTheme', 'light')
+  T.check(themeOk == true and themeVal == 'light', 'setMapPref accepts mapTheme=light')
   T.check(G.worldArrowsEnabled() == false, 'hideWorldMarkers disables gps 3D world arrows')
 
   -- minimapSize bounds clamping (180..320) & persistence
@@ -187,8 +189,8 @@ do
   T.check(N.loadPrefs() == true, 'loadPrefs succeeds')
   local st = N.uiState()
   T.check(st.navDesign == 'ets_advisor' and st.chimeEnabled == false and st.units == 'imperial'
-    and st.hideWorldMarkers == true and st.minimapSize == 264,
-    'prefs round-trip preserved including minimapSize')
+    and st.hideWorldMarkers == true and st.minimapSize == 264 and st.mapTheme == 'light',
+    'prefs round-trip preserved including minimapSize and mapTheme')
   N.setHideWorldMarkers(false)
   T.check(G.worldArrowsEnabled() == true, 'disabling hideWorldMarkers restores gps 3D world arrows')
 
