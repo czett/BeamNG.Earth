@@ -5833,9 +5833,10 @@ class Server:
         f0 = revisitmod.begin()             # (this photo's own faults: revisit.scope)
         gate = getattr(self, "photo_gate", None)
         with (gate if gate is not None else contextlib.nullcontext()):
-            return self._base_photo_render(anchor, cx, cy, pool, urgent, quick, photo, canopies, plain, rev, kw, gen0, snow, bk, t1, f0)
+            return Server._base_photo_render(self, anchor, cx, cy, pool, urgent, quick, photo, canopies, plain, rev, kw, gen0, snow, bk, t1, f0)
 
     def _base_photo_render(self, anchor, cx, cy, pool, urgent, quick, photo, canopies, plain, rev, kw, gen0, snow, bk, t1, f0):
+        aid = getattr(anchor, "id", None)
         try:
             ck = {"canopy_out": canopies} if genground.ON else {}
             name = self._base_elsewhere(anchor, cx, cy, pool, photo, plain, **ck, **kw, snow=snow) \

@@ -1211,6 +1211,68 @@ class UrbanLifeAndHedgesTest(unittest.TestCase):
         self.assertEqual(rc.poi_id, "poi_1")
         self.assertEqual(rc.display_name, "Aral")
 
+    def test_finish_streets_and_yards_numpy_array_inputs_no_scalar_typeerror(self):
+        """Regression: de_enhancer.finish_streets_and_yards must handle corner bollard road bands and 2D ground arrays."""
+        frame = geodesy.EnuFrame(51.5136, 7.4653)  # Dortmund
+        box = (0.0, 0.0, 256.0, 256.0)
+        near_roads = [
+            ("r_eb", _road_spec("primary", 7.0), np.array([[0.0, 124.0, 0.0], [80.0, 124.0, 0.0], [256.0, 124.0, 0.0]]), 7.4653),
+            ("r_wb", _road_spec("primary", 7.0), np.array([[0.0, 133.0, 0.0], [80.0, 133.0, 0.0], [256.0, 133.0, 0.0]]), 7.4653),
+            ("r_cn", _road_spec("residential", 6.0), np.array([[80.0, 133.0, 0.0], [80.0, 240.0, 0.0]]), 7.4653),
+        ]
+        walks = [
+            {"fid": "r_wb", "pts": np.array([[90.0, 137.5, 0.0], [250.0, 137.5, 0.0]]), "side": 1, "w": 2.0},
+            {
+                "corner": {
+                    "arc": np.array([[83.0, 138.0, 0.0], [84.5, 136.8, 0.0], [86.5, 136.5, 0.0]]),
+                    "inward": np.array([[0.7, 0.7], [0.7, 0.7], [0.0, 1.0]]),
+                    "outer": np.array([[86.5, 138.5, 0.0], [86.5, 140.5, 0.0], [83.0, 140.5, 0.0]]),
+                }
+            },
+        ]
+        h_ring = np.array([[104.0, 139.0], [116.0, 139.0], [116.0, 149.0], [104.0, 149.0]], dtype=np.float64)
+        h_spec = buildings.Spec(
+            ring=h_ring, floors=3, floor_h=2.8, height=8.4, roof="gabled", shop=False,
+            cls="residential", seed=0.1, door=(0, 6.0), min_h=0.0, de_in=True,
+        )
+        items = [(h_spec, 0.0, 0.0)]
+        pts_enu = [(160.0, 137.5)]
+        lonlat = np.array([frame.enu_to_geodetic(x, y, 0.0)[1::-1] for x, y in pts_enu], dtype=np.float64)
+        feats = mapgeom.Features(
+            layer="infrastructure",
+            lonlat=lonlat,
+            coord_off=np.array([0, 1], dtype=np.int64),
+            ring_off=np.array([0, 1], dtype=np.int64),
+            part_off=np.array([0, 1], dtype=np.int64),
+            kind=np.array([1], dtype=np.int8),
+            attrs={
+                "class": np.array(["bus_stop"], dtype=object),
+                "name": np.array(["Brackeler Hellweg"], dtype=object),
+                "tags": np.array(['{"highway":"bus_stop","name":"Brackeler Hellweg"}'], dtype=object),
+            },
+            ids=np.array(["bs_0"], dtype=object),
+        )
+        fake_md = types.SimpleNamespace(
+            cell=lambda key, layers=(), kind="demand": types.SimpleNamespace(
+                layers={"infrastructure": feats if "infrastructure" in layers else None}
+            )
+        )
+
+        # Ground returning a 2D (N, 1) numpy array must not fail float(zs[cur]) with TypeError.
+        ground_2d = lambda xs, ys: np.full((len(xs), 1), 100.0, dtype=np.float64)
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BNE_DE_STREET_IMMERSION": "on"}):
+            with self.assertNoLogs(de_enhancer.log, level="WARNING"):
+                face, blob, yards, bells = de_enhancer.finish_streets_and_yards(
+                    fake_md, frame, 0, 0, box, near_roads,
+                    {"r_wb": "Brackeler Hellweg", "r_cn": "Oesterholzstrasse"},
+                    [], walks, items, [], [], [h_ring], ground_2d, tmp, "/temp/v",
+                )
+            self.assertIsNotNone(face)
+            self.assertIsNotNone(blob)
+            self.assertGreater(len(yards), 0)
+            self.assertEqual(bells, [])
+
 
 if __name__ == "__main__":
     unittest.main()

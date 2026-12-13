@@ -608,7 +608,7 @@ def plan_canopy_collars(
         zg = 0.0
         if ground is not None:
             try:
-                zs = np.asarray(ground(np.array([c_xy[0]], dtype=np.float64), np.array([c_xy[1]], dtype=np.float64)), dtype=np.float64)
+                zs = np.asarray(ground(np.array([c_xy[0]], dtype=np.float64), np.array([c_xy[1]], dtype=np.float64)), dtype=np.float64).reshape(-1)
                 if zs.size and np.isfinite(zs[0]):
                     zg = float(zs[0])
             except Exception:

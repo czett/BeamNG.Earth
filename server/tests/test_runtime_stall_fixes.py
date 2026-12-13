@@ -415,5 +415,43 @@ class ForwardCorridorAndBavarianBenchTest(unittest.TestCase):
         self.assertEqual(call_count[0], 1, "Repeated road_specs calls during _photo_surface miss must hit short-lived memo")
 
 
+class BasePhotoRenderRegressionTest(unittest.TestCase):
+    def test_base_photo_render_resolves_aid_from_anchor_without_name_error(self):
+        import contextlib
+        import itertools
+        import earthd
+
+        srv = types.SimpleNamespace(
+            imagery=types.SimpleNamespace(urgent=contextlib.nullcontext),
+            hm_committed=set(),
+            base_rev=itertools.count(1),
+            base_stale=set(),
+            base_snow_gens={},
+            snow_gen=1,
+            snow_hist={},
+            base_revisit_key=lambda *a, **kw: None,
+            _base_elsewhere=lambda *a, **kw: None,
+            write_base=lambda anchor, cx, cy, photo=None, quick=False, **kw: (photo.append(np.zeros((4, 4, 3), np.uint8)) or "base_7_0_0.jpg"),
+        )
+        anchor = types.SimpleNamespace(id=7)
+        name, photo, elapsed, snow = earthd.Server._base_photo_render(
+            srv, anchor, 0.0, 0.0, None, False, False, [], [], False, 0, {}, 0, None, None, 0.0, None
+        )
+        self.assertEqual(name, "base_7_0_0.jpg")
+        self.assertEqual(len(photo), 1)
+        self.assertGreaterEqual(elapsed, 0.0)
+        self.assertIsNone(snow)
+        self.assertIn((7, 0.0, 0.0), srv.base_stale)
+        self.assertEqual(srv.base_snow_gens.get(name), 0)
+
+        # Also verify _base_photo delegates cleanly to Server._base_photo_render for both keyed and None anchors.
+        srv.base_stale.clear()
+        srv.snow_gen = 0
+        got = earthd.Server._base_photo(srv, anchor, 128.0, 256.0)
+        self.assertEqual(got[0], "base_7_0_0.jpg")
+        got_none = earthd.Server._base_photo(srv, None, 0.0, 0.0)
+        self.assertEqual(got_none[0], "base_7_0_0.jpg")
+
+
 if __name__ == "__main__":
     unittest.main()

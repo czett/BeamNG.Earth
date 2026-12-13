@@ -752,7 +752,7 @@ def plan_de_street_furniture(
         if not _is_safe_footprint(b_pt, ax_default, ay_default, 0.08, 0.08, all_road_bands, tram_lines, rings_arr, extra_clear_m=BOLLARD_ROAD_CLEAR_M):
             return False
         if all_road_bands:
-            cdata = furniture.prepare_carriageway_clearance([(hw_b, xy_b) for _f, _c, hw_b, xy_b, *_ in all_road_bands])
+            cdata = furniture.prepare_carriageway_clearance([(hw_b, pts_b) for pts_b, hw_b, *_ in all_road_bands])
             if cdata is not None:
                 ec, *_ = furniture._nearest_edge_info(bx, by, cdata)
                 if ec < BOLLARD_ROAD_CLEAR_M - 1e-6 or furniture._inside_apron(bx, by, cdata[1], BOLLARD_ROAD_CLEAR_M):
@@ -840,7 +840,7 @@ def plan_de_street_furniture(
     xs = np.array(xs_list, dtype=np.float64)
     ys = np.array(ys_list, dtype=np.float64)
     in_de = germany.de_at(frame, xs[:n_base], ys[:n_base])
-    zs = np.asarray(ground(xs, ys), dtype=np.float64) if ground is not None else np.zeros(len(xs), dtype=np.float64)
+    zs = np.asarray(ground(xs, ys), dtype=np.float64).reshape(-1) if ground is not None else np.zeros(len(xs), dtype=np.float64)
 
     def _wide_slope_ok(idx: int) -> bool:
         if ground is None:
