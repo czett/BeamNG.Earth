@@ -1833,4 +1833,48 @@ do
   S.BOX_TOP = nil
   getPlayerVehicle = gpv0
 end
+
+-- streetlife & signboards: deleted on tile drop and signboards defers deEnhancer.release until TSStatic deletion
+do
+  roads.reset()
+  local function frames9(n)
+    for _ = 1, n do elapsedMs = elapsedMs + 16; roads.update(gov, 9) end
+  end
+  files['/t/sl_tile.json'] = '{ chunks = {}, streetlife = { shape = "/t/sl.cdae", pos = { 0, 0, 0 } }, ' ..
+    'signboards = { shape = "/t/sb.cdae", pos = { 0, 0, 0 } }, ' ..
+    'deFaces = { bne_de_sh_sb01 = { texture = "/t/lsign_b.dds", emissive = true } } }'
+  local released = {}
+  local origDeEnh = roads._deEnh
+  local mockDe = setmetatable({
+    retain = function() return 1 end,
+    ensureReady = function() return 1 end,
+    release = function(k) released[#released + 1] = k; return 1 end,
+    sweep = function() return 0 end,
+    releaseBuildingTile = function() end,
+    NO_SHADOW_WHATS = { streetlife = true, signboards = true },
+    cullDistance = function() return 180 end,
+  }, { __index = origDeEnh })
+  roads._deEnh = mockDe
+  roads.onTile({ anchorId = 9, key = '9_9', path = '/t/sl_tile.json', n = 0 }, 9)
+  frames9(6)
+  local liveBefore = 0
+  for _, o in pairs(S.objects) do
+    local sn = o.fields and o.fields.shapeName
+    if sn == '/t/sl.cdae' or sn == '/t/sb.cdae' then liveBefore = liveBefore + 1 end
+  end
+  T.check(liveBefore == 2, 'streetlife and signboards TSStatics created for tile')
+  roads.onDrop({ anchorId = 9, key = '9_9' })
+  -- Before deleteQ drains, deEnhancer.release must NOT have fired while signboards TSStatic is still live
+  T.check(#released == 0, 'signboards defers deEnhancer.release until TSStatic is deleted')
+  frames9(6)
+  local liveAfter = 0
+  for _, o in pairs(S.objects) do
+    local sn = o.fields and o.fields.shapeName
+    if sn == '/t/sl.cdae' or sn == '/t/sb.cdae' then liveAfter = liveAfter + 1 end
+  end
+  T.check(liveAfter == 0, 'streetlife and signboards TSStatics deleted on tile drop (no scene/VRAM leak)')
+  T.check(#released == 1 and released[1] == '9:9_9', 'deEnhancer.release fires once signboards TSStatic is deleted')
+  roads._deEnh = origDeEnh
+  roads.reset()
+end
 T.done('test_roads')

@@ -3998,6 +3998,7 @@ local function startTraffic(hasRoads)
   if c.traffic and hasRoads == false then return false end
   M.restoreChoice()       -- freeroam's own spawn time has passed
   local gt = c.traffic and trafficSystem() or nil
+  if c.traffic and not gt then return false end
   if gt and gt.getState() ~= 'on' then
     local ok = setupTraffic(gt, c)
     if not ok then return false end
@@ -4112,6 +4113,9 @@ local function updateAdaptive(now)
     adaptive.seen, adaptive.touched, adaptive.lastStep = nextAmount, true, now
     log('D', 'beamngEarth', string.format('Adaptive traffic: active amount %s -> %d (target %d)', tostring(current),
       nextAmount, target))
+    if nextAmount > current then
+      pcall(guard, applied and applied.box or nil, false, 0)
+    end
   else
     log('W', 'beamngEarth', 'Adaptive traffic: setActiveAmount: ' .. tostring(err))
   end

@@ -411,14 +411,14 @@ class SlidingWindowAndRouteInjectionTest(unittest.TestCase):
         self.assertIn(east_tile, gw_curve)
         self.assertNotIn(north_tangent_tile, gw_curve)
 
-        # 2. navgraph_center follows curve up to min(1200 m, v*15s)
-        cx, cy = earthd.navgraph_center(0.0, 0.0, 0.0, 60.0, route_xy=curve)
-        # v=60 -> min(1200, 900)=900 m along curve = (500, 400)
-        self.assertAlmostEqual(cx, 500.0, delta=5.0)
+        # 2. navgraph_center follows curve up to min(750 m, v*15s) (always strictly inside navgraph.WINDOW_M = 1100 m)
+        cx, cy = earthd.navgraph_center(0.0, 0.0, 0.0, 40.0, route_xy=curve)
+        # v=40 -> min(750, 600)=600 m along curve = (200, 400)
+        self.assertAlmostEqual(cx, 200.0, delta=5.0)
         self.assertAlmostEqual(cy, 400.0, delta=5.0)
         cx_cap, cy_cap = earthd.navgraph_center(0.0, 0.0, 0.0, 100.0, route_xy=curve)
-        # v=100 -> min(1200, 1500)=1200 m along curve = (800, 400)
-        self.assertAlmostEqual(cx_cap, 800.0, delta=5.0)
+        # v=100 -> min(750, 1500)=750 m along curve = (350, 400)
+        self.assertAlmostEqual(cx_cap, 350.0, delta=5.0)
         self.assertAlmostEqual(cy_cap, 400.0, delta=5.0)
 
         # 3. deckspans.Spans.keys_near prioritizes curved route cells

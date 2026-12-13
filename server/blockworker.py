@@ -2062,6 +2062,15 @@ def _build_street_life_and_signboards(md, frame, cell_keys, box, near_roads, ite
                     "tables": 2,
                 })
 
+    poles_xy = []
+    for it in items or ():
+        if isinstance(it, dict):
+            ix, iy = it.get("x"), it.get("y")
+            if ix is not None and iy is not None:
+                poles_xy.append((float(ix), float(iy)))
+        elif isinstance(it, (list, tuple)) and len(it) >= 3 and isinstance(it[1], (int, float)) and isinstance(it[2], (int, float)):
+            poles_xy.append((float(it[1]), float(it[2])))
+
     region_id = region_packs.resolve_region_pack(centre[0], centre[1]).id
     sl_res = street_life.build_tile_street_life(
         roads=near_roads,
@@ -2070,6 +2079,7 @@ def _build_street_life_and_signboards(md, frame, cell_keys, box, near_roads, ite
         buildings_list=buildings_list,
         ground_fn=ground_fn,
         region_id=region_id,
+        poles=poles_xy,
     )
     sl_mesh = sl_res["mesh"] if sl_res is not None else None
     gb_mesh = local_signboards.build_tile_place_global_brands(pois, buildings_list, near_roads)

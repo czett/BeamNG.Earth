@@ -3217,4 +3217,20 @@ do
   T.check(e and e.speedLimit == 25.0 and e.inRadius == 8 and e.outRadius == 8 and e.rough == true,
     'toNodes still decodes speed, radii and rough edge fields')
 end
+
+-- Regression: startTraffic must not permanently lock started=true when trafficSystem is unavailable,
+-- and adaptive ramp-up must still guard/pull traffic cars when enableRespawn is disabled.
+do
+  N.reset()
+  N.choice = { traffic = true, parked = false, police = false, trafficAmount = 5 }
+  local gt0 = rawget(_G, 'gameplay_traffic')
+  local cm0 = rawget(_G, 'core_multiSpawn')
+  local gw0 = rawget(_G, 'gameplay_walk')
+  local ext0 = rawget(_G, 'extensions')
+  gameplay_traffic, core_multiSpawn, gameplay_walk, extensions = nil, nil, nil, nil
+  T.check(N._startTraffic() == false and N.status().started == false,
+    'startTraffic returns false and leaves started=false when gameplay_traffic is not yet loaded')
+  gameplay_traffic, core_multiSpawn, gameplay_walk, extensions = gt0, cm0, gw0, ext0
+  N.reset()
+end
 T.done('test_navgraph')

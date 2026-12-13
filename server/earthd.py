@@ -574,8 +574,8 @@ FIN_WORKER = os.environ.get("BNGE_FIN_WORKER", "1") != "0"     # (A/B: 0 renders
 # A far texture rendered here has its roads painted in a far-tile process (road_faces, blockworker.far_paint), where
 # the cells' paint lists are kept (paintlist.py); 0: painted here (the same paint lists, the same pixels)
 PAINT_WORKER = os.environ.get("BNGE_PAINT_WORKER", "1") != "0"
-NAV_LEAD_S, NAV_LEAD_MAX_M = 12.0, 700.0     # the nav graph's centre ahead of a moving car (navgraph.WINDOW_M 1100)
-NAV_ROUTE_LEAD_S, NAV_ROUTE_LEAD_MAX_M = 15.0, 1200.0  # nav graph centre lookahead along an active GPS route
+NAV_LEAD_S, NAV_LEAD_MAX_M = 12.0, 500.0     # the nav graph's centre ahead of a moving car (navgraph.WINDOW_M 1100)
+NAV_ROUTE_LEAD_S, NAV_ROUTE_LEAD_MAX_M = 15.0, 750.0  # nav graph centre lookahead along an active GPS route (< WINDOW_M)
 LAG_STALL_S = 2.0                     # s: a stall this long is logged without -v (its stack, then its length)
 LAG_DUMP_S = 300.0                    # s: at most one every-thread stack dump per this long (a stall's)
 # The event loop's thread a step above the server's other threads (budget.raise_thread, Windows): a block built 17 s

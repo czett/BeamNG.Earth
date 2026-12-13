@@ -569,6 +569,10 @@ def build_tile_local_signboards(
         ox, oy, cz = item["center"]
         tx, ty = item["tangent"]
         nx, ny = item["normal"]
+        nlen = math.hypot(nx, ny)
+        if nlen > 1e-6:
+            nx, ny = nx / nlen, ny / nlen
+            tx, ty = -ny, nx
         hw = 0.5 * item["width"]
         h = item["height"]
 
@@ -578,10 +582,12 @@ def build_tile_local_signboards(
         verts[b + 2] = (ox + tx * hw, oy + ty * hw, cz + h)
         verts[b + 3] = (ox - tx * hw, oy - ty * hw, cz + h)
         norms[b : b + 4] = (nx, ny, 0.0)
-        uvs[b + 0] = (u0, v1)
-        uvs[b + 1] = (u1, v1)
-        uvs[b + 2] = (u1, v0)
-        uvs[b + 3] = (u0, v0)
+        # cdae.py flips V on write (tvert_v = 1 - uv_v) for top-down DDS atlases.
+        vb, vt = 1.0 - v1, 1.0 - v0
+        uvs[b + 0] = (u0, vb)
+        uvs[b + 1] = (u1, vb)
+        uvs[b + 2] = (u1, vt)
+        uvs[b + 3] = (u0, vt)
 
         t = i * 2
         tris[t + 0] = (b + 0, b + 1, b + 2)

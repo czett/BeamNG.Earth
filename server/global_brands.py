@@ -357,6 +357,10 @@ def build_brand_fascia_mesh(
         cx, cy, cz = float(sq["center"][0]), float(sq["center"][1]), float(sq["center"][2])
         tx, ty = float(sq["tangent"][0]), float(sq["tangent"][1])
         nx, ny = float(sq["normal"][0]), float(sq["normal"][1])
+        nlen = math.hypot(nx, ny)
+        if nlen > 1e-6:
+            nx, ny = nx / nlen, ny / nlen
+            tx, ty = -ny, nx
         hw = 0.5 * float(sq.get("width", 3.2))
         h = float(sq.get("height", 0.78))
         u0, v0, u1, v1 = sq["uv_rect"]
@@ -371,11 +375,12 @@ def build_brand_fascia_mesh(
         verts[b + 3] = (ox - tx * hw, oy - ty * hw, cz + h)
 
         norms[b : b + 4] = (nx, ny, 0.0)
-        # Collada/BeamNG V=0 at bottom or top: map v1 to bottom, v0 to top for upright Pillow image
-        uvs[b + 0] = (u0, v1)
-        uvs[b + 1] = (u1, v1)
-        uvs[b + 2] = (u1, v0)
-        uvs[b + 3] = (u0, v0)
+        # cdae.py flips V on write (tvert_v = 1 - uv_v) for top-down DDS atlases.
+        vb, vt = 1.0 - v1, 1.0 - v0
+        uvs[b + 0] = (u0, vb)
+        uvs[b + 1] = (u1, vb)
+        uvs[b + 2] = (u1, vt)
+        uvs[b + 3] = (u0, vt)
 
         t = i * 2
         tris[t + 0] = (b + 0, b + 1, b + 2)

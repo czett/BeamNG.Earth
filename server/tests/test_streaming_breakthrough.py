@@ -414,6 +414,16 @@ class EarthdStreamingFixesTest(unittest.TestCase):
         for k in ("fuel", "talus", "roofFaces", "deRailCrossings", "deMaxHeightUnderpasses"):
             self.assertIn(k, blockworker.SCENERY_JSON_KEYS)
 
+    def test_navgraph_lead_stays_strictly_inside_window_for_ai_traffic(self):
+        """Player must remain strictly inside navgraph.WINDOW_M even at highway/GPS speeds so AI traffic never stalls."""
+        import navgraph as navgraphmod
+        self.assertLess(earthd.NAV_LEAD_MAX_M, navgraphmod.WINDOW_M - 300.0)
+        self.assertLess(earthd.NAV_ROUTE_LEAD_MAX_M, navgraphmod.WINDOW_M - 250.0)
+        # Fast straight driving without GPS route
+        cx, cy = earthd.navgraph_center(0.0, 0.0, 100.0, 0.0, route_xy=None)
+        self.assertLessEqual(abs(cx), earthd.NAV_LEAD_MAX_M + 1e-6)
+        self.assertLess(abs(cx), navgraphmod.WINDOW_M)
+
 
 if __name__ == "__main__":
     unittest.main()

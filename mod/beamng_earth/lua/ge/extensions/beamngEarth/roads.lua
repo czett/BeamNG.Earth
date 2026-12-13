@@ -420,7 +420,7 @@ function M.evictMicroTiles(px, py)
   local evicted, activated = 0, 0
 
   -- 1) Evict active micro-tiles beyond MAX_MICRO_PROP_M + halfTile
-  local MICRO_PROP_WHATS = { 'destreets', 'deshops', 'curb_drains' }
+  local MICRO_PROP_WHATS = { 'destreets', 'deshops', 'streetlife', 'signboards', 'curb_drains' }
 
   local function updateMicroVisibility(t, d2, halfTile, deEnh, forceHide)
     for _, w in ipairs(MICRO_PROP_WHATS) do
@@ -446,7 +446,7 @@ function M.evictMicroTiles(px, py)
     local function dropMicroQueue(list)
       local keep = {}
       for _, q in ipairs(list) do
-        if not (q.key == key and (q.what == 'destreets' or q.what == 'deshops')) then
+        if not (q.key == key and (q.what == 'destreets' or q.what == 'deshops' or q.what == 'streetlife' or q.what == 'signboards')) then
           keep[#keep + 1] = q
         end
       end
@@ -454,7 +454,7 @@ function M.evictMicroTiles(px, py)
     end
     walkQ = dropMicroQueue(walkQ)
     parked = dropMicroQueue(parked)
-    for _, w in ipairs({ 'destreets', 'deshops' }) do
+    for _, w in ipairs({ 'destreets', 'deshops', 'streetlife', 'signboards' }) do
       if t[w] then
         deleteQ[#deleteQ + 1] = t[w]
         t[w] = nil
@@ -538,7 +538,7 @@ function M.evictMicroTiles(px, py)
                     if type(t.data.deFaces) == 'table' then
                       M._deEnh.retain(key, t.data.deFaces)
                     end
-                    for _, w in ipairs({ 'destreets', 'deshops' }) do
+                    for _, w in ipairs({ 'destreets', 'deshops', 'streetlife', 'signboards' }) do
                       local part = (t.parts and t.parts[w]) or t.data[w]
                       if type(part) == 'table' and part.shape and type(part.pos) == 'table' then
                         if t.geo then
@@ -952,6 +952,8 @@ local function dropTile(key)
   if t.signs then deleteQ[#deleteQ + 1] = t.signs end
   if t.destreets then deleteQ[#deleteQ + 1] = t.destreets end
   if t.deshops then deleteQ[#deleteQ + 1] = t.deshops end
+  if t.streetlife then deleteQ[#deleteQ + 1] = t.streetlife end
+  if t.signboards then deleteQ[#deleteQ + 1] = t.signboards end
   if (deTileLive[key] or 0) > 0 then
     deTileDropped[key] = true
   else
@@ -1270,7 +1272,7 @@ local function updateCollideRange()
       end
       t.cq = keepCq
     end
-    if deOn and pos and t.cx and (t.destreets or t.deshops or (t.data and t.data.deFaces))
+    if deOn and pos and t.cx and (t.destreets or t.deshops or t.streetlife or t.signboards or (t.data and t.data.deFaces))
         and not t.microPooledGone and not tileMicroCells[key] then
       M.registerMicroTile(key, t.cx, t.cy, (M.TILE_M or 256) * 0.5)
     end
@@ -1996,7 +1998,11 @@ function M.onGeoTile(msg, currentAnchor, a)
     end
     if type(old.data) == 'table' then
       for k, v in pairs(data) do
-        if old.data[k] == nil then old.data[k] = v end
+        if (k == 'deFaces' or k == 'roofFaces') and type(v) == 'table' and type(old.data[k]) == 'table' then
+          for mk, mv in pairs(v) do old.data[k][mk] = mv end
+        elseif old.data[k] == nil then
+          old.data[k] = v
+        end
       end
     else
       old.data = data
@@ -3980,7 +3986,7 @@ local function processWalkEntry(q, gov, lane)
       deEnh.retainBuildingTile(q.key)
       if deEnh.ensureBuildingMaterialsReady then deEnh.ensureBuildingMaterialsReady() end
     end
-    if (q.what == 'destreets' or q.what == 'deshops') and deEnh.ensureReady then
+    if (q.what == 'destreets' or q.what == 'deshops' or q.what == 'signboards') and deEnh.ensureReady then
       deEnh.ensureReady(q.key, gov)
     end
     local noShadow = not q.b3dmr and deEnh.NO_SHADOW_WHATS and deEnh.NO_SHADOW_WHATS[q.what] == true
@@ -3991,7 +3997,7 @@ local function processWalkEntry(q, gov, lane)
         local o = scenetree.findObjectById(id)
         if o then o:setHidden(true) end
       end
-      if q.what == 'destreets' or q.what == 'deshops' then
+      if q.what == 'destreets' or q.what == 'deshops' or q.what == 'signboards' then
         deObjTile[id] = q.key
         deTileLive[q.key] = (deTileLive[q.key] or 0) + 1
         deTileDropped[q.key] = nil

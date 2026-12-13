@@ -54,11 +54,11 @@ local function makeFrameTimer()
   return function() return (clk() - t0) * 1000 end
 end
 
-M.NO_SHADOW_WHATS = { destreets = true, deshops = true, curb_drains = true }
+M.NO_SHADOW_WHATS = { destreets = true, deshops = true, streetlife = true, signboards = true, curb_drains = true }
 M.CULL_DIST = {
-  low = { deshops = 140, destreets = 100, hedge = 0, curb_drains = 90 },
-  medium = { deshops = 180, destreets = 160, hedge = 160, curb_drains = 115 },
-  high = { deshops = 240, destreets = 200, hedge = 160, curb_drains = 150 },
+  low = { deshops = 140, destreets = 100, streetlife = 150, signboards = 130, hedge = 0, curb_drains = 90 },
+  medium = { deshops = 180, destreets = 160, streetlife = 220, signboards = 180, hedge = 160, curb_drains = 115 },
+  high = { deshops = 240, destreets = 200, streetlife = 280, signboards = 220, hedge = 160, curb_drains = 150 },
 }
 
 local mats = {}          -- matName -> { refs, texture, emissive, emissiveMap, glowColor, nits, slot, slotSerial, session, pooled, fallback, def }
@@ -920,7 +920,15 @@ function M.sweep(budgetMs, elapsed, gov)
         mats[name] = nil
         local t0 = timer()
         local m = scenetree and type(scenetree.findObject) == 'function' and scenetree.findObject(name) or nil
-        if m then m:delete() end
+        if m then
+          if m.setField then
+            pcall(m.setField, m, 'baseColorMap', 0, '')
+            pcall(m.setField, m, 'colorMap', 0, '')
+            pcall(m.setField, m, 'emissiveMap', 0, '')
+          end
+          if m.flush then pcall(m.flush, m) end
+          m:delete()
+        end
         if createdMats[name] then
           createdMats[name] = nil
           M.count = math.max(0, M.count - 1)

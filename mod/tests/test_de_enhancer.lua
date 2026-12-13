@@ -241,4 +241,21 @@ do
   settings.set('expPriorityStops', false)
 end
 
+-- 9. VRAM cleanup & signboards/streetlife shadow/cull policies
+do
+  T.check(deEnhancer.NO_SHADOW_WHATS.streetlife == true and deEnhancer.NO_SHADOW_WHATS.signboards == true,
+    'streetlife and signboards disable shadow casting')
+  T.check((deEnhancer.CULL_DIST.medium.streetlife or 0) > 0 and (deEnhancer.CULL_DIST.medium.signboards or 0) > 0,
+    'streetlife and signboards have positive medium cull distances')
+  deEnhancer.retain('0:99_0', {
+    bne_de_sh_vram01 = { texture = '/temp/beamngEarth/s1/de_sh_bbb222_b.dds', emissive = true, emissiveMap = '/temp/beamngEarth/s1/de_sh_bbb222_e.dds' },
+  })
+  local mV = scenetree.findObject('bne_de_sh_vram01')
+  T.check(mV ~= nil and mV.fields.baseColorMap ~= '', 'material texture bound before release')
+  deEnhancer.release('0:99_0')
+  T.check(deEnhancer.sweep() == 1, 'sweep deletes released material')
+  T.check(mV.fields.baseColorMap == '' and mV.fields.colorMap == '' and mV.fields.emissiveMap == '',
+    'sweep clears texture fields before deleting material to release GPU texture handles')
+end
+
 T.done('test_de_enhancer')

@@ -29,19 +29,23 @@ STRUCT_MATERIAL = "bne_bld_panel"
 
 MIN_ROAD_CLEAR_M = 0.55
 SHELTER_CLEAR_M = 0.65
-BILLBOARD_CLEAR_M = 0.75
+BILLBOARD_CLEAR_M = 2.50
+BILLBOARD_OBSTACLE_CLEAR_M = 12.0
+BILLBOARD_BLD_CLEAR_M = 6.0
+BILLBOARD_POSTER_Z0 = 1.93
+BILLBOARD_HOUSING_Z0 = 1.85
 CAFE_CLEAR_M = 1.20
 CAFE_MIN_SIDEWALK_M = 2.80
 
 ARTERIAL_CLASSES = frozenset({
-    "primary", "secondary", "trunk", "tertiary",
-    "primary_link", "secondary_link", "trunk_link", "tertiary_link",
+    "primary", "secondary", "trunk",
+    "primary_link", "secondary_link", "trunk_link",
 })
 URBAN_CLP_CLASSES = frozenset({
     "primary", "secondary", "trunk", "tertiary",
     "residential", "living_street", "pedestrian", "unclassified",
 })
-BILLBOARD_MIN_SPACING_M = 90.0
+BILLBOARD_MIN_SPACING_M = 150.0
 CLP_MIN_SPACING_M = 32.0
 
 # Regional poster slot preferences in the 4x4 `bne_posters` atlas
@@ -139,11 +143,13 @@ def _concat_local(parts):
 
 
 # Pre-built local templates (X = along road tangent, Y = outward normal away from road, Z = up)
+# 18/1 billboard: legs extend -0.35 m into sloped verges so they never float, while housing bottom sits at +1.85 m
+# (poster bottom at +1.93 m >= 1.8 m above ground) with a slim 0.20 m metallic housing and double-sided poster faces.
 _BILLBOARD_STRUCT = _concat_local([
-    _box_mesh(-1.25, 0.0, 0.0, 0.14, 0.14, 1.35, COL_STEEL_DARK),     # left leg
-    _box_mesh(1.25, 0.0, 0.0, 0.14, 0.14, 1.35, COL_STEEL_DARK),      # right leg
-    _box_mesh(0.0, 0.0, 1.25, 3.76, 0.24, 2.66, COL_STEEL_DARK),      # 18/1 lightbox housing
-    _box_mesh(0.0, 0.0, 3.91, 3.82, 0.30, 0.08, COL_STEEL_LIGHT),     # top cap
+    _box_mesh(-1.25, 0.0, -0.35, 0.14, 0.14, 2.25, COL_STEEL_DARK),    # left leg (-0.35..+1.90)
+    _box_mesh(1.25, 0.0, -0.35, 0.14, 0.14, 2.25, COL_STEEL_DARK),     # right leg (-0.35..+1.90)
+    _box_mesh(0.0, 0.0, BILLBOARD_HOUSING_Z0, 3.76, 0.20, 2.66, COL_STEEL_DARK),  # 18/1 thin metallic housing (1.85..4.51)
+    _box_mesh(0.0, 0.0, BILLBOARD_HOUSING_Z0 + 2.66, 3.82, 0.26, 0.08, COL_STEEL_LIGHT),  # top cap (4.51..4.59)
 ])
 
 _CLP_STRUCT = _concat_local([
@@ -242,20 +248,30 @@ class _BatchBuilder:
     def add_poster_quad(
         self,
         cx: float, cy: float, cz: float,
-        ax: float, ay: float,   # quad width axis (unit)
+        ax: float, ay: float,   # quad width axis hint (re-derived from outward normal for guaranteed CCW + LTR)
         nx: float, ny: float,   # outward face normal (unit)
         width: float, height: float,
         slot: int,
     ):
+        nlen = math.hypot(nx, ny)
+        if nlen > 1e-6:
+            nx, ny = nx / nlen, ny / nlen
+            # Right-hand screen axis when looking at the front face (+nx, +ny): Up x N = (-ny, nx, 0).
+            # Guarantees e1 x e2 == +(nx, ny, 0) (never back-face culled) and u0->u1 reads left-to-right.
+            ax, ay = -ny, nx
         hw = 0.5 * width
         u0, v0, u1, v1 = poster_uv_rect(slot)
+        # cdae.py flips V on write (tvert_v = 1.0 - uv_v) for top-down DDS images (row 0 = top).
+        # Map bottom vertices to 1 - v1 (-> tvert_v = v1, bottom of slot) and top to 1 - v0 (-> tvert_v = v0, top).
+        vb = 1.0 - v1
+        vt = 1.0 - v0
         v = np.array([
             [cx - ax * hw, cy - ay * hw, cz],
             [cx + ax * hw, cy + ay * hw, cz],
             [cx + ax * hw, cy + ay * hw, cz + height],
             [cx - ax * hw, cy - ay * hw, cz + height],
         ], dtype=np.float32)
-        uv = np.array([[u0, v1], [u1, v1], [u1, v0], [u0, v0]], dtype=np.float32)
+        uv = np.array([[u0, vb], [u1, vb], [u1, vt], [u0, vt]], dtype=np.float32)
         t = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int32) + self.poff
         c = np.repeat(COL_WHITE[None, :], 4, axis=0)
         self.pv.append(v)
@@ -325,6 +341,7 @@ def build_tile_street_life(
     max_shelters: int = 12,
     max_clps: int = 12,
     max_cafes: int = 16,
+    poles: list[tuple[float, float]] | None = None,
 ) -> dict | None:
     """Build batched street-life static mesh (billboards, CLPs, bus shelters, sidewalk cafes).
 
@@ -481,7 +498,27 @@ def build_tile_street_life(
                     counts["clps"] += 1
                     break
 
-    # 3. 18/1 Roadside Billboards along arterials (`primary` / `secondary` / `trunk` / `tertiary` & wide commercial/industrial)
+    # 3. 18/1 Roadside Billboards along open commercial/industrial/arterial verges (>= 150 m spacing, >= 2.5 m clear)
+    # Never spawn on narrow village sidewalks, residential/unclassified/service roads, or within 12 m of bus stops/poles/doorways.
+    bb_obstacles: list[tuple[float, float]] = []
+    for bs in bus_stops or ():
+        bxy = bs.get("xy")
+        if bxy is not None:
+            bb_obstacles.append((float(bxy[0]), float(bxy[1])))
+    for pl in placements:
+        if pl["kind"] in ("bus_shelter", "clp"):
+            bb_obstacles.append((float(pl["x"]), float(pl["y"])))
+    for pole in poles or ():
+        if len(pole) >= 2:
+            bb_obstacles.append((float(pole[0]), float(pole[1])))
+
+    def _near_bb_obstacle(x: float, y: float) -> bool:
+        r2 = BILLBOARD_OBSTACLE_CLEAR_M * BILLBOARD_OBSTACLE_CLEAR_M
+        for ox, oy in bb_obstacles:
+            if (x - ox) ** 2 + (y - oy) ** 2 < r2:
+                return True
+        return False
+
     billboard_xy: list[tuple[float, float]] = []
     for r_idx, entry in enumerate(roads or ()):
         if counts["billboards"] >= max_billboards:
@@ -492,11 +529,11 @@ def build_tile_street_life(
             hw = float(getattr(sp, "width", 0.0) or 0.0) * 0.5
         else:
             continue
-        is_wide_arterial = cls in ("unclassified", "residential", "service") and hw >= 3.25
-        if (cls not in ARTERIAL_CLASSES and not is_wide_arterial) or hw <= 0.0 or len(pts) < 2:
+        is_open_tertiary = cls in ("tertiary", "tertiary_link") and hw >= 3.5
+        if (cls not in ARTERIAL_CLASSES and not is_open_tertiary) or hw <= 0.0 or len(pts) < 2:
             continue
 
-        acc_dist = 65.0  # allow first candidate on segments >= 25m; global spacing >= 90m enforced below
+        acc_dist = 110.0  # allow first candidate on arterial segments >= 40 m; global spacing >= 150 m enforced below
         for k in range(len(pts) - 1):
             if counts["billboards"] >= max_billboards:
                 break
@@ -519,31 +556,44 @@ def build_tile_street_life(
             first_side = -1.0 if (r_idx + k) % 2 == 1 else 1.0
             for side in (first_side, -first_side):
                 nx, ny = side * ty, -side * tx
-                # Place 18/1 billboard >= 0.75 m outside carriageway + half housing depth
-                bx = mx + nx * (hw + BILLBOARD_CLEAR_M + 1.45)
-                by = my + ny * (hw + BILLBOARD_CLEAR_M + 1.45)
-                # Angle slightly (~18 deg) toward approaching traffic for realistic visibility
-                ang = math.radians(18.0)
+                # Angle 30 deg (within 25..45 deg) toward oncoming traffic on this verge side
+                ang = math.radians(30.0) * (-side)
                 ca, sa = math.cos(ang), math.sin(ang)
                 btx, bty = tx * ca - ty * sa, tx * sa + ty * ca
                 bnx, bny = -bty, btx
                 if bnx * nx + bny * ny < 0.0:
                     bnx, bny = -bnx, -bny
 
+                # Account for rotated 3.76 m board half-projection toward carriageway so all 4 corners clear >= 2.5 m
+                rot_proj = abs(1.92 * (btx * nx + bty * ny)) + 0.16
+                bx = mx + nx * (hw + BILLBOARD_CLEAR_M + rot_proj + 0.25)
+                by = my + ny * (hw + BILLBOARD_CLEAR_M + rot_proj + 0.25)
+
                 if not _check_footprint_clear(bx, by, btx, bty, bnx, bny, 1.92, 0.22, cdata, BILLBOARD_CLEAR_M):
                     continue
-                if _point_inside_any_building(bx, by, bld_bboxes, margin=0.6) or _too_close(bx, by, 12.0):
+                if _point_inside_any_building(bx, by, bld_bboxes, margin=BILLBOARD_BLD_CLEAR_M):
+                    continue
+                if _near_bb_obstacle(bx, by) or _too_close(bx, by, BILLBOARD_OBSTACLE_CLEAR_M):
                     continue
 
-                bz = float(gfn(bx, by))
+                # Ground to highest point across center + both legs so poster bottom is always >= 1.8 m above ground
+                g_c = float(gfn(bx, by))
+                g_l = float(gfn(bx - 1.25 * btx, by - 1.25 * bty))
+                g_r = float(gfn(bx + 1.25 * btx, by + 1.25 * bty))
+                bz = max(g_c, g_l, g_r)
                 slot = _pick_poster_slot(bx * 0.07 + by * 0.11 + r_idx, region_id)
                 bb.add_struct(_BILLBOARD_STRUCT, bx, by, bz, btx, bty, bnx, bny)
-                # Front + back illuminated poster faces (3.60 m x 2.50 m)
-                bb.add_poster_quad(bx - bnx * 0.13, by - bny * 0.13, bz + 1.33, btx, bty, -bnx, -bny, 3.60, 2.50, slot)
-                bb.add_poster_quad(bx + bnx * 0.13, by + bny * 0.13, bz + 1.33, -btx, -bty, bnx, bny, 3.60, 2.50, (slot + 3) % 16)
+                # Double-sided illuminated poster faces (3.60 m x 2.50 m) at z0 = bz + 1.93 m (>= 1.8 m above ground)
+                poster_z0 = bz + BILLBOARD_POSTER_Z0
+                bb.add_poster_quad(bx - bnx * 0.11, by - bny * 0.11, poster_z0, btx, bty, -bnx, -bny, 3.60, 2.50, slot)
+                bb.add_poster_quad(bx + bnx * 0.11, by + bny * 0.11, poster_z0, -btx, -bty, bnx, bny, 3.60, 2.50, (slot + 3) % 16)
 
                 ecl = furniture._nearest_edge_info(bx, by, cdata)[0] if cdata is not None else 99.0
-                placements.append({"kind": "billboard", "x": bx, "y": by, "z": bz, "edge_clear_m": round(ecl, 3), "poster_slot": slot})
+                placements.append({
+                    "kind": "billboard", "x": bx, "y": by, "z": bz,
+                    "poster_z0": round(poster_z0, 3),
+                    "edge_clear_m": round(ecl, 3), "poster_slot": slot,
+                })
                 occupied_xy.append((bx, by, 4.5))
                 billboard_xy.append((bx, by))
                 counts["billboards"] += 1

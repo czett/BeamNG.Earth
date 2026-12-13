@@ -1,6 +1,7 @@
 """Unit & performance tests for Global Brands Atlas, Multilingual Local Signboards & Street Life."""
 
 import json
+import math
 import os
 import struct
 import sys
@@ -393,6 +394,101 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
             self.assertIn("streetlife", sc_parts)
             self.assertIn("signboards", sc_parts)
             self.assertNotIn("road", sc_parts)
+
+    def test_poster_and_sign_uv_orientation_upright_after_cdae_flip(self):
+        """After cdae.py's tvert_v = 1 - uv_v flip, top vertices must sample v0 (top of PIL slot) and bottom v1."""
+        roads = [
+            (1, types.SimpleNamespace(cls="primary", kind="paved", width=11.0),
+             np.array([[0.0, 0.0], [200.0, 0.0]], dtype=np.float64)),
+        ]
+        res = street_life.build_tile_street_life(roads=roads, region_id="temperate_eu")
+        self.assertIsNotNone(res)
+        self.assertGreaterEqual(res["counts"]["billboards"], 1)
+        verts, norms, uvs, tris_by_mat, _mats, _cols = res["mesh"]
+        poster_tris = tris_by_mat[street_life.POSTER_MATERIAL]
+        # Each billboard has 2 poster faces (double-sided) = 4 tris = 8 verts
+        self.assertGreaterEqual(len(poster_tris), 4)
+        # Check every poster quad (groups of 2 tris = 4 verts)
+        for q_idx in range(0, len(poster_tris), 2):
+            v_idx = sorted(set(poster_tris[q_idx].tolist() + poster_tris[q_idx + 1].tolist()))
+            self.assertEqual(len(v_idx), 4)
+            qv = verts[v_idx]
+            quv = uvs[v_idx]
+            z_min, z_max = float(qv[:, 2].min()), float(qv[:, 2].max())
+            top_v = quv[qv[:, 2] > 0.5 * (z_min + z_max), 1]
+            bot_v = quv[qv[:, 2] <= 0.5 * (z_min + z_max), 1]
+            # In cdae input UV space, top_v > bot_v so tvert_v = 1 - uv_v has tvert_top < tvert_bot (top-down DDS)
+            self.assertTrue(np.all(top_v > bot_v), f"Expected top_v > bot_v for upright DDS, got top={top_v}, bot={bot_v}")
+            tvert_top = 1.0 - top_v
+            tvert_bot = 1.0 - bot_v
+            self.assertTrue(np.all(tvert_top < tvert_bot))
+            # Check triangle normal points outward (non-zero horizontal component)
+            p0, p1, p2 = verts[poster_tris[q_idx]]
+            fn = np.cross(p1 - p0, p2 - p0)
+            self.assertGreater(float(np.hypot(fn[0], fn[1])), 1e-3)
+
+        # Verify local_signboards and global_brands also satisfy top_v > bot_v
+        ring = np.array([[0.0, 14.0], [16.0, 14.0], [16.0, 26.0], [0.0, 26.0]], dtype=np.float64)
+        ls = local_signboards.build_tile_local_signboards(
+            [{"name": "Bäckerei Müller", "shop": "bakery", "xy": (8.0, 18.0)}],
+            [{"ring_xy": ring, "z": 0.0, "height": 9.0}],
+            roads, tile_key="uv_check", fast_mode=True,
+        )
+        self.assertIsNotNone(ls)
+        lv, _ln, luv, _lt, _lm, _lc = ls["mesh"]
+        self.assertGreater(float(luv[2, 1]), float(luv[0, 1]), "local_signboards top_v must exceed bot_v")
+
+        gb = global_brands.build_brand_fascia_mesh([{
+            "center": (8.0, 14.0, 3.0), "tangent": (1.0, 0.0), "normal": (0.0, -1.0),
+            "width": 3.0, "height": 0.8, "uv_rect": (0.1, 0.2, 0.2, 0.3),
+        }])
+        self.assertIsNotNone(gb)
+        gv, _gn, guv, _gt, _gm, _gc = gb
+        self.assertGreater(float(guv[2, 1]), float(guv[0, 1]), "global_brands top_v must exceed bot_v")
+
+    def test_billboard_grounding_sloped_and_strict_exclusions(self):
+        """18/1 billboards: poster bottom >= 1.8 m above ground on slopes, >= 2.5 m road clearance,
+        >= 150 m spacing, excluded from residential streets, bus stops (< 12 m), and poles (< 12 m)."""
+        # 1. Sloped arterial terrain: poster_z0 must stay >= 1.8 m above highest ground under legs
+        sloped_ground = lambda x, y: 10.0 + 0.08 * x
+        arterial = [
+            (1, types.SimpleNamespace(cls="primary", kind="paved", width=11.0),
+             np.array([[0.0, 0.0], [100.0, 0.0], [200.0, 0.0], [300.0, 0.0], [400.0, 0.0]], dtype=np.float64)),
+        ]
+        res = street_life.build_tile_street_life(roads=arterial, ground_fn=sloped_ground, region_id="temperate_eu")
+        self.assertIsNotNone(res)
+        bbs = [p for p in res["placements"] if p["kind"] == "billboard"]
+        self.assertGreaterEqual(len(bbs), 2)
+        cdata = furniture.prepare_carriageway_clearance(arterial)
+        for bb in bbs:
+            self.assertGreaterEqual(bb["poster_z0"] - bb["z"], 1.8)
+            ec, *_ = furniture._nearest_edge_info(bb["x"], bb["y"], cdata)
+            self.assertGreaterEqual(ec, 2.5)
+        for i in range(len(bbs)):
+            for j in range(i + 1, len(bbs)):
+                dist = math.hypot(bbs[i]["x"] - bbs[j]["x"], bbs[i]["y"] - bbs[j]["y"])
+                self.assertGreaterEqual(dist, 149.9)
+
+        # 2. Residential/narrow village street must NEVER spawn 18/1 billboards
+        village = [
+            (1, types.SimpleNamespace(cls="residential", kind="paved", width=7.5),
+             np.array([[0.0, 0.0], [250.0, 0.0]], dtype=np.float64)),
+        ]
+        res_v = street_life.build_tile_street_life(roads=village, region_id="temperate_eu")
+        self.assertEqual(res_v["counts"]["billboards"] if res_v else 0, 0)
+
+        # 3. Bus stop & streetlight pole within 12 m must block 18/1 billboard placement
+        short_art = [
+            (1, types.SimpleNamespace(cls="primary", kind="paved", width=10.0),
+             np.array([[0.0, 0.0], [60.0, 0.0]], dtype=np.float64)),
+        ]
+        res_blocked = street_life.build_tile_street_life(
+            roads=short_art,
+            bus_stops=[{"xy": (30.0, 8.0)}, {"xy": (30.0, -8.0)}],
+            poles=[(30.0, 9.5), (30.0, -9.5)],
+            region_id="temperate_eu",
+        )
+        self.assertEqual(res_blocked["counts"]["billboards"] if res_blocked else 0, 0)
 
 
 if __name__ == "__main__":
