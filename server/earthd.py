@@ -574,7 +574,7 @@ FIN_WORKER = os.environ.get("BNGE_FIN_WORKER", "1") != "0"     # (A/B: 0 renders
 # A far texture rendered here has its roads painted in a far-tile process (road_faces, blockworker.far_paint), where
 # the cells' paint lists are kept (paintlist.py); 0: painted here (the same paint lists, the same pixels)
 PAINT_WORKER = os.environ.get("BNGE_PAINT_WORKER", "1") != "0"
-NAV_LEAD_S, NAV_LEAD_MAX_M = 12.0, 500.0     # the nav graph's centre ahead of a moving car (navgraph.WINDOW_M 1100)
+NAV_LEAD_S, NAV_LEAD_MAX_M = 12.0, 700.0     # the nav graph's centre ahead of a moving car (navgraph.WINDOW_M 1100)
 NAV_ROUTE_LEAD_S, NAV_ROUTE_LEAD_MAX_M = 15.0, 1200.0  # nav graph centre lookahead along an active GPS route
 LAG_STALL_S = 2.0                     # s: a stall this long is logged without -v (its stack, then its length)
 LAG_DUMP_S = 300.0                    # s: at most one every-thread stack dump per this long (a stall's)
@@ -2974,13 +2974,9 @@ class Server:
         return False
 
     def _nav_submit(self, serial, busy_now):
-        """Pool submit method for a navgraph build: Tier 1 (never paused by pause_low) when busy or rebuilding;
-        initial graph (serial == 1) when not highway-busy jumps to urgent priority ahead of peripheral road tiles."""
-        submit_tier1 = (getattr(self.road_pool, "submit_mid", None)
-                        or getattr(self.road_pool, "submit_low", None)
-                        or self.road_pool.submit)
-        if busy_now or serial > 1:
-            return submit_tier1
+        """Pool submit method for a navgraph build: ALWAYS Tier 0 urgent so both minimaps
+        (onscreen minimaproads + dashboard nav) and AI traffic never starve behind road tiles
+        or background scenery upgrades while driving at highway speeds."""
         return getattr(self.road_pool, "submit_urgent", None) or self.road_pool.submit
 
     def build_navgraph(self, aid, x, y, serial):
@@ -3567,10 +3563,12 @@ class Server:
             Server.wear_arg(self, (gx, gy), local_skin=local_skin)), ROAD_TILE_TIMEOUT_S, abandon=lambda: Server.is_abandoned(self, anchor.id))
         return bool(got and got.get("content") and got.get("skin"))
 
-    def build_roads_geo(self, aid, gx, gy, content=True, skin=True, exact=None, urgent=False, local_skin=True, deck_follow=None):
+    def build_roads_geo(self, aid, gx, gy, content=True, skin=True, exact=None, urgent=False, local_skin=True,
+                        deck_follow=None, fast_lane=False, scenery_delta=False, tier=None):
         """blockworker.roads_geo in a road process: geotile (gx, gy)'s content (once: kept by the mod across
-        rebases), anchor aid's skin and exact variants. Its gas station pads kept for the ground's painters. None
-        when the anchor is gone. Worker threads (roads.GeoTracker)."""
+        rebases), anchor aid's skin and exact variants. Supports split-phase fast_lane (express road/markings/
+        guardrails/deck/skin) followed by Tier-2 additive scenery_delta (buildings/fuel/props/de_enhancer).
+        Its gas station pads kept for the ground's painters. None when the anchor is gone. Worker threads (roads.GeoTracker)."""
         anchor = self.anchors.get(aid)
         if anchor is None or self.mapdata is None or self.road_pool is None or Server.is_abandoned(self, aid):
             return None
@@ -3589,12 +3587,22 @@ class Server:
         if pool is not None:
             job = functools.partial(blockworker.retry_live, job)
         pool = pool or self.road_pool
-        submit_fn = (getattr(pool, "submit_urgent", None) or pool.submit) if (urgent and pool is self.road_pool) else pool.submit
+        if pool is self.road_pool:
+            if tier == 2 or scenery_delta:
+                submit_fn = getattr(pool, "submit_low", None) or pool.submit
+            elif tier == 1:
+                submit_fn = getattr(pool, "submit_mid", None) or pool.submit
+            elif urgent or tier == 0:
+                submit_fn = getattr(pool, "submit_urgent", None) or pool.submit
+            else:
+                submit_fn = pool.submit
+        else:
+            submit_fn = pool.submit
         de_arg = Server.de_detail_arg(self)
-        if urgent and isinstance(de_arg, dict) and not de_arg.get("fast"):
+        if (urgent or fast_lane) and isinstance(de_arg, dict) and not de_arg.get("fast"):
             # Keep urgent bridge / forward-corridor builds lean if speed is climbing or a bridge wait is active.
             any_deck_wait = any(bool(getattr(getattr(c, "roads", None), "deck_first", None)) for c in (self.connections or ()))
-            if any_deck_wait or getattr(self, "speed", 0.0) >= roadsmod.CORRIDOR_MS:
+            if fast_lane or any_deck_wait or getattr(self, "speed", 0.0) >= roadsmod.CORRIDOR_MS:
                 de_arg = dict(de_arg, fast=True)
         fut = submit_fn(
             job, aid, anchor.lat, anchor.lon, anchor.zooms[0], gx, gy, gzoom, self.out_dir,
@@ -3602,7 +3610,7 @@ class Server:
             self.buildings, lh, mph, self.anchor_q(anchor) if skin else None, self.gas_stations, buried, lamps,
             country, content, skin, exact, Server.pole_profile(self), designsmod.enabled(self.dej_on),
             Server.towns_enabled(self), Server.wear_arg(self, (gx, gy), local_skin=local_skin, delivery=True),
-            de_arg, False, False, deck_follow)
+            de_arg, bool(fast_lane), bool(scenery_delta), deck_follow)
         t0, waited = time.perf_counter(), []
         try:
             res = poolsmod.result_running(fut, ROAD_TILE_TIMEOUT_S, waited, abandon=lambda: Server.is_abandoned(self, aid)
@@ -3638,16 +3646,16 @@ class Server:
             self.keep_fuel_pads(res["content"][3])
             Server.keep_fuel_tried(self, (res["content"][2] or {}).get("fuel_tried"))
             late = getattr(self, "late", None)
-            if content and late is not None:    # (built again later if it was not kept: latework.py)
+            if content and not fast_lane and late is not None:    # (built again later if it was not kept: latework.py)
                 late.note(gx, gy)
         if res is not None:
             short = (res.get("exact_short") or (res.get("content") and (res["content"][2] or {}).get("complete") is False) or
                      (res.get("skin") and res["skin"][1].get("complete") is False))
-            if short:
+            if short and not fast_lane:
                 pending[gx, gy] = True
                 if len(pending) > latework.LATE_MAX:
                     pending.popitem(last=False)
-            else:
+            elif not short:
                 pending.pop((gx, gy), None)
         if jobtrace.ON:     # (BNGE_JOBTRACE: this tile's result, its passes' digests)
             jobtrace.roadgeo(res, aid, gx, gy, stale=jst, swap=getattr(anchor, "swap_gate", None) is not None,
@@ -3657,6 +3665,7 @@ class Server:
         return res
 
     build_roads_geo._supports_urgent = True
+    build_roads_geo._supports_fast_lane = True
 
     def geo_content_key(self, gx, gy, fast_lane=False):
         """The revisit key geotile (gx, gy)'s road content has with this server's settings (blockworker._geo_content_key,
@@ -13577,7 +13586,11 @@ class Connection:
                     # A provider has no pixels here yet. Leave other oncoming blocks eligible.
                     info["baseRetryAt"] = time.monotonic() + 5.0
                     return
-                info.pop("baseRetryAt", None)
+                if key in s.base_stale:
+                    # Still has pending lazy inputs (e.g. genground/NAIP); back off instead of spinning every 1.5s.
+                    info["baseRetryAt"] = time.monotonic() + 5.0
+                else:
+                    info.pop("baseRetryAt", None)
                 old, info["base"] = info.get("base"), name
                 if old and old != name and old != s.base_name(key):
                     # (kept until the block goes, prune_hm, with its pack: the mod may still show it a while, its

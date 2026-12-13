@@ -201,7 +201,7 @@ M.URGENT_SURFACE_FAST_S = 9.5 -- s ahead for urgent road/walk/guardrail surfaces
 M.CORRIDOR_COL_PENALTY = 300 -- m penalty for off-corridor colliders (bldcol/walkcol) at >= HIGH_SPEED_MS
 
 function M.forwardCorridorLookahead(speedMps)
-  return math.max(320.0, math.min(1100.0, (tonumber(speedMps) or 0) * 9.5))
+  return math.max(400.0, math.min(1400.0, (tonumber(speedMps) or 0) * 22.0))
 end
 -- Rebuild by deadline (NEED, 2026-11-13; game perf report: a 45 mph Steam Deck drive in Baltimore ran 70 rebuilds in
 -- 4.8 min, each a ~51 ms frame: the physics threads held ~8-17 ms and the physics finishing late by as much again;

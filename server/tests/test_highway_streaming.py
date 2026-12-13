@@ -667,13 +667,11 @@ class PoolHysteresisAndRoutingTest(unittest.TestCase):
 
                 with mock.patch.object(earthd.navgraphmod, "country_at", return_value="US"), \
                         mock.patch.object(earthd.navgraphmod, "road_rules", return_value={"mph": True, "rightHandDrive": True}):
-                    # serial=1 -> Tier 1 (submit_low fallback on _PoolSpy) when _road_pool_fast_busy is True
+                    # Navgraph feeds BOTH minimaps and ALWAYS stays on Tier 0 (submit) even when road_pool is busy
                     s.build_navgraph(anchor.id, 0.0, 0.0, 1)
-                    self.assertEqual(s.road_pool.calls[-1][0], "submit_low")
-                    # serial=2 -> Tier 1 when _road_pool_fast_busy is True
+                    self.assertEqual(s.road_pool.calls[-1][0], "submit")
                     s.build_navgraph(anchor.id, 0.0, 0.0, 2)
-                    self.assertEqual(s.road_pool.calls[-1][0], "submit_low")
-                    # serial=1 when not busy -> high priority submit
+                    self.assertEqual(s.road_pool.calls[-1][0], "submit")
                     with mock.patch.object(s, "_road_pool_fast_busy", return_value=False, create=True):
                         s.build_navgraph(anchor.id, 0.0, 0.0, 1)
                         self.assertEqual(s.road_pool.calls[-1][0], "submit")
@@ -843,7 +841,7 @@ class PhaseA1PerfFixesTest(unittest.TestCase):
                 with mock.patch.object(earthd.navgraphmod, "country_at", return_value="DE"), \
                         mock.patch.object(earthd.navgraphmod, "road_rules", return_value={"mph": False, "rightHandDrive": False}):
                     s.build_navgraph(anchor.id, 0.0, 0.0, 2)
-                self.assertEqual(s.road_pool.calls[-1][0], "tier1")
+                self.assertEqual(s.road_pool.calls[-1][0], "tier0")
 
                 s.road_pool.calls.clear()
                 fake_shared = types.SimpleNamespace(has=lambda k: False, busy=lambda k: False)
@@ -978,12 +976,13 @@ class PhaseA1PerfFixesTest(unittest.TestCase):
         conn.nav_wait[1] = time.monotonic()
         self.assertFalse(earthd.Connection.nav_may_start(conn, 1))
 
-    def test_first_nav_graph_uses_tier1_when_busy(self):
+    def test_first_nav_graph_uses_tier0_even_when_busy(self):
         conn = self._nav_conn()
         submit_hi = object()
         submit_mid = object()
         conn.s.road_pool = types.SimpleNamespace(submit=submit_hi, submit_mid=submit_mid, build_sinks=None)
-        self.assertIs(earthd.Server._nav_submit(conn.s, 1, True), submit_mid)
+        self.assertIs(earthd.Server._nav_submit(conn.s, 1, True), submit_hi)
+        self.assertIs(earthd.Server._nav_submit(conn.s, 2, True), submit_hi)
         self.assertIs(earthd.Server._nav_submit(conn.s, 1, False), submit_hi)
 
 

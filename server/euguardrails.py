@@ -39,6 +39,23 @@ def country_at(frame,point):
     return countrybounds.bundled().at(float(lat),float(lon))
 
 
+_DEFAULT_COUNTRY_AT = country_at
+
+
+def _countries_at(frame, pts):
+    """Vectorized country lookup for an (n, 3) array of ENU points; honors test mocks on country_at."""
+    if not len(pts):
+        return []
+    if country_at is not _DEFAULT_COUNTRY_AT:
+        return [country_at(frame, p) for p in pts]
+    import countrybounds
+    arr = np.asarray(pts, np.float64).reshape(-1, 3)
+    la, lo, _ = frame.enu_to_geodetic(arr[:, 0], arr[:, 1], arr[:, 2])
+    la_a = np.asarray(la, np.float64).reshape(-1)
+    lo_a = np.asarray(lo, np.float64).reshape(-1)
+    return countrybounds.bundled().codes_at(list(zip(la_a.tolist(), lo_a.tolist())))
+
+
 def preset(country,key=''):
     family,colour=PROFILES.get(country,('a','white'))
     if family=='mixed':family=('a','b')[hashlib.blake2s(str(key).encode(),digest_size=1).digest()[0]%2]
@@ -53,18 +70,23 @@ def group_index(country,key='',part='run'):
 
 def localize(frame,rows):
     if not enabled():return rows
-    result=[]
-    for row in rows:
-        r=list(row);g=int(r[0])
-        if g<6:
-            country=country_at(frame,r[1:4])
-            if country in PROFILES:
-                # Basis of reverse-facing rails already carries its rotation.
-                part=('run','start','end','run','end','start')[g]
-                lat,lon,_=frame.enu_to_geodetic(*r[1:4])
-                key=f'{float(lat):.2f}/{float(lon):.2f}'
-                r[0]=group_index(country,key,part)
-        result.append(r)
+    if not rows:return []
+    result=[list(row) for row in rows]
+    idxs=[i for i,r in enumerate(result) if int(r[0])<6]
+    if not idxs:
+        return result
+    pts=np.asarray([result[i][1:4] for i in idxs],np.float64)
+    countries=_countries_at(frame,pts)
+    la,lo,_=frame.enu_to_geodetic(pts[:,0],pts[:,1],pts[:,2])
+    la_a=np.asarray(la,np.float64).reshape(-1)
+    lo_a=np.asarray(lo,np.float64).reshape(-1)
+    for idx,country,lat,lon in zip(idxs,countries,la_a,lo_a):
+        if country in PROFILES:
+            r=result[idx];g=int(r[0])
+            # Basis of reverse-facing rails already carries its rotation.
+            part=('run','start','end','run','end','start')[g]
+            key=f'{float(lat):.2f}/{float(lon):.2f}'
+            r[0]=group_index(country,key,part)
     return result
 
 
@@ -277,6 +299,8 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
 
     Uses full feature station origins then half-open tile ownership. This is
     intentionally a visual motorway fallback, not a claim rails exist everywhere.
+    Vectorizes country, embankment-probe, and final post elevation queries into
+    at most two batched elev() calls per tile.
     """
     if not enabled():return mapped
     from europeinfra import LEFT_HAND
@@ -288,7 +312,12 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
     evidence=_verge_evidence(mapped if context is None else context)
     deck_segments=g._deck_segments(decks)
     deck_ends=_deck_endpoints(decks)
+    x0, y0, x1, y1 = float(box[0]), float(box[1]), float(box[2]), float(box[3])
     result=list(mapped);seen=set()
+    # Collect candidate stations across all roads first so embankment probes and
+    # final post heights run in single batched elev() calls instead of per-2.8m scalar calls.
+    pending_emb = []   # (cand_idx, edge_xy, outer_xy, spec)
+    candidates = []    # [fid, spec, side, country, q, t, a, b, needs_emb_check, span_key]
     for fid,spec,line,*_ in roads:
         if getattr(spec, "kind", None) != "paved" or _has_dense_sidewalk(spec):
             continue
@@ -309,34 +338,78 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
         pts,tans=f._at(line,stations);before,_=f._at(line,stations-1.5);after,_=f._at(line,stations+1.5)
         outer_side=(1 if country_at(frame,pts[len(pts)//2]) in LEFT_HAND else -1)*(spec.dir or 1)
         sides = (-1, 1) if (spec.cls in ("motorway_link", "trunk_link") or getattr(spec, "link", False) or not spec.oneway) else (outer_side,)
+        half_w = float(spec.width) / 2.0
+        off = half_w + 1.0
         # Keep guardrail segments merged/batched per road span (one Forest group per span fid)
         for side in sides:
-            span_group = None
-            for p,t,a,b in zip(pts,tans,before,after):
-                n=np.array([-t[1],t[0]])*side
-                q=p.copy();q[:2]+=n*(spec.width/2+1.0)
-                if not geotiles.box_owns(box,*q[:2]):continue
-                country=country_at(frame,q)
-                if country not in PROFILES:continue
-                if not base_needed:
-                    is_approach = bool(deck_ends) and _near_bridge_approach(q[:2], deck_ends)
-                    drop_m, slope_val = _embankment_drop_and_slope(frame, p, n, spec.width / 2.0, elev)
-                    if not needs_outer_guardrail(spec, bridge_approach=is_approach,
-                                                 embankment_drop_m=drop_m, slope=slope_val):
-                        continue
-                # All carriageways protect against longitudinal overlap and junction closure.
+            ns = np.column_stack((-tans[:, 1], tans[:, 0])) * side
+            qs = pts.copy()
+            qs[:, :2] += ns * off
+            in_box = (qs[:, 0] >= x0) & (qs[:, 0] < x1) & (qs[:, 1] >= y0) & (qs[:, 1] < y1)
+            if not in_box.any():
+                continue
+            idxs = np.flatnonzero(in_box)
+            countries = _countries_at(frame, qs[idxs])
+            for ii, country in zip(idxs, countries):
+                if country not in PROFILES:
+                    continue
+                q = qs[ii]
+                t = tans[ii]
+                n = ns[ii]
+                # Clearance & coverage checks BEFORE any elevation probe so rejected
+                # stations never trigger embankment or post elev() queries.
                 if any(not _clear(q+np.r_[t*step,0.],rsegs)for step in (-1.5,0.,1.5)):continue
                 if _verge_covered(q,t[:2],n,evidence):continue
                 if deck_segments is not None and g._relate(q[:2],deck_segments,t[:2]) is not None:continue
-                forward=np.r_[t[:2],(b[2]-a[2])/3.];forward/=max(dnp.norm(forward),1e-9)
-                # The model's smooth side is -local Y; face it toward the road.
-                if side<0:forward=-forward
-                back=np.cross([0,0,1],forward);back/=max(dnp.norm(back),1e-9)
-                up=np.cross(forward,back)
-                lat,lon,_=frame.enu_to_geodetic(q[0],q[1],q[2])
-                q[2]=float(frame.geodetic_to_enu(lat,lon,float(np.asarray(elev(lat,lon))))[2])
-                if span_group is None:
-                    span_group = group_index(country, str(fid))
-                row=[span_group,*map(float,q),math.degrees(dmath.atan2(forward[1],forward[0])),0.,.9,0.,*forward,*back,*up]
-                result.append(row)
+                needs_emb = False
+                if not base_needed:
+                    is_approach = bool(deck_ends) and _near_bridge_approach(q[:2], deck_ends)
+                    if not needs_outer_guardrail(spec, bridge_approach=is_approach):
+                        needs_emb = True
+                cand_idx = len(candidates)
+                candidates.append((str(fid), spec, side, country, q, t, before[ii], after[ii], needs_emb))
+                if needs_emb:
+                    p = pts[ii]
+                    pending_emb.append((cand_idx, p[:2] + n * off, p[:2] + n * (off + EMBANKMENT_PROBE_M), spec))
+
+    # Batch 1: single vectorized elev() for all embankment probes across the tile
+    keep_mask = [not c[8] for c in candidates]
+    if pending_emb:
+        try:
+            n_emb = len(pending_emb)
+            probe_xy = np.empty((n_emb * 2, 2), np.float64)
+            for k, (_ci, edge_xy, outer_xy, _sp) in enumerate(pending_emb):
+                probe_xy[k * 2] = edge_xy
+                probe_xy[k * 2 + 1] = outer_xy
+            la, lo, _ = frame.enu_to_geodetic(probe_xy[:, 0], probe_xy[:, 1], np.zeros(n_emb * 2, np.float64))
+            h = np.asarray(elev(la, lo), np.float64).reshape(-1)
+            z = np.asarray(frame.geodetic_to_enu(la, lo, h)[2], np.float64).reshape(-1)
+            for k, (ci, _e, _o, sp) in enumerate(pending_emb):
+                drop = max(0.0, float(z[k * 2] - z[k * 2 + 1]))
+                slope = drop / max(float(EMBANKMENT_PROBE_M), 1e-6)
+                if needs_outer_guardrail(sp, embankment_drop_m=drop, slope=slope):
+                    keep_mask[ci] = True
+        except Exception:
+            pass
+
+    # Batch 2: single vectorized elev() for all surviving emitted guardrail posts
+    surviving = [candidates[i] for i, ok in enumerate(keep_mask) if ok]
+    if surviving:
+        sq = np.asarray([c[4] for c in surviving], np.float64)
+        la, lo, _ = frame.enu_to_geodetic(sq[:, 0], sq[:, 1], sq[:, 2])
+        h = np.asarray(elev(la, lo), np.float64).reshape(-1)
+        qz_all = np.asarray(frame.geodetic_to_enu(la, lo, h)[2], np.float64).reshape(-1)
+        span_groups = {}
+        for (fid_s, _spec, side, country, q, t, a, b, _ne), qz in zip(surviving, qz_all):
+            forward=np.r_[t[:2],(b[2]-a[2])/3.];forward/=max(dnp.norm(forward),1e-9)
+            # The model's smooth side is -local Y; face it toward the road.
+            if side<0:forward=-forward
+            back=np.cross([0,0,1],forward);back/=max(dnp.norm(back),1e-9)
+            up=np.cross(forward,back)
+            gk = (fid_s, side, country)
+            sg = span_groups.get(gk)
+            if sg is None:
+                sg = span_groups[gk] = group_index(country, fid_s)
+            row=[sg,float(q[0]),float(q[1]),float(qz),math.degrees(dmath.atan2(forward[1],forward[0])),0.,.9,0.,*forward,*back,*up]
+            result.append(row)
     return sos_access(localize(frame,result),phones,rsegs)

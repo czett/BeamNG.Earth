@@ -1315,7 +1315,7 @@ function M._loadCover()
   return true
 end
 function M.forwardCorridorParams(speedMps)
-  local lookaheadM = math.max(320.0, math.min(1100.0, (tonumber(speedMps) or 0) * 9.5))
+  local lookaheadM = math.max(400.0, math.min(1400.0, (tonumber(speedMps) or 0) * 22.0))
   return lookaheadM, 0.788010753606722, -0.25 -- cos(38 deg), behind dot threshold
 end
 

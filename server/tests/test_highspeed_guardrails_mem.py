@@ -152,14 +152,14 @@ class LowMemGuardAndWorkerCapTest(unittest.TestCase):
 
 class HighSpeedGuardrailsAndCoverageTest(unittest.TestCase):
     def test_speed_scaled_forward_lookahead_cone(self):
-        # clamp(speed_mps * 9.5, 320.0, 1100.0)
-        self.assertEqual(roads.forward_corridor_lookahead(0.0), 320.0)
-        self.assertEqual(roads.forward_corridor_lookahead(20.0), 320.0)
-        self.assertAlmostEqual(roads.forward_corridor_lookahead(50.0), 475.0)   # 180 km/h
-        self.assertAlmostEqual(roads.forward_corridor_lookahead(60.0), 570.0)   # 216 km/h
-        self.assertEqual(roads.forward_corridor_lookahead(120.0), 1100.0)
-        self.assertEqual(guardrails.forward_guardrail_lookahead(50.0), 475.0)
-        self.assertEqual(guardrails.forward_guardrail_lookahead(150.0), 1100.0)
+        # clamp(speed_mps * 22.0, 400.0, 1400.0)
+        self.assertEqual(roads.forward_corridor_lookahead(0.0), 400.0)
+        self.assertEqual(roads.forward_corridor_lookahead(10.0), 400.0)
+        self.assertAlmostEqual(roads.forward_corridor_lookahead(50.0), 1100.0)   # 180 km/h
+        self.assertAlmostEqual(roads.forward_corridor_lookahead(60.0), 1320.0)   # 216 km/h
+        self.assertEqual(roads.forward_corridor_lookahead(120.0), 1400.0)
+        self.assertEqual(guardrails.forward_guardrail_lookahead(50.0), 1100.0)
+        self.assertEqual(guardrails.forward_guardrail_lookahead(150.0), 1400.0)
 
     def test_prioritize_forward_guardrail_rows(self):
         # Driving north at 55 m/s (~198 km/h): lookahead = 522.5 m
