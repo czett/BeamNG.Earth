@@ -166,7 +166,9 @@ def tile_rows(frame, near_roads, box, elev, mapped=(), decks=()):
         for side in (1.0, -1.0):        # (+1: the left of the line's direction)
             n = left * side
             q, a, b = p[:, :2] + n * off, ca + n * off, cb + n * off
-            ground = np.stack([_ground(frame, elev, q + n * d) for d in DROP_REACH_M], 1)
+            m_q = len(q)
+            probes = np.vstack([q + n * d for d in DROP_REACH_M])
+            ground = _ground(frame, elev, probes).reshape(len(DROP_REACH_M), m_q).T
             drop = (p[:, 2:3] - ground).max(1)
             ok = _clear(q, rsegs, CLEAR_M) & ~_near(q, ra, rb, MAPPED_M)
             if deck_segs is not None:
@@ -174,7 +176,16 @@ def tile_rows(frame, near_roads, box, elev, mapped=(), decks=()):
             cover = runs((drop >= DROP_M) & ok) & ok
             if not cover.any():
                 continue
-            za, zb, zq = _ground(frame, elev, a), _ground(frame, elev, b), _ground(frame, elev, q)
+            c_idx = np.flatnonzero(cover)
+            n_c = len(c_idx)
+            abq = np.vstack((a[c_idx], b[c_idx], q[c_idx]))
+            zabq = _ground(frame, elev, abq)
+            za = np.zeros(m_q, np.float64)
+            zb = np.zeros(m_q, np.float64)
+            zq = np.zeros(m_q, np.float64)
+            za[c_idx] = zabq[:n_c]
+            zb[c_idx] = zabq[n_c:2 * n_c]
+            zq[c_idx] = zabq[2 * n_c:]
             # the smooth face (-back, the right of forward) toward the road: forward along the line on its left side
             idx = list(range(len(q))) if side > 0 else list(range(len(q)))[::-1]
             if side < 0:

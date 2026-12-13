@@ -1349,8 +1349,8 @@ BEHIND_DOT_THRESHOLD = -0.25
 
 
 def forward_guardrail_lookahead(speed_mps):
-    """Speed-scaled forward guardrail lookahead: clamp(speed_mps * 9.5, 320.0, 1100.0)."""
-    return max(320.0, min(1100.0, float(speed_mps or 0.0) * 9.5))
+    """Speed-scaled forward guardrail lookahead: clamp(speed_mps * 22.0, 400.0, 1400.0)."""
+    return max(400.0, min(1400.0, float(speed_mps or 0.0) * 22.0))
 
 
 def prioritize_forward_rows(rows, pos, vel, lookahead_m=None):

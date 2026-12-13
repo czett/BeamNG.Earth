@@ -1483,9 +1483,9 @@ do
   local laSlow = core.forwardCorridorParams(10)
   local laMid = core.forwardCorridorParams(50)
   local laFast = core.forwardCorridorParams(150)
-  T.check(laSlow == 320.0, 'forwardCorridorParams clamps low speed to 320 m')
-  T.check(math.abs(laMid - 475.0) < 1e-6, 'forwardCorridorParams scales 50 m/s to 475 m')
-  T.check(laFast == 1100.0, 'forwardCorridorParams clamps high speed to 1100 m')
+  T.check(laSlow == 400.0, 'forwardCorridorParams clamps low speed to 400 m')
+  T.check(math.abs(laMid - 1100.0) < 1e-6, 'forwardCorridorParams scales 50 m/s to 1100 m')
+  T.check(laFast == 1400.0, 'forwardCorridorParams clamps high speed to 1400 m')
 
   local q = {
     { id = 'behind', x = 0, y = -200 },

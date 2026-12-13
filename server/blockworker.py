@@ -1422,6 +1422,13 @@ def navgraph(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph
     returns (vfs path, nodes, edges), in a road process (in the server's interpreter it cost 13 s of its CPU in a
     4-minute drive, 2026-10-20). Past NAV_GRADED_M the ground is graded only under cells planned already."""
     import navgraph as navgraphmod
+    import revisit
+    with revisit.scope(local=True):
+        return _navgraph_body(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph, rules)
+
+
+def _navgraph_body(aid, lat, lon, zoom, x, y, out_dir, vfs_dir, serial, left_hand, mph, rules):
+    import navgraph as navgraphmod
     _pin_zoom(zoom)
     import mapcells
     g, _ = _s.anchor(aid, lat, lon)
@@ -2010,7 +2017,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     walks = []
     urban = _s.surface.urban if _s.surface is not None else None
     fuel, skip, fuel_cuts, fuel_pads, fuel_tried = [], frozenset(), [], [], []
-    if gas_stations:                    # pumps and refuel areas; their canopy outlines left out of the buildings
+    if gas_stations and not fast_lane:  # pumps and refuel areas; skipped in fast_lane, merged via roads_scenery
         import gasstations              # (tried: which stations were laid out, for the station finder's map)
         fuel, skip = gasstations.tile_sites(frame, tx, ty, _s.md, elev, cuts=fuel_cuts, pads=fuel_pads,
                                             tried=fuel_tried)
@@ -2118,7 +2125,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         sign_obstacles=signplacement.for_tile(frame,tx,ty,_s.md,items,skip)
     town_faces = {}                     # the town signs' faces the tile's props use (towns_on)
     towns = (town_signs(frame, tx, ty, out_dir, vfs_dir, town_faces)
-             if towns_on and props is not None and out_dir is not None else None)
+             if towns_on and not fast_lane and props is not None and out_dir is not None else None)
     street_names = {}
     import roadshape
     if roadshape.SHEET and roadshape.DEBUG:     # (v2 P2a: the cells' fork records beside the build, a debug aid only)
@@ -2329,10 +2336,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                parapets=parapets, low_parapet_decks=low_parapet_decks, pads=pads)
     mark("deck_mesh")
     import fences
-    try:                            # the mapped stone walls (GitHub #938), in the retaining walls' stone
-        rwalls = rwalls + fences.stone_walls(frame, infra_fn, box, elev, roads=near_roads)
-    except Exception as ex:
-        log.warning("stone walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
+    if not fast_lane:
+        try:                            # the mapped stone walls (GitHub #938), in the retaining walls' stone
+            rwalls = rwalls + fences.stone_walls(frame, infra_fn, box, elev, roads=near_roads)
+        except Exception as ex:
+            log.warning("stone walls: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
     P.tmesh = roadmeshmod.tunnel(chunks, (x0, y0, 0.0), rwalls)
     mark("tunnel_mesh")
     from cliffsettings import SETTINGS as cliff_settings
@@ -2345,31 +2353,32 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             settings=cliff_settings, defer_strips=hasattr(tile, "box"))
         mark("cliffs")
     rground = railways.point_ground(frame, elev, rkey)
-    fra_kits = None                 # (the US: the FRA inventory's gates and lamps, else the road classes')
-    if getattr(_s, "fra", None) is not None:
-        try:
-            fra_kits = _s.fra.kits(frame, roadsmod.cells_of_tile(frame, tx, ty))
-        except Exception as e:
-            log.debug("fra kits: %s: %s", type(e).__name__, e)
-    rr_kits = railways.crossing_props(frame, tx, ty, rcells, rground, left_hand, fra_kits, country)   # level crossings
-    if rr_kits:
-        props = (props or []) + rr_kits
-    import catenary
-    if catenary.ENABLED and wires is not None:      # masts and wires along the electrified lines (BNE_CATENARY)
-        try:
-            # (the graded ground only near the tile, as the track's mesh reads it: the masts' spans reach 130 m out, and
-            # asking the graded ground there made the grader plan every cell round the tile first)
-            c_ground = railways._mixed(rground, railways.point_ground(
-                frame, lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)), ("raw",) + tuple(rkey)),
-                roadsmod.tile_bbox(tx, ty))
-            _bx, _by = roadsmod.tile_bbox(tx, ty)[:2]
-            c_rows, c_wires = catenary.build(frame, tx, ty, rcells, c_ground,
-                                             [np.asarray(sp.ring, np.float64) + [_bx, _by] for sp, _g0, _g1 in (items or [])], country)
-            if c_rows:
-                props = (props or []) + c_rows
-            wires.extend(c_wires)
-        except Exception as e:
-            log.debug("catenary: %s: %s", type(e).__name__, e)
+    if not fast_lane:
+        fra_kits = None                 # (the US: the FRA inventory's gates and lamps, else the road classes')
+        if getattr(_s, "fra", None) is not None:
+            try:
+                fra_kits = _s.fra.kits(frame, roadsmod.cells_of_tile(frame, tx, ty))
+            except Exception as e:
+                log.debug("fra kits: %s: %s", type(e).__name__, e)
+        rr_kits = railways.crossing_props(frame, tx, ty, rcells, rground, left_hand, fra_kits, country)   # level crossings
+        if rr_kits:
+            props = (props or []) + rr_kits
+        import catenary
+        if catenary.ENABLED and wires is not None:      # masts and wires along the electrified lines (BNE_CATENARY)
+            try:
+                # (the graded ground only near the tile, as the track's mesh reads it: the masts' spans reach 130 m out, and
+                # asking the graded ground there made the grader plan every cell round the tile first)
+                c_ground = railways._mixed(rground, railways.point_ground(
+                    frame, lambda la, lo: ground(frame, la, lo, _s.dem.sample(la, lo, zoom)), ("raw",) + tuple(rkey)),
+                    roadsmod.tile_bbox(tx, ty))
+                _bx, _by = roadsmod.tile_bbox(tx, ty)[:2]
+                c_rows, c_wires = catenary.build(frame, tx, ty, rcells, c_ground,
+                                                 [np.asarray(sp.ring, np.float64) + [_bx, _by] for sp, _g0, _g1 in (items or [])], country)
+                if c_rows:
+                    props = (props or []) + c_rows
+                wires.extend(c_wires)
+            except Exception as e:
+                log.debug("catenary: %s: %s", type(e).__name__, e)
     rail_props = []                 # (buffer stops and the walk signs at footway crossings: railways.tile_mesh's furniture)
     if rail_early is not None:      # (made above, before the decks: BNE_RAIL_ROAD_FIT)
         (P.rmesh, rail_decks), rail_props = rail_early, rail_early_props
@@ -2664,8 +2673,9 @@ SCENERY_JSON_KEYS = frozenset((
     "bld", "bld2", "bld3", "bld4", "bldcol", "buscol", "bldNone",
     "signs", "regionalSigns",
     "wire", "props", "townsigns", "park", "b3dmr", "b3dmrMatRev",
-    "turbines", "wells", "sound",
-    "destreets", "deshops", "deFaces", "deSpeedCameras", "deRoadworks", "deChurches", "speedTraps",
+    "fuel", "talus", "turbines", "wells", "sound",
+    "destreets", "deshops", "deFaces", "roofFaces", "deSpeedCameras", "deRoadworks", "deChurches",
+    "deRailCrossings", "deMaxHeightUnderpasses", "speedTraps",
 ))
 
 
@@ -3122,7 +3132,12 @@ def _geo_content(gx, gy, zoom, out_dir, vfs_dir, buildings, left_hand, mph, gas_
             _write_bytes(os.path.join(out_dir, name), data)
         _geo_stats["content_hits"] += 1
         _GEO_CK_TL.key = k
-        return (f"{vfs_dir}/{names['json']}", int(extra.get("n", 0)), extra.get("info") or {},
+        hit_info = dict(extra.get("info") or {})
+        if fast_lane and k != full_k:
+            hit_info["fast_lane"] = True
+        else:
+            hit_info.pop("fast_lane", None)
+        return (f"{vfs_dir}/{names['json']}", int(extra.get("n", 0)), hit_info,
                 [(sid, [(np.asarray(la), np.asarray(lo)) for la, lo in rs]) for sid, rs in extra.get("pads", [])])
     import tempfile
     # A sibling keeps custom model caches and material roots at their ordinary locations.
@@ -3187,6 +3202,8 @@ def _geo_content(gx, gy, zoom, out_dir, vfs_dir, buildings, left_hand, mph, gas_
         _write_bytes(os.path.join(out_dir, names["json"]), blobs[names["json"]])
         if P.surface_short or f0.n or f0.lidar:
             info["complete"] = False
+        if fast_lane:
+            info["fast_lane"] = True
     _GEO_CK_TL.key = k
     return path, n, info, P.fuel_pads
 
@@ -4172,7 +4189,10 @@ def roads_geo(aid, lat, lon, zoom, gx, gy, gzoom, out_dir, vfs_dir, sidewalks, l
             import geotiles
             import roads as roadsmod
             info = out["content"][2] if out["content"] is not None else {}
-            exact = roadsmod.geo_exact_auto(geotiles.frame(gx, gy), geodesy.EnuFrame(lat, lon), info.get("parts"))
+            parts = info.get("parts")
+            if scenery_delta and not fast_lane:
+                parts = scenery_delta_parts(parts)
+            exact = roadsmod.geo_exact_auto(geotiles.frame(gx, gy), geodesy.EnuFrame(lat, lon), parts)
         follow = []
         if exact:
             import revisit

@@ -244,6 +244,19 @@ class Lids:
         self.lock = threading.Lock()
         self.cells = OrderedDict()      # cell key -> (lat0, lon0, [lids in the cell's own metric frame])
         self.key_locks = {}             # cell key -> the lock of its build
+        self._scope_tl = threading.local()
+
+    def _scope_memo(self, revisit):
+        """Per-build-scope memo for short/faulted cell results (never promoted to self.cells).
+        Automatically resets when the thread's outermost revisit.Build changes, preserving Rule K."""
+        st = revisit._stack()
+        outer = st[0] if st else None
+        if outer is None:
+            return None
+        if getattr(self._scope_tl, "owner", None) is not outer:
+            self._scope_tl.owner = outer
+            self._scope_tl.memo = {}
+        return self._scope_tl.memo
 
     def _feats(self, key):
         got = self.md.cell(key, layers=("roads",), kind="demand")
@@ -254,6 +267,19 @@ class Lids:
             got = self.cells.get(key)
             if got is not None:
                 self.cells.move_to_end(key)
+                return got
+        import revisit
+        smemo = self._scope_memo(revisit)
+        if smemo is not None:
+            ent = smemo.get(key)
+            if ent is not None:
+                got, had_fault, had_lidar, until = ent
+                if had_fault:
+                    revisit.fault(here=True)
+                if had_lidar:
+                    revisit.fault(lidar=True)
+                if until is not None:
+                    revisit.expires(until)
                 return got
         with self.lock:
             kl = self.key_locks.setdefault(key, threading.Lock())
@@ -266,7 +292,6 @@ class Lids:
             # (tq433: kept only from a build whose reads were whole, Rule K (revisit.saveable); a short or failed one
             # is this ask's alone, its faults its asker's scopes' too: none open, the process's at once, as they were:
             # a local scope)
-            import revisit
             with revisit.scope(local=True) as rd:
                 try:
                     got = self._build(key)
@@ -276,6 +301,8 @@ class Lids:
                     revisit.fault()
                     got = (0.0, 0.0, [])
             if not revisit.saveable(rd):
+                if smemo is not None:
+                    smemo[key] = (got, bool(rd.n), bool(rd.lidar), rd.until)
                 return got
         with self.lock:
             self.cells[key] = got

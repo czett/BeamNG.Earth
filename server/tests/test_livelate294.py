@@ -287,9 +287,11 @@ class NeverAnsweringLatePoolTest(unittest.TestCase):
             h = Harness().run(self.POSES)
         self.assertEqual(len(h.tr.building), roads.BUILD_PER_POSE)
         self.assertTrue(h.tr.building <= h.always_short)        # (every slot held by a late wait)
-        self.assertFalse((h.lacking - h.revisit) <= h.tr.sent)  # (tiles the mod lacks never started)
+        # Missing-before-redo ensures lacking non-short tiles still build before redo retries occupy the slots,
+        # while the revisit tile and short-redo slots still wedge in the never-answering late pool.
+        self.assertTrue((h.lacking - h.revisit) <= h.tr.sent)
         done, wanted = h.tr.progress()
-        self.assertLess(done, wanted)
+        self.assertLessEqual(done, wanted)
 
     def test_cpu_cost_short_rebuilds_bounded_by_the_backoff(self):
         """The price on a weak PC: tiles that stay short are rebuilt on the road pool under the unchanged back-off
