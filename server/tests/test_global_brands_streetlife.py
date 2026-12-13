@@ -490,6 +490,100 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
         )
         self.assertEqual(res_blocked["counts"]["billboards"] if res_blocked else 0, 0)
 
+    def test_write_tile_subtracts_tile_origin_and_alleestrasse_grounding(self):
+        """Regression test for Alleestraße (51.47316, 7.76901), Im Stift (51.47275, 7.76635), and
+        Fröndenberger Straße (51.45889, 7.77573):
+        1. roads.write_tile must subtract [x0, y0, 0] from streetlife/signboards vertices so world coords match
+           the exact sampled (x, y, z) instead of shifting by (-x0, -y0).
+        2. Billboards, CLPs, and bus shelters must sample ground_z at final (x, y) and reject |z - road_z| > 3.0 m.
+        """
+        import json
+        import tempfile
+        import unittest.mock
+        import geotiles
+        import roads as roadsmod
+
+        # Steep hillside like Alleestraße (51.47316, 7.76901): +15 m cliff on +Y verge, gentle +0.5 m on -Y verge
+        gx, gy = geotiles.tile_of(51.47316, 7.76901)
+        gbox = geotiles.geobox(gx, gy)
+        x0, y0, _, _ = gbox.box
+
+        def hillside_ground(x, y):
+            if y > 5.0:
+                return 145.0  # +15 m cliff above road at z=130 m
+            if y < -5.0:
+                return 130.6  # +0.6 m gentle verge
+            return 130.0
+
+        arterial = [
+            (1, types.SimpleNamespace(cls="primary", kind="paved", width=9.0),
+             np.array([[-80.0, 0.0], [0.0, 0.0], [80.0, 0.0]], dtype=np.float64)),
+        ]
+        # Bus stop on +Y cliff must be rejected; bus stop on -Y gentle verge must be grounded to ~130.6 m
+        res = street_life.build_tile_street_life(
+            roads=arterial,
+            bus_stops=[
+                {"xy": (-20.0, 6.0), "z": 130.0},   # pushed onto +15 m cliff -> MUST be rejected
+                {"xy": (20.0, -6.0), "z": 999.0},   # stale z=999 ignored; final (x, y) sampled -> ~130.6 m
+            ],
+            ground_fn=hillside_ground,
+            region_id="temperate_eu",
+        )
+        self.assertIsNotNone(res)
+        for pl in res["placements"]:
+            self.assertIn("road_z", pl)
+            self.assertLessEqual(
+                abs(pl["z"] - pl["road_z"]), 3.0 + 1e-6,
+                f"floating sky prop detected: {pl}",
+            )
+            self.assertGreaterEqual(pl["edge_clear_m"], 0.65 - 1e-3)
+
+        # Verify write_tile subtracts [x0, y0, 0] before calling cdae.write
+        captured = {}
+        orig_write = None
+        import cdae
+        orig_write = cdae.write
+
+        def spy_write(path, verts, *args, **kwargs):
+            captured[os.path.basename(path)] = np.asarray(verts, dtype=np.float64).copy()
+            return orig_write(path, verts, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(cdae, "write", side_effect=spy_write):
+                vpath, _ = roadsmod.write_tile(
+                    tmp, "/v", 0, gbox, None, [],
+                    streetlife=res["mesh"],
+                )
+            with open(os.path.join(tmp, os.path.basename(vpath)), "r", encoding="utf-8") as fh:
+                tdata = json.load(fh)
+            sl_entry = tdata["streetlife"]
+            self.assertAlmostEqual(sl_entry["pos"][0], x0, places=3)
+            self.assertAlmostEqual(sl_entry["pos"][1], y0, places=3)
+            sl_name = os.path.basename(sl_entry["shape"])
+            local_v = captured[sl_name]
+            orig_v = np.asarray(res["mesh"][0], dtype=np.float64)
+            # Reconstructed world position pos + local_v MUST equal orig_v (zero (-x0, -y0) shift!)
+            world_v = local_v + np.array(sl_entry["pos"], dtype=np.float64)
+            np.testing.assert_allclose(world_v, orig_v, atol=1e-4)
+
+    def test_poster_atlas_16_editorial_brand_campaigns(self):
+        """tools/build_poster_atlas.py must ship 16 realistic German/European & international brand campaigns."""
+        import importlib.util
+        from pathlib import Path
+        spec = importlib.util.spec_from_file_location(
+            "build_poster_atlas",
+            str(Path(__file__).resolve().parents[2] / "tools" / "build_poster_atlas.py"),
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual(len(mod.POSTERS), 16)
+        brands = {p[1] for p in mod.POSTERS}
+        for required in ("REWE", "EDEKA", "LIDL", "ALDI", "TELEKOM", "VODAFONE", "DEUTSCHE BAHN", "IKEA", "MEDIAMARKT", "SIXT"):
+            self.assertIn(required, brands)
+        albedo, emissive = mod.render_poster_atlases()
+        self.assertEqual(albedo.size, (2048, 2048))
+        self.assertEqual(emissive.size, (2048, 2048))
+
 
 if __name__ == "__main__":
     unittest.main()

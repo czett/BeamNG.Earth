@@ -420,7 +420,7 @@ function M.evictMicroTiles(px, py)
   local evicted, activated = 0, 0
 
   -- 1) Evict active micro-tiles beyond MAX_MICRO_PROP_M + halfTile
-  local MICRO_PROP_WHATS = { 'destreets', 'deshops', 'streetlife', 'signboards', 'curb_drains' }
+  local MICRO_PROP_WHATS = { 'destreets', 'deshops', 'streetlife', 'signboards', 'curb_drains', 'rooftop_props' }
 
   local function updateMicroVisibility(t, d2, halfTile, deEnh, forceHide)
     for _, w in ipairs(MICRO_PROP_WHATS) do
@@ -434,7 +434,10 @@ function M.evictMicroTiles(px, py)
         local hk = '_' .. w .. 'Hidden'
         if t[hk] ~= hide then
           local o = scenetree.findObjectById(id)
-          if o then o:setHidden(hide) end
+          if o then
+            o:setField('collisionType', 0, 'None')
+            o:setHidden(hide)
+          end
           t[hk] = hide
         end
       end
@@ -954,6 +957,19 @@ local function dropTile(key)
   if t.deshops then deleteQ[#deleteQ + 1] = t.deshops end
   if t.streetlife then deleteQ[#deleteQ + 1] = t.streetlife end
   if t.signboards then deleteQ[#deleteQ + 1] = t.signboards end
+  if t.curb_drains then deleteQ[#deleteQ + 1] = t.curb_drains end
+  if t.rooftop_props then deleteQ[#deleteQ + 1] = t.rooftop_props end
+  -- Ensure dropping a near tile with any live structural collider always schedules a static collision rebuild,
+  -- even when the tile's SW corner (TSStatic position) is > DELETE_NEAR_M from the vehicle.
+  if M.collideNear(t, M.TILE_M) then
+    local hadCol = t.walk or t.walkcol or t.deck or t.bld or t.bld2 or t.bld3 or t.bld4 or t.bldcol
+      or t.tunnel or t.barrier or t.rail or t.rail2 or t.rail3 or t.railcol or t.railcol2 or t.railcol3
+      or t.buscol or (t.custom and #t.custom > 0)
+    if not hadCol then
+      for _, dw in ipairs(M.DECK_PIECES) do if t[dw] then hadCol = true; break end end
+    end
+    if hadCol then markDirty('drop') end
+  end
   if (deTileLive[key] or 0) > 0 then
     deTileDropped[key] = true
   else
@@ -1849,10 +1865,30 @@ local function discardCoarsePieces(data)
   end
 end
 
+M.NO_COLLIDE_WHATS = {
+  wire = true,
+  signs = true,
+  destreets = true,
+  deshops = true,
+  streetlife = true,
+  signboards = true,
+  curb_drains = true,
+  rooftop_props = true,
+}
+
+function M.isNoCollideWhat(what)
+  if what == nil then return false end
+  if M.NO_COLLIDE_WHATS[what] or streamedSignParts[what] then return true end
+  local deEnh = M._deEnh
+  if deEnh and deEnh.NO_COLLIDE_WHATS and deEnh.NO_COLLIDE_WHATS[what] then return true end
+  return false
+end
+
 local function geoRenderOnly(what, t)
   local parts = t.parts
-  return (what == 'deck' and parts.deckCol1 ~= nil and not t.deckFallback)
-    or (M._cliffsOn and (M.isCliff(what) or M.isCliffStrip(what))) or what == 'wire' or what == 'signs'
+  return M.isNoCollideWhat(what)
+    or (what == 'deck' and parts.deckCol1 ~= nil and not t.deckFallback)
+    or (M._cliffsOn and (M.isCliff(what) or M.isCliffStrip(what)))
     or (parts.bldcol ~= nil and what:sub(1, 3) == 'bld' and what ~= 'bldcol')
     or (hasRailCol(parts) and isRailDrawn(what))
 end
@@ -1870,8 +1906,7 @@ end
 -- The mesh parts of geotile t queued (each its placement's, made by update); t.exactShape[what]: its exact variant.
 local function queueGeoPart(key, t, what, lean, leanRail)
   local q = { key = key, what = what, tile = t, geo = true,
-    renderOnly = what == 'wire' or what == 'signs' or what == 'destreets' or what == 'deshops'
-      or what == 'streetlife' or what == 'signboards'
+    renderOnly = M.isNoCollideWhat(what)
       or (lean and what:sub(1, 3) == 'bld' and what ~= 'bldcol') or (leanRail and isRailDrawn(what))
       or geoRenderOnly(what, t) }
   if not q.renderOnly then t.colWant[what] = true end
@@ -3969,10 +4004,12 @@ local function processWalkEntry(q, gov, lane)
   if t and walk then
     local t0 = now()
     if q.b3dmr then loadCustomMaterials(q.matRev) else loadMaterials() end
-    local isRoad = q.what == 'road' or q.what == 'wire' or q.renderOnly   -- render-only meshes
+    local isRoad = q.what == 'road' or q.what == 'wire' or q.renderOnly or M.isNoCollideWhat(q.what)   -- render-only meshes
     -- the buildings' and sidewalks' lean meshes are a collision detail (server cdae collision_only): never drawn
     local collide
-    if q.b3dmr then
+    if M.isNoCollideWhat(q.what) then
+      collide = false
+    elseif q.b3dmr then
       collide = q.isDeck and 'Collision Mesh' or (q.col ~= false)
     else
       collide = (M.DECK_PIECE_SET[q.what] or q.what == 'bldcol' or q.what == 'walkcol' or M.isRailCol(q.what) or q.what == 'buscol' or (M._cliffsOn and M.isCliffCollider(q.what))) and 'Collision Mesh' or not isRoad

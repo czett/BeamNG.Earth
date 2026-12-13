@@ -346,6 +346,117 @@ class SplitPhaseGeoTrackerTest(unittest.TestCase):
         self.assertEqual(tr.short_due[k], tr.retry[k])
         tr.close()
 
+    def test_cached_full_tile_skips_fast_lane_on_tier0_and_tier1(self):
+        """Pre-cached full road+building tiles (e.g. Im Stift, Fröndenberg 51.47280, 7.76588) must be served
+        immediately on Tier 0/1 with fast_lane=False instead of forcing a fast_lane strip-down."""
+        frame = geodesy.EnuFrame(51.47280, 7.76588)
+        tr = roads.GeoTracker()
+        conn = _FakeConn(road_workers=3)
+        car_k = geotiles.tile_of(51.47280, 7.76588)
+        conn.s.geo_prebuilt = lambda gx, gy, fast_lane=False: (gx, gy) == car_k
+        loop = _SyncLoop()
+        calls = []
+
+        def build(aid, gx, gy, content=True, skin=True, exact=None, urgent=False,
+                  fast_lane=False, scenery_delta=False, tier=None):
+            calls.append((gx, gy, fast_lane, scenery_delta, tier))
+            gkey = geotiles.key(gx, gy)
+            return {
+                "content": (f"/v/rg_{gkey}.json", 1,
+                            {"h": "full_h" if not fast_lane else "fl_h",
+                             "parts": {"bld": {}} if not fast_lane else {},
+                             "complete": True, "fast_lane": bool(fast_lane)}, []),
+                "skin": (f"/v/rs_{gkey}.json", {"h": "s1"}),
+                "exact": {},
+            }
+
+        build._supports_urgent = True
+        build._supports_fast_lane = True
+
+        # Entering town at 20 m/s (~72 km/h, >= FAST_LANE_MIN_MS)
+        tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(20.0, 0.0), ground_busy=False, frame=frame)
+        while loop.jobs:
+            fut, fn, args = loop.jobs.pop(0)
+            fut.set_result(fn(*args))
+            loop.drain_callbacks()
+
+        car_calls = [c for c in calls if (c[0], c[1]) == car_k]
+        self.assertGreaterEqual(len(car_calls), 1)
+        self.assertFalse(car_calls[0][2], "cached full tile must NOT be forced through fast_lane=True")
+        self.assertIn(car_calls[0][4], (0, 1))
+        self.assertNotIn(car_k, tr.scenery_due, "cached full tile must deliver buildings immediately without Tier-2 wait")
+        tr.close()
+
+    def test_near_and_slow_scenery_promoted_to_tier1_ahead_of_distant_corridor(self):
+        """Near tiles (<= 380 m) and slow-speed (< 23.6 m/s) roads_scenery upgrades must be promoted to Tier 1
+        ahead of distant (> 650 m) forward-corridor tiles."""
+        frame = geodesy.EnuFrame(51.47280, 7.76588)
+        tr = roads.GeoTracker()
+        conn = _FakeConn(road_workers=2)
+        loop = _SyncLoop()
+        car_k = geotiles.tile_of(51.47280, 7.76588)
+        # Mark car tile as already delivered via fast_lane and awaiting roads_scenery
+        tr.aid = 1
+        tr.frame = frame
+        tr.sent.add(car_k)
+        tr.skins.add(car_k)
+        tr.scenery_due.add(car_k)
+
+        dispatch_order = []
+
+        def build(aid, gx, gy, content=True, skin=True, exact=None, urgent=False,
+                  fast_lane=False, scenery_delta=False, tier=None):
+            c_lat, c_lon = geotiles.centre(gx, gy)
+            ex, ey, _ = frame.geodetic_to_enu(c_lat, c_lon, 0.0)
+            dist = math.hypot(float(ex), float(ey))
+            dispatch_order.append(((gx, gy), round(dist, 1), fast_lane, scenery_delta, tier))
+            gkey = geotiles.key(gx, gy)
+            if scenery_delta:
+                return {
+                    "content": (f"/v/rg_{gkey}.json", 2, {"h": "full_h", "parts": {"bld": {}}, "complete": True}, []),
+                    "scenery": (f"/v/rg_{gkey}_sc.json", {"bld"}),
+                    "exact": {},
+                }
+            return {
+                "content": (f"/v/rg_{gkey}.json", 1, {"h": "fl_h", "parts": {}, "complete": False, "fast_lane": True}, []),
+                "skin": (f"/v/rs_{gkey}.json", {"h": "s1"}),
+                "exact": {},
+            }
+
+        build._supports_urgent = True
+        build._supports_fast_lane = True
+
+        # Driving east at 40 m/s (~144 km/h): car_k is <= 380 m, corridor reaches > 650 m
+        tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(40.0, 0.0), ground_busy=False, frame=frame)
+        while loop.jobs:
+            fut, fn, args = loop.jobs.pop(0)
+            fut.set_result(fn(*args))
+            loop.drain_callbacks()
+
+        sc_idx = next((i for i, e in enumerate(dispatch_order) if e[0] == car_k and e[3]), None)
+        self.assertIsNotNone(sc_idx, "near tile roads_scenery must be dispatched")
+        self.assertEqual(dispatch_order[sc_idx][4], 1, "near tile (<= 380 m) roads_scenery must be promoted to Tier 1")
+        distant_indices = [i for i, e in enumerate(dispatch_order) if not e[3] and e[1] > roads.DISTANT_CORRIDOR_M]
+        if distant_indices:
+            self.assertLess(sc_idx, min(distant_indices),
+                            "promoted Tier-1 near roads_scenery must precede distant (> 650 m) corridor tiles")
+
+        # Slowing below 85 km/h (23.6 m/s) must promote even > 380 m scenery_due tiles to Tier 1
+        far_k = (car_k[0] + 3, car_k[1])  # ~570 m east (> 380 m)
+        tr.sent.add(far_k)
+        tr.skins.add(far_k)
+        tr.scenery_due.add(far_k)
+        dispatch_order.clear()
+        tr.on_pose(conn, 1, 0.0, 0.0, loop, build, vel=(18.0, 0.0), ground_busy=False, frame=frame)
+        while loop.jobs:
+            fut, fn, args = loop.jobs.pop(0)
+            fut.set_result(fn(*args))
+            loop.drain_callbacks()
+        far_sc = [e for e in dispatch_order if e[0] == far_k and e[3]]
+        self.assertGreaterEqual(len(far_sc), 1)
+        self.assertEqual(far_sc[0][4], 1, "slow-speed (< 23.6 m/s) roads_scenery must be promoted to Tier 1")
+        tr.close()
+
 
 class EarthdStreamingFixesTest(unittest.TestCase):
     def test_nav_submit_always_tier0_and_build_roads_geo_supports_fast_lane(self):

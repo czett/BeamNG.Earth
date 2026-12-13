@@ -1863,6 +1863,16 @@ do
     if sn == '/t/sl.cdae' or sn == '/t/sb.cdae' then liveBefore = liveBefore + 1 end
   end
   T.check(liveBefore == 2, 'streetlife and signboards TSStatics created for tile')
+  -- Verify streetlife & signboards NEVER carry physics collision (collisionType == "None")
+  for _, o in pairs(S.objects) do
+    local sn = o.fields and o.fields.shapeName
+    if sn == '/t/sl.cdae' or sn == '/t/sb.cdae' then
+      T.check(o.fields.collisionType == 'None', 'decorative mesh ' .. tostring(sn) .. ' has collisionType None')
+    end
+  end
+  for _, w in ipairs({ 'streetlife', 'signboards', 'destreets', 'deshops', 'curb_drains', 'rooftop_props' }) do
+    T.check(roads.isNoCollideWhat(w) == true, 'isNoCollideWhat enforces None collision for ' .. w)
+  end
   roads.onDrop({ anchorId = 9, key = '9_9' })
   -- Before deleteQ drains, deEnhancer.release must NOT have fired while signboards TSStatic is still live
   T.check(#released == 0, 'signboards defers deEnhancer.release until TSStatic is deleted')

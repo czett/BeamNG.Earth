@@ -71,6 +71,9 @@ BUILD_PER_POSE_FAST = 8 # tiles in flight at most above HIGH_SPEED_MS (capped at
 # CORRIDOR_M of the path ahead are wanted too, up to LEAD_S of driving (LEAD_MAX_M at most), and every wanted tile is
 # built in the order the car reaches it (path_key): the corridor first, the ones beside and behind the car last.
 FAST_LANE_MIN_MS = 15.0 # m/s (~54 km/h): split-phase express road surface + markings + guardrails first, scenery delta after
+SCENERY_NEAR_PROMOTE_M = 380.0  # m: promote roads_scenery upgrades for near tiles to Tier 1 ahead of distant corridor tiles
+SCENERY_SLOW_PROMOTE_MS = 23.6  # m/s (~85 km/h): promote roads_scenery upgrades to Tier 1 when slowing into towns
+DISTANT_CORRIDOR_M = 650.0      # m: distant forward-corridor tiles yield to promoted Tier-1 roads_scenery upgrades
 HIGH_SPEED_REDO_MIN_S = 20  # s minimum backoff for short-build redo retries of already-sent tiles at >= CORRIDOR_MS
 FAST_MS = 25.0          # m/s (56 mph)
 CORRIDOR_MS = 22.0      # m/s (~79 km/h): ahead-corridor priority active on rural/town arterials as well as highways
@@ -18138,31 +18141,78 @@ class GeoTracker:
         scenery_building = self.__dict__.setdefault("scenery_building", set())
 
         # Build prioritized dispatch list: (k, content, skin, make, fast_lane, scenery_delta, tier)
-        dispatch_items = []
+        geo_prebuilt = getattr(getattr(conn, "s", None), "geo_prebuilt", None)
+
+        def _has_cached_full(tk):
+            if not callable(geo_prebuilt):
+                return False
+            try:
+                return bool(geo_prebuilt(tk[0], tk[1], fast_lane=False))
+            except Exception:
+                return False
+
+        sc_cands = []
+        if supports_fl and self.swap is None and scenery_due:
+            sc_cands = [
+                k for k in scenery_due
+                if k not in self.building and k not in scenery_building
+                and self.retry.get(k, 0.0) <= now
+            ]
+
+        # Compute Euclidean distance from vehicle to each candidate tile centre once.
+        dist_keys = list({item[0] for item in ordered_missing} | set(sc_cands))
+        dist_map = {}
+        if dist_keys:
+            import geotiles
+            centres = [geotiles.centre(tk[0], tk[1]) for tk in dist_keys]
+            lats = np.asarray([c[0] for c in centres], dtype=np.float64)
+            lons = np.asarray([c[1] for c in centres], dtype=np.float64)
+            ex, ey, _ = frame.geodetic_to_enu(lats, lons, np.zeros(len(dist_keys), dtype=np.float64))
+            px, py = float(x), float(y)
+            for idx, tk in enumerate(dist_keys):
+                dist_map[tk] = math.hypot(float(ex[idx]) - px, float(ey[idx]) - py)
+
+        deck_set = set(deck_keys or ())
+        promoted_sc = []
+        bg_sc = []
+        if sc_cands:
+            sc_ranked, _ = self.rank_forward_corridor(
+                frame, (float(x), float(y)), velocity, sc_cands,
+                deck_keys=(), corridor_m=lookahead_m, view=view,
+            )
+            slow_town = s < SCENERY_SLOW_PROMOTE_MS
+            for k in sc_ranked:
+                if slow_town or dist_map.get(k, 0.0) <= SCENERY_NEAR_PROMOTE_M:
+                    promoted_sc.append((k, True, False, "auto", False, True, 1))
+                else:
+                    bg_sc.append((k, True, False, "auto", False, True, 2))
+
+        near_missing = []
+        distant_missing = []
         for k, content, skin, make in ordered_missing:
             is_urgent = k in urgent_keys
-            fl = bool(use_fast_lane and content and k not in self.sent)
-            tier = 0 if is_urgent else 1
-            dispatch_items.append((k, content, skin, make, fl, False, tier))
+            cached_full = bool(content and k not in self.sent and _has_cached_full(k))
+            fl = False if cached_full else bool(use_fast_lane and content and k not in self.sent)
+            d_k = dist_map.get(k, 0.0)
+            if self.swap is not None or k in deck_set or d_k <= DISTANT_CORRIDOR_M:
+                tier = 0 if is_urgent else 1
+                near_missing.append((k, content, skin, make, fl, False, tier))
+            else:
+                # Distant (> 650 m) forward-corridor tiles yield to promoted Tier-1 roads_scenery upgrades.
+                tier = 1 if promoted_sc else (0 if is_urgent else 1)
+                distant_missing.append((k, content, skin, make, fl, False, tier))
 
-        # At highway/corridor speed (and not inside a generation swap), hold off background
-        # redo/scenery upgrades while any urgent forward road tile is still missing or in flight.
+        dispatch_items = []
+        dispatch_items.extend(near_missing)
+        dispatch_items.extend(promoted_sc)
+        dispatch_items.extend(distant_missing)
+
+        # At highway/corridor speed (and not inside a generation swap), hold off Tier-2 background
+        # redo/far-scenery upgrades while any urgent forward road tile is still missing or in flight.
         fwd_busy = bool(urgent_keys) or bool(fwd_building & (self.building - scenery_building))
         allow_bg = self.swap is not None or s < CORRIDOR_MS or not fwd_busy
         if allow_bg:
-            if supports_fl and self.swap is None and scenery_due:
-                sc_cands = [
-                    k for k in scenery_due
-                    if k not in self.building and k not in scenery_building
-                    and self.retry.get(k, 0.0) <= now
-                ]
-                if sc_cands:
-                    sc_ranked, _ = self.rank_forward_corridor(
-                        frame, (float(x), float(y)), velocity, sc_cands,
-                        deck_keys=(), corridor_m=lookahead_m, view=view,
-                    )
-                    for k in sc_ranked:
-                        dispatch_items.append((k, True, False, "auto", False, True, 2))
+            dispatch_items.extend(bg_sc)
             for k, content, skin, make in ordered_redo:
                 tier = 0 if (self.swap is not None and k in urgent_keys) else 2
                 dispatch_items.append((k, content, skin, make, False, False, tier))
@@ -18270,7 +18320,7 @@ class GeoTracker:
         if self.swap is not None and skin and getattr(conn, "road_patch", False):
             self.swap_required.add(k)
         self.building.add(k)
-        if tier == 2 or scenery_delta:
+        if tier == 2 or (scenery_delta and tier is None):
             self.__dict__.setdefault("building_low", set()).add(k)
         if scenery_delta:
             self.__dict__.setdefault("scenery_building", set()).add(k)
@@ -19268,7 +19318,11 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
             continue
         x0, y0, _, _ = tile_bbox(tx, ty)
         shape = shape_files(aid, tx, ty)[_what]
-        cdae.write(os.path.join(out_dir, shape), np.asarray(_verts, dtype=np.float64),
+        # Convert tile-frame ENU vertices into local CDAE coordinates relative to pos=[x0, y0, 0.0]
+        # so BeamNG places billboards/CLPs/shelters/signboards at the exact (x, y, z) where ground
+        # elevation and road clearance were sampled (never shifted by [-x0, -y0]).
+        _local_verts = np.asarray(_verts, dtype=np.float64) - np.array([x0, y0, 0.0], dtype=np.float64)
+        cdae.write(os.path.join(out_dir, shape), _local_verts,
                    np.concatenate(_t_parts, axis=0), uvs=np.asarray(_uvs, dtype=np.float64),
                    material=_mats_list, tri_materials=np.concatenate(_m_parts, axis=0),
                    object_name=_obj_name, colors=np.asarray(_colors, dtype=np.uint8))

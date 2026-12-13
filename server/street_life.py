@@ -34,6 +34,8 @@ BILLBOARD_OBSTACLE_CLEAR_M = 12.0
 BILLBOARD_BLD_CLEAR_M = 6.0
 BILLBOARD_POSTER_Z0 = 1.93
 BILLBOARD_HOUSING_Z0 = 1.85
+MAX_ROAD_GROUND_DZ_M = 3.0
+MAX_BILLBOARD_LEG_SLOPE_M = 1.5
 CAFE_CLEAR_M = 1.20
 CAFE_MIN_SIDEWALK_M = 2.80
 
@@ -225,6 +227,20 @@ def _point_inside_any_building(px: float, py: float, bld_bboxes: list[tuple[floa
     return False
 
 
+def _footprint_inside_any_building(
+    cx: float, cy: float, tx: float, ty: float, nx: float, ny: float,
+    hx: float, hy: float, bld_bboxes: list[tuple[float, float, float, float]], margin: float = 0.4,
+) -> bool:
+    if not bld_bboxes:
+        return False
+    for sx, sy in ((0.0, 0.0), (-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)):
+        px = cx + tx * sx + nx * sy
+        py = cy + ty * sx + ny * sy
+        if _point_inside_any_building(px, py, bld_bboxes, margin=margin):
+            return True
+    return False
+
+
 class _BatchBuilder:
     __slots__ = ("sv", "suv", "st", "sc", "soff", "pv", "puv", "pt", "pc", "poff")
 
@@ -374,12 +390,15 @@ def build_tile_street_life(
         return False
 
     # 1. Bus Stop Shelters (`highway=bus_stop`) with integrated City-Light poster vitrine
+    has_gfn = callable(ground_fn)
     for idx, bs in enumerate(bus_stops or ()):
         if counts["shelters"] >= max_shelters:
             break
         px, py = float(bs["xy"][0]), float(bs["xy"][1])
+        road_qx, road_qy = px, py
         if cdata is not None:
             ec, qx, qy, hw, ux, uy, _ = furniture._nearest_edge_info(px, py, cdata)
+            road_qx, road_qy = qx, qy
             # Push cleanly onto sidewalk/verge outside carriageway (>= 0.65 m + half-depth 0.68 m)
             nx, ny = ux, uy
             tx, ty = -ny, nx
@@ -390,10 +409,14 @@ def build_tile_street_life(
         else:
             cx, cy = px, py
             tx, ty, nx, ny = 1.0, 0.0, 0.0, 1.0
-        if _point_inside_any_building(cx, cy, bld_bboxes, margin=0.35) or _too_close(cx, cy, 4.0):
+        if _footprint_inside_any_building(cx, cy, tx, ty, nx, ny, 1.65, 0.68, bld_bboxes, margin=0.35) or _too_close(cx, cy, 4.0):
             continue
 
-        cz = float(bs.get("z", gfn(cx, cy)))
+        # Always sample true terrain/road elevation directly at final (cx, cy) and reject steep/floating offsets
+        cz = float(gfn(cx, cy)) if has_gfn else float(bs.get("z", 0.0))
+        road_z = float(gfn(road_qx, road_qy)) if has_gfn else cz
+        if not (math.isfinite(cz) and math.isfinite(road_z)) or abs(cz - road_z) > MAX_ROAD_GROUND_DZ_M:
+            continue
         slot = _pick_poster_slot(cx * 0.13 + cy * 0.29 + idx, region_id)
         bb.add_struct(_SHELTER_STRUCT, cx, cy, cz, tx, ty, nx, ny)
         # Integrated illuminated CLP on the right end of shelter (both faces)
@@ -403,7 +426,7 @@ def build_tile_street_life(
         bb.add_poster_quad(clp_x - tx * 0.09, clp_y - ty * 0.09, cz + 0.36, -nx, -ny, -tx, -ty, 1.16, 1.76, (slot + 1) % 16)
 
         edge_cl = furniture._nearest_edge_info(cx, cy, cdata)[0] if cdata is not None else 99.0
-        placements.append({"kind": "bus_shelter", "x": cx, "y": cy, "z": cz, "edge_clear_m": round(edge_cl, 3), "poster_slot": slot})
+        placements.append({"kind": "bus_shelter", "x": cx, "y": cy, "z": cz, "road_z": round(road_z, 3), "edge_clear_m": round(edge_cl, 3), "poster_slot": slot})
         occupied_xy.append((cx, cy, 3.0))
         counts["shelters"] += 1
 
@@ -413,18 +436,23 @@ def build_tile_street_life(
             vy = cy - ty * 3.6
             if (
                 _check_footprint_clear(vx, vy, tx, ty, nx, ny, 0.68, 0.15, cdata, SHELTER_CLEAR_M)
-                and not _point_inside_any_building(vx, vy, bld_bboxes, margin=0.35)
+                and not _footprint_inside_any_building(vx, vy, tx, ty, nx, ny, 0.68, 0.15, bld_bboxes, margin=0.35)
                 and not _too_close(vx, vy, 1.5)
             ):
                 vz = float(gfn(vx, vy))
-                vslot = _pick_poster_slot(vx * 0.17 + vy * 0.31 + 3.0, region_id)
-                bb.add_struct(_CLP_STRUCT, vx, vy, vz, tx, ty, nx, ny)
-                bb.add_poster_quad(vx - nx * 0.10, vy - ny * 0.10, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
-                bb.add_poster_quad(vx + nx * 0.10, vy + ny * 0.10, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, vslot)
-                ecl = furniture._nearest_edge_info(vx, vy, cdata)[0] if cdata is not None else 99.0
-                placements.append({"kind": "clp", "x": vx, "y": vy, "z": vz, "edge_clear_m": round(ecl, 3), "poster_slot": vslot})
-                occupied_xy.append((vx, vy, 1.5))
-                counts["clps"] += 1
+                if cdata is not None:
+                    ecl, vqx, vqy, _, _, _, _ = furniture._nearest_edge_info(vx, vy, cdata)
+                    v_road_z = float(gfn(vqx, vqy)) if has_gfn else vz
+                else:
+                    ecl, v_road_z = 99.0, vz
+                if math.isfinite(vz) and math.isfinite(v_road_z) and abs(vz - v_road_z) <= MAX_ROAD_GROUND_DZ_M:
+                    vslot = _pick_poster_slot(vx * 0.17 + vy * 0.31 + 3.0, region_id)
+                    bb.add_struct(_CLP_STRUCT, vx, vy, vz, tx, ty, nx, ny)
+                    bb.add_poster_quad(vx - nx * 0.10, vy - ny * 0.10, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
+                    bb.add_poster_quad(vx + nx * 0.10, vy + ny * 0.10, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, vslot)
+                    placements.append({"kind": "clp", "x": vx, "y": vy, "z": vz, "road_z": round(v_road_z, 3), "edge_clear_m": round(ecl, 3), "poster_slot": vslot})
+                    occupied_xy.append((vx, vy, 1.5))
+                    counts["clps"] += 1
 
     # 2. Standalone City-Light Posters (CLPs) at pedestrian plazas
     for idx, pz in enumerate(plazas or ()):
@@ -432,21 +460,26 @@ def build_tile_street_life(
             break
         px, py = float(pz["xy"][0]), float(pz["xy"][1])
         tx, ty, nx, ny = 1.0, 0.0, 0.0, 1.0
+        road_qx, road_qy = px, py
         if cdata is not None:
             ec, qx, qy, hw, ux, uy, _ = furniture._nearest_edge_info(px, py, cdata)
+            road_qx, road_qy = qx, qy
             nx, ny = ux, uy
             tx, ty = -ny, nx
             if not _check_footprint_clear(px, py, tx, ty, nx, ny, 0.68, 0.15, cdata, SHELTER_CLEAR_M):
                 continue
-        if _point_inside_any_building(px, py, bld_bboxes, margin=0.35) or _too_close(px, py, 3.0):
+        if _footprint_inside_any_building(px, py, tx, ty, nx, ny, 0.68, 0.15, bld_bboxes, margin=0.35) or _too_close(px, py, 3.0):
             continue
-        vz = float(pz.get("z", gfn(px, py)))
+        vz = float(gfn(px, py)) if has_gfn else float(pz.get("z", 0.0))
+        road_z = float(gfn(road_qx, road_qy)) if has_gfn else vz
+        if not (math.isfinite(vz) and math.isfinite(road_z)) or abs(vz - road_z) > MAX_ROAD_GROUND_DZ_M:
+            continue
         vslot = _pick_poster_slot(px * 0.19 + py * 0.23 + idx, region_id)
         bb.add_struct(_CLP_STRUCT, px, py, vz, tx, ty, nx, ny)
         bb.add_poster_quad(px - nx * 0.10, py - ny * 0.10, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
         bb.add_poster_quad(px + nx * 0.10, py + ny * 0.10, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, vslot)
         ecl = furniture._nearest_edge_info(px, py, cdata)[0] if cdata is not None else 99.0
-        placements.append({"kind": "clp", "x": px, "y": py, "z": vz, "edge_clear_m": round(ecl, 3), "poster_slot": vslot})
+        placements.append({"kind": "clp", "x": px, "y": py, "z": vz, "road_z": round(road_z, 3), "edge_clear_m": round(ecl, 3), "poster_slot": vslot})
         occupied_xy.append((px, py, 2.0))
         counts["clps"] += 1
 
@@ -484,15 +517,18 @@ def build_tile_street_life(
                         continue
                     if not _check_footprint_clear(vx, vy, tx, ty, nx, ny, 0.68, 0.15, cdata, SHELTER_CLEAR_M):
                         continue
-                    if _point_inside_any_building(vx, vy, bld_bboxes, margin=0.35) or _too_close(vx, vy, 2.0):
+                    if _footprint_inside_any_building(vx, vy, tx, ty, nx, ny, 0.68, 0.15, bld_bboxes, margin=0.35) or _too_close(vx, vy, 2.0):
                         continue
                     vz = float(gfn(vx, vy))
+                    road_z = float(gfn(px0, py0)) if has_gfn else vz
+                    if not (math.isfinite(vz) and math.isfinite(road_z)) or abs(vz - road_z) > MAX_ROAD_GROUND_DZ_M:
+                        continue
                     vslot = _pick_poster_slot(vx * 0.17 + vy * 0.31 + r_idx + k, region_id)
                     bb.add_struct(_CLP_STRUCT, vx, vy, vz, tx, ty, nx, ny)
                     bb.add_poster_quad(vx - nx * 0.10, vy - ny * 0.10, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
                     bb.add_poster_quad(vx + nx * 0.10, vy + ny * 0.10, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, (vslot + 2) % 16)
                     ecl = furniture._nearest_edge_info(vx, vy, cdata)[0]
-                    placements.append({"kind": "clp", "x": vx, "y": vy, "z": vz, "edge_clear_m": round(ecl, 3), "poster_slot": vslot})
+                    placements.append({"kind": "clp", "x": vx, "y": vy, "z": vz, "road_z": round(road_z, 3), "edge_clear_m": round(ecl, 3), "poster_slot": vslot})
                     occupied_xy.append((vx, vy, 1.8))
                     clp_xy.append((vx, vy))
                     counts["clps"] += 1
@@ -571,16 +607,24 @@ def build_tile_street_life(
 
                 if not _check_footprint_clear(bx, by, btx, bty, bnx, bny, 1.92, 0.22, cdata, BILLBOARD_CLEAR_M):
                     continue
-                if _point_inside_any_building(bx, by, bld_bboxes, margin=BILLBOARD_BLD_CLEAR_M):
+                if _footprint_inside_any_building(bx, by, btx, bty, bnx, bny, 1.92, 0.22, bld_bboxes, margin=BILLBOARD_BLD_CLEAR_M):
                     continue
                 if _near_bb_obstacle(bx, by) or _too_close(bx, by, BILLBOARD_OBSTACLE_CLEAR_M):
                     continue
 
-                # Ground to highest point across center + both legs so poster bottom is always >= 1.8 m above ground
+                # Ground to highest point across center + both legs so poster bottom is always >= 1.8 m above ground,
+                # and reject any billboard on steep embankments or > 3.0 m above/below the adjacent road.
                 g_c = float(gfn(bx, by))
                 g_l = float(gfn(bx - 1.25 * btx, by - 1.25 * bty))
                 g_r = float(gfn(bx + 1.25 * btx, by + 1.25 * bty))
+                road_z = float(gfn(mx, my)) if has_gfn else g_c
+                if not (math.isfinite(g_c) and math.isfinite(g_l) and math.isfinite(g_r) and math.isfinite(road_z)):
+                    continue
                 bz = max(g_c, g_l, g_r)
+                if abs(bz - road_z) > MAX_ROAD_GROUND_DZ_M or abs(g_c - road_z) > MAX_ROAD_GROUND_DZ_M:
+                    continue
+                if (bz - min(g_c, g_l, g_r)) > MAX_BILLBOARD_LEG_SLOPE_M:
+                    continue
                 slot = _pick_poster_slot(bx * 0.07 + by * 0.11 + r_idx, region_id)
                 bb.add_struct(_BILLBOARD_STRUCT, bx, by, bz, btx, bty, bnx, bny)
                 # Double-sided illuminated poster faces (3.60 m x 2.50 m) at z0 = bz + 1.93 m (>= 1.8 m above ground)
@@ -591,6 +635,7 @@ def build_tile_street_life(
                 ecl = furniture._nearest_edge_info(bx, by, cdata)[0] if cdata is not None else 99.0
                 placements.append({
                     "kind": "billboard", "x": bx, "y": by, "z": bz,
+                    "road_z": round(road_z, 3),
                     "poster_z0": round(poster_z0, 3),
                     "edge_clear_m": round(ecl, 3), "poster_slot": slot,
                 })

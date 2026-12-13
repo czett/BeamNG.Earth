@@ -54,7 +54,11 @@ local function makeFrameTimer()
   return function() return (clk() - t0) * 1000 end
 end
 
-M.NO_SHADOW_WHATS = { destreets = true, deshops = true, streetlife = true, signboards = true, curb_drains = true }
+M.NO_SHADOW_WHATS = { destreets = true, deshops = true, streetlife = true, signboards = true, curb_drains = true, rooftop_props = true }
+M.NO_COLLIDE_WHATS = { destreets = true, deshops = true, streetlife = true, signboards = true, curb_drains = true, rooftop_props = true }
+function M.isNoCollideWhat(what)
+  return what ~= nil and M.NO_COLLIDE_WHATS[what] == true
+end
 M.CULL_DIST = {
   low = { deshops = 140, destreets = 100, streetlife = 150, signboards = 130, hedge = 0, curb_drains = 90 },
   medium = { deshops = 180, destreets = 160, streetlife = 220, signboards = 180, hedge = 160, curb_drains = 115 },

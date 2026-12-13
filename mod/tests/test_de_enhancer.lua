@@ -245,6 +245,11 @@ end
 do
   T.check(deEnhancer.NO_SHADOW_WHATS.streetlife == true and deEnhancer.NO_SHADOW_WHATS.signboards == true,
     'streetlife and signboards disable shadow casting')
+  for _, w in ipairs({ 'destreets', 'deshops', 'streetlife', 'signboards', 'curb_drains', 'rooftop_props' }) do
+    T.check(deEnhancer.isNoCollideWhat(w) == true, 'deEnhancer marks ' .. w .. ' as non-colliding')
+  end
+  T.check(deEnhancer.isNoCollideWhat('bldcol') == false and deEnhancer.isNoCollideWhat('deck') == false,
+    'structural colliders are not marked non-colliding')
   T.check((deEnhancer.CULL_DIST.medium.streetlife or 0) > 0 and (deEnhancer.CULL_DIST.medium.signboards or 0) > 0,
     'streetlife and signboards have positive medium cull distances')
   deEnhancer.retain('0:99_0', {
