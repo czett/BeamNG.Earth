@@ -178,16 +178,24 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
   assert.ok(poisOnly.every(m => m.kind !== "camera"))
 }
 
-// 5. In-game minimap / TBT HUD app syntax & theme palette check
+// 5. In-game minimap / TBT HUD app syntax, frosted-glass tokens & off-route connector check
 {
   const appSrc = readFileSync(new URL("../beamng_earth/ui/modules/apps/BeamNGEarthNav/app.js", import.meta.url), "utf8")
   new Function("angular", appSrc) // Syntax-check app.js
   assert.match(appSrc, /#1A73E8/, "minimap uses Navigation Blue route")
   assert.match(appSrc, /bng-nav-route-chev/, "minimap renders directional route chevrons")
+  assert.match(appSrc, /bng-nav-route-conn/, "minimap renders subtle dotted off-route connector")
+  assert.match(appSrc, /stroke-dasharray/, "off-route connector uses dotted/dashed stroke")
   assert.match(appSrc, /MM_THEMES/, "minimap supports synced Light & Dark themes")
+  assert.match(appSrc, /backdrop-filter:var\(--nav-blur\)/, "HUD app uses frosted-glass backdrop blur")
+  assert.match(appSrc, /blur\(18px\)/, "HUD app matches EarthMap 18px frosted glass blur")
+  assert.match(appSrc, /bng-nav-bezel/, "round minimap has frosted-glass circular bezel")
+  assert.match(appSrc, /bng-nav-pill/, "round minimap has frosted-glass ETA/distance pill")
+  assert.doesNotMatch(appSrc, /#14532d|#125c32/, "flat green legacy banner removed")
+  assert.doesNotMatch(appSrc, /"AUTOBAHN EXIT" : "NAVIGATION"/, "disjointed top floating strip removed")
 }
 
-// 6. Crisp HiDPI vector map renderer (z >= 14.0), default-off cache overlay, hidden infoBar
+// 6. Crisp HiDPI vector map renderer (z >= 14.0), default-off cache overlay & migration, hidden infoBar
 {
   assert.equal(mv.VECTOR_MIN_Z, 14.0)
   let fills = 0, strokes = 0, texts = 0
@@ -209,9 +217,35 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
   assert.equal(drawn, 1)
   assert.ok(fills > 0 && strokes > 0 && texts === 1)
 
+  // Cache overlay defaults strictly to "off" and migrates/clears legacy stuck flags
+  const mem = new Map([
+    ["beamngEarth.map.cacheOverlay", "1"],
+    ["beamngEarth.map.cacheMode", "world"],
+    ["beamngEarthMapCache", "1"],
+  ])
+  const storage = {
+    getItem: k => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: k => mem.delete(k),
+  }
+  assert.equal(mt.DEFAULT_MAP_SETTINGS.cacheOverlay, "off", "cacheOverlay defaults strictly to off")
+  assert.equal(mt.loadCacheOverlay(storage), "off", "legacy stuck cacheOverlay=1 resets to off")
+  assert.equal(mem.has("beamngEarth.map.cacheOverlay"), false, "legacy cacheOverlay key cleared")
+  assert.equal(mem.has("beamngEarth.map.cacheMode"), false, "legacy cacheMode key cleared")
+  assert.equal(mem.has("beamngEarthMapCache"), false, "legacy MapCache key cleared")
+
+  // Explicit user selection persists under v2 key
+  assert.equal(mt.saveCacheOverlay(storage, "world"), "world")
+  assert.equal(mt.loadCacheOverlay(storage), "world")
+  assert.equal(mt.saveCacheOverlay(storage, "elevation"), "elevation")
+  assert.equal(mt.loadCacheOverlay(storage), "elevation")
+  assert.equal(mt.saveCacheOverlay(storage, "summary"), "off", "invalid/legacy modes sanitize to off")
+
   const earthMapSrc = readFileSync(new URL("../beamng_earth/ui/ui-vue/mods/beamngEarth/EarthMap.vue", import.meta.url), "utf8")
-  assert.match(earthMapSrc, /beamngEarth\.map\.cacheOverlay/)
+  assert.match(earthMapSrc, /loadCacheOverlay/)
   assert.match(earthMapSrc, /Cache Overlay/)
+  assert.match(earthMapSrc, /World Built/)
+  assert.match(earthMapSrc, /Elevation/)
   const idxSrc = readFileSync(new URL("../beamng_earth/ui/ui-vue/mods/beamngEarth/index.js", import.meta.url), "utf8")
   assert.match(idxSrc, /infoBar:\s*\{\s*visible:\s*false\s*\}/)
 }

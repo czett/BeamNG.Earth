@@ -3,10 +3,17 @@
 import { clampLat, wrapLon, MIN_Z, MAX_Z } from "./mapmath.js"
 
 export const SETTINGS_KEY = "beamngEarth.map.settings.v1"
+export const CACHE_OVERLAY_KEY = "beamngEarth.map.cacheOverlay.v2"
+export const LEGACY_CACHE_KEYS = Object.freeze([
+  "beamngEarth.map.cacheOverlay",
+  "beamngEarth.map.cacheMode",
+  "beamngEarthMapCache",
+])
 
 export const VALID_THEMES = new Set(["light", "dark", "auto"])
 export const VALID_STYLES = new Set(["standard", "hybrid", "terrain"])
 export const VALID_UNITS = new Set(["metric", "imperial"])
+export const VALID_CACHE_OVERLAYS = new Set(["off", "world", "elevation"])
 
 export const DEFAULT_MAP_SETTINGS = Object.freeze({
   theme: "auto",           // "light" | "dark" | "auto"
@@ -19,7 +26,39 @@ export const DEFAULT_MAP_SETTINGS = Object.freeze({
   autoZoom: true,          // Speed-adaptive auto-zoom when Follow Vehicle is active
   chimeEnabled: true,      // Turn-by-turn approach audio chimes
   units: "metric",         // "metric" (km/h, m/km) | "imperial" (mph, ft/mi)
+  cacheOverlay: "off",     // "off" (default) | "world" | "elevation"
 })
+
+export function sanitizeCacheOverlay(val) {
+  return typeof val === "string" && VALID_CACHE_OVERLAYS.has(val) ? val : "off"
+}
+
+export function clearLegacyCacheKeys(storage) {
+  if (!storage || typeof storage.removeItem !== "function") return
+  for (const k of LEGACY_CACHE_KEYS) {
+    try { storage.removeItem(k) } catch (e) { /* storage blocked */ }
+  }
+}
+
+export function loadCacheOverlay(storage) {
+  if (!storage || typeof storage.getItem !== "function") return "off"
+  // Reset/migrate any previously stuck legacy cache flags so existing profiles open clean
+  clearLegacyCacheKeys(storage)
+  try {
+    return sanitizeCacheOverlay(storage.getItem(CACHE_OVERLAY_KEY))
+  } catch (e) {
+    return "off"
+  }
+}
+
+export function saveCacheOverlay(storage, val) {
+  const clean = sanitizeCacheOverlay(val)
+  clearLegacyCacheKeys(storage)
+  if (storage && typeof storage.setItem === "function") {
+    try { storage.setItem(CACHE_OVERLAY_KEY, clean) } catch (e) { /* storage blocked */ }
+  }
+  return clean
+}
 
 export function sanitizeMapSettings(raw) {
   const src = raw && typeof raw === "object" ? raw : {}
@@ -34,17 +73,20 @@ export function sanitizeMapSettings(raw) {
     autoZoom: typeof src.autoZoom === "boolean" ? src.autoZoom : DEFAULT_MAP_SETTINGS.autoZoom,
     chimeEnabled: typeof src.chimeEnabled === "boolean" ? src.chimeEnabled : DEFAULT_MAP_SETTINGS.chimeEnabled,
     units: VALID_UNITS.has(src.units) ? src.units : DEFAULT_MAP_SETTINGS.units,
+    cacheOverlay: sanitizeCacheOverlay(src.cacheOverlay),
   }
 }
 
 export function loadMapSettings(storage) {
   if (!storage || typeof storage.getItem !== "function") return { ...DEFAULT_MAP_SETTINGS }
+  const cacheOverlay = loadCacheOverlay(storage)
   try {
     const raw = storage.getItem(SETTINGS_KEY)
-    if (!raw) return { ...DEFAULT_MAP_SETTINGS }
-    return sanitizeMapSettings(JSON.parse(raw))
+    if (!raw) return { ...DEFAULT_MAP_SETTINGS, cacheOverlay }
+    const parsed = sanitizeMapSettings(JSON.parse(raw))
+    return { ...parsed, cacheOverlay }
   } catch (e) {
-    return { ...DEFAULT_MAP_SETTINGS }
+    return { ...DEFAULT_MAP_SETTINGS, cacheOverlay }
   }
 }
 
@@ -69,6 +111,7 @@ export function mergeNavPrefs(current, nav) {
   if (typeof nav.autoZoom === "boolean") next.autoZoom = nav.autoZoom
   if (typeof nav.chimeEnabled === "boolean") next.chimeEnabled = nav.chimeEnabled
   if (VALID_UNITS.has(nav.units)) next.units = nav.units
+  if (typeof nav.cacheOverlay === "string" && VALID_CACHE_OVERLAYS.has(nav.cacheOverlay)) next.cacheOverlay = nav.cacheOverlay
   return next
 }
 

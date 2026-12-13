@@ -1181,4 +1181,20 @@ do
   T.check(trees.propDistance == 'normal' and rawequal(trees.capsNow, trees.GROUP_MAX_M), 'back to normal: the registry')
   T.check(files[settings.FILE].version == 5, 'still version 5')
 end
+
+-- uiNavSetMapPref forwards cacheOverlay strictly as off / world / elevation
+do
+  local nav = require('beamngEarth/turnByTurn')
+  local prevNav = _G.beamngEarth_turnByTurn
+  _G.beamngEarth_turnByTurn = nav
+  nav._resetForTest()
+  local rOff = settings.uiNavSetMapPref('cacheOverlay', 'off')
+  T.check(rOff and rOff.ok == true and rOff.value == 'off', 'uiNavSetMapPref accepts cacheOverlay=off')
+  local rWorld = settings.uiNavSetMapPref('cacheOverlay', 'world')
+  T.check(rWorld and rWorld.ok == true and rWorld.value == 'world', 'uiNavSetMapPref accepts cacheOverlay=world')
+  local rBad = settings.uiNavSetMapPref('cacheOverlay', 'bogus')
+  T.check(rBad and rBad.ok == false and rBad.value == 'world', 'uiNavSetMapPref rejects invalid cacheOverlay')
+  nav._resetForTest()
+  _G.beamngEarth_turnByTurn = prevNav
+end
 T.done('test_settings')

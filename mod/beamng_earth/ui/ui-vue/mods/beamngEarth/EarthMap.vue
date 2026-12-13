@@ -591,6 +591,14 @@
         </div>
 
         <div class="settings-section">
+          <div class="section-label">Cache Overlay</div>
+          <div class="seg-group" role="radiogroup" aria-label="Cache Overlay">
+            <button v-for="c in CACHE_LAYER_OPTS" :key="c.id" class="seg-btn" :class="{ active: cacheLayer === c.id }"
+                    @click="setCacheLayer(c.id)">{{ c.label }}</button>
+          </div>
+        </div>
+
+        <div class="settings-section">
           <button class="section-disclosure" @click="moreOverlaysOpen = !moreOverlaysOpen">
             <span>More Overlays</span>
             <span>{{ moreOverlaysOpen ? "▾" : "▸" }}</span>
@@ -600,9 +608,6 @@
             <label class="toggle-row"><span>US Highways</span><input type="checkbox" v-model="highwaysOn" /></label>
             <label class="toggle-row"><span>Power Plants</span><input type="checkbox" v-model="plantsOn" /></label>
             <label v-if="airFeature" class="toggle-row"><span>Live Aircraft</span><input type="checkbox" v-model="airOn" /></label>
-            <label class="toggle-row"><span>Cache Overlay</span><input type="checkbox" v-model="cacheOn" /></label>
-            <BngSelect v-if="cacheOn" class="cache-select" :value="cacheMode" :options="cacheModeOptions"
-                       :config="cacheSelectConfig" @valueChanged="v => (cacheMode = v)" />
             <template v-if="debugAvail">
               <label class="toggle-row"><span>Cliff Debug</span><input type="checkbox" v-model="debugOn" /></label>
               <BngSelect v-if="debugOn" class="cache-select" :value="debugMode" :options="debugOptions"
@@ -867,6 +872,7 @@ let drag = null
 
 const THEME_OPTS = [{ id: "light", label: "Light" }, { id: "dark", label: "Dark" }, { id: "auto", label: "Auto" }]
 const STYLE_OPTS = [{ id: "standard", label: "Standard" }, { id: "hybrid", label: "Hybrid" }, { id: "terrain", label: "Terrain" }]
+const CACHE_LAYER_OPTS = [{ id: "off", label: "Off" }, { id: "world", label: "World Built" }, { id: "elevation", label: "Elevation" }]
 
 function engineLua(script, cb) {
   if (!window.bngApi || !window.bngApi.engineLua) return
@@ -924,7 +930,9 @@ function poll() {
     applyRadioState(s.radio)
     if (s.nav && !syncedRemotePrefs) {
       syncedRemotePrefs = true
-      mapSettings.value = mt.saveMapSettings(typeof localStorage !== "undefined" ? localStorage : null, mt.mergeNavPrefs(mapSettings.value, s.nav))
+      const merged = mt.saveMapSettings(typeof localStorage !== "undefined" ? localStorage : null, mt.mergeNavPrefs(mapSettings.value, s.nav))
+      mapSettings.value = merged
+      cacheLayer.value = mt.sanitizeCacheOverlay(merged.cacheOverlay)
     }
     if (!s.others && playersPanel.value) closePlayers()
     if (followingPlayer()) {
@@ -1845,15 +1853,17 @@ mapEvents.on("UINavigation", (name, value) => {
 function onNavDeclared() { return false }
 watch(cursor, () => { if (padMode.value && !padActive()) padMode.value = false })
 
-// ---- Cache view --------------------------------------------------------------------------
+// ---- Cache view (explicit Layer toggle: Off [default] / World Built / Elevation) ---------
 const cacheEl = ref(null)
-const cacheOn = ref(stored("beamngEarth.map.cacheOverlay", "0") === "1")
-const storedCacheMode = stored("beamngEarth.map.cacheMode", "summary")
-const cacheMode = ref(mm.CACHE_MODES.includes(storedCacheMode) ? storedCacheMode : "summary")
-watch(cacheOn, on => store("beamngEarth.map.cacheOverlay", on ? "1" : "0"), { flush: "sync" })
-watch(cacheMode, v => store("beamngEarth.map.cacheMode", v), { flush: "sync" })
-const cacheModeOptions = mm.CACHE_MODES.map(v => ({ label: mm.CACHE_MODE_NAMES[v], value: v }))
+const cacheLayer = ref(mt.loadCacheOverlay(typeof localStorage !== "undefined" ? localStorage : null))
+const cacheOn = computed(() => cacheLayer.value !== "off")
+const cacheMode = computed(() => (cacheLayer.value === "elevation" ? "elevation" : "world"))
 const cacheSelectConfig = { value: o => o.value, label: o => o.label }
+function setCacheLayer(val) {
+  const clean = mt.saveCacheOverlay(typeof localStorage !== "undefined" ? localStorage : null, val)
+  cacheLayer.value = clean
+  updateMapSetting("cacheOverlay", clean)
+}
 const cacheGrid = ref(null)
 const cacheMsg = ref("")
 const CACHE_ASK_MS = 300, CACHE_REFRESH_MS = 5000, CACHE_POLL_MS = 100, CACHE_POLL_TRIES = 50
@@ -2100,11 +2110,11 @@ onUnmounted(() => {
 })
 
 function cycleCache(dir) {
-  const list = mm.CACHE_MODES
-  let i = cacheOn.value ? list.indexOf(cacheMode.value) + dir : (dir > 0 ? 0 : list.length - 1)
-  if (i < 0 || i >= list.length) { cacheOn.value = false; showToast("Cache view off"); return }
-  cacheMode.value = list[i]; cacheOn.value = true
-  showToast(`Cache: ${mm.CACHE_MODE_NAMES[list[i]]}`)
+  const list = ["off", "world", "elevation"]
+  const cur = Math.max(0, list.indexOf(cacheLayer.value))
+  const next = list[(cur + (dir < 0 ? -1 : 1) + list.length) % list.length]
+  setCacheLayer(next)
+  showToast(next === "off" ? "Cache overlay off" : `Cache: ${mm.CACHE_MODE_NAMES[next]}`)
 }
 
 const CACHE_ALPHA = 0.45, CACHE_ALPHA_PARTIAL = 0.2

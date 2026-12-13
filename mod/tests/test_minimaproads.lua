@@ -115,5 +115,8 @@ do
   T.check(majorCount == R.HIGHWAY_MAX_SEGS, 'all capped highway segments prioritize major class 1 roads')
   local r2 = R.queryWorld(2000, 10, 4000)
   T.check(r1 == r2, 'queryWorld reuses output table across frames')
+  -- Non-highway full-radius query covers all segments around player without dropping nearby roads
+  local r3 = R.queryWorld(0, 0, 950, 2500)
+  T.check(r3 and #r3 >= 10, 'queryWorld returns world-space road segments covering minimap radius')
 end
 T.done('minimaproads')
