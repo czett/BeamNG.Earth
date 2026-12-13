@@ -1947,6 +1947,159 @@ def _dem_warm(frame, box, zoom):
 
 
 @profile_step('Road tile assembly')
+def _merge_cdae_dict_meshes(m1, m2):
+    """Merge two `(verts, norms, uvs, tris_by_mat, mats, colors)` meshes."""
+    if m1 is None:
+        return m2
+    if m2 is None:
+        return m1
+    v1, n1, u1, tm1, mats1, c1 = m1
+    v2, n2, u2, tm2, mats2, c2 = m2
+    off = len(v1)
+    mats = list(mats1)
+    for m in mats2:
+        if m not in mats:
+            mats.append(m)
+    tris_by_mat = {k: np.asarray(v, dtype=np.int32) for k, v in tm1.items()}
+    for m, t in tm2.items():
+        ta = np.asarray(t, dtype=np.int32) + off
+        tris_by_mat[m] = np.concatenate([tris_by_mat[m], ta], axis=0) if m in tris_by_mat else ta
+    return (
+        np.concatenate([v1, v2], axis=0),
+        np.concatenate([n1, n2], axis=0),
+        np.concatenate([u1, u2], axis=0),
+        tris_by_mat,
+        mats,
+        np.concatenate([c1, c2], axis=0),
+    )
+
+
+def _build_street_life_and_signboards(md, frame, cell_keys, box, near_roads, items, walks, ground_fn,
+                                      centre, tile_key, out_dir, vfs_dir, de_faces_map):
+    """Build Session B2 batched street_life (billboards, CLPs, bus shelters, cafes, place global brands)
+    and per-tile local_signboards mesh + DDS textures."""
+    import local_signboards
+    import mapcells
+    import region_packs
+    import staging
+    import street_life
+
+    x0, y0, x1, y1 = box
+    margin = 18.0
+    buildings_list = []
+    for entry in items or ():
+        sp, g_info = entry[0], entry[1]
+        ring = getattr(sp, "ring", None)
+        if ring is None or len(ring) < 3:
+            continue
+        gz = float(g_info[0]) if isinstance(g_info, (tuple, list)) else float(g_info)
+        buildings_list.append({
+            "ring_xy": ring,
+            "z": gz,
+            "height": float(getattr(sp, "height", 6.0) or 6.0),
+        })
+
+    bus_stops = []
+    pois = []
+    try:
+        cells = mapcells.load_cells(md, cell_keys, ("places", "infrastructure"))
+    except Exception:
+        cells = []
+    for cd in cells:
+        inf = cd.layers.get("infrastructure")
+        if inf is not None and getattr(inf, "lonlat", None) is not None and len(inf.lonlat):
+            cls_arr = inf.attrs.get("class")
+            sub_arr = inf.attrs.get("subtype")
+            hit = np.zeros(len(inf), dtype=bool)
+            if cls_arr is not None:
+                hit |= (np.asarray(cls_arr).astype(str) == "bus_stop")
+            if sub_arr is not None:
+                hit |= (np.asarray(sub_arr).astype(str) == "bus_stop")
+            for idx in np.flatnonzero(hit):
+                a = inf.coord_off[inf.ring_off[inf.part_off[idx]]]
+                b = inf.coord_off[inf.ring_off[inf.part_off[idx + 1]]]
+                if b <= a:
+                    continue
+                ll = inf.lonlat[a:b].mean(axis=0)
+                px, py, _ = frame.geodetic_to_enu(float(ll[1]), float(ll[0]), 0.0)
+                px, py = float(px), float(py)
+                if x0 - margin <= px <= x1 + margin and y0 - margin <= py <= y1 + margin:
+                    bus_stops.append({"xy": (px, py), "z": float(ground_fn(px, py))})
+
+        pl = cd.layers.get("places")
+        if pl is not None and getattr(pl, "lonlat", None) is not None and len(pl.lonlat):
+            lonlat = pl.lonlat
+            px_arr, py_arr, _ = frame.geodetic_to_enu(lonlat[:, 1], lonlat[:, 0], 0.0)
+            in_box = (px_arr >= x0 - margin) & (px_arr <= x1 + margin) & (py_arr >= y0 - margin) & (py_arr <= y1 + margin)
+            names = pl.attrs.get("name")
+            bcats = pl.attrs.get("basic_category")
+            taxs = pl.attrs.get("taxonomy")
+            bnames = pl.attrs.get("brand_name")
+            bwds = pl.attrs.get("brand_wikidata")
+            for idx in np.flatnonzero(in_box):
+                nm = str(names[idx] or "").strip() if names is not None else ""
+                if not nm:
+                    continue
+                pois.append({
+                    "name": nm,
+                    "basic_category": str(bcats[idx] or "") if bcats is not None else "",
+                    "taxonomy": str(taxs[idx] or "") if taxs is not None else "",
+                    "brand_name": str(bnames[idx] or "") if bnames is not None else "",
+                    "brand_wikidata": str(bwds[idx] or "") if bwds is not None else "",
+                    "xy": (float(px_arr[idx]), float(py_arr[idx])),
+                    "lat": float(lonlat[idx, 1]),
+                    "lon": float(lonlat[idx, 0]),
+                })
+
+    cafes = []
+    if walks and buildings_list:
+        for p in pois:
+            cat_l = (p["taxonomy"] or p["basic_category"]).lower()
+            if cat_l in ("cafe", "coffee_shop", "restaurant", "ice_cream_shop", "casual_eatery"):
+                cafes.append({
+                    "xy": p["xy"],
+                    "sidewalk_width": 3.0,
+                    "tables": 2,
+                })
+
+    region_id = region_packs.resolve_region_pack(centre[0], centre[1]).id
+    sl_res = street_life.build_tile_street_life(
+        roads=near_roads,
+        bus_stops=bus_stops,
+        cafes=cafes,
+        buildings_list=buildings_list,
+        ground_fn=ground_fn,
+        region_id=region_id,
+    )
+    sl_mesh = sl_res["mesh"] if sl_res is not None else None
+    gb_mesh = local_signboards.build_tile_place_global_brands(pois, buildings_list, near_roads)
+    sl_mesh = _merge_cdae_dict_meshes(sl_mesh, gb_mesh)
+
+    ls_mesh = None
+    if pois and buildings_list and out_dir is not None and vfs_dir is not None:
+        ls_res = local_signboards.build_tile_local_signboards(
+            pois, buildings_list, near_roads, tile_key=tile_key, fast_mode=True
+        )
+        if ls_res is not None:
+            mat_name = ls_res["material"]
+            b_name = f"lsign_{tile_key}_b.dds"
+            e_name = f"lsign_{tile_key}_e.dds"
+            for fname, blob in ((b_name, ls_res["atlas_b_dds"]), (e_name, ls_res["atlas_e_dds"])):
+                dst = os.path.join(out_dir, fname)
+                tmp_f = staging.tmp_for(dst)
+                with open(tmp_f, "wb") as fh:
+                    fh.write(blob)
+                staging.replace(tmp_f, dst)
+            de_faces_map[mat_name] = {
+                "texture": f"{vfs_dir}/{b_name}",
+                "emissive": True,
+                "emissiveMap": f"{vfs_dir}/{e_name}",
+                "nits": 35,
+            }
+            ls_mesh = ls_res["mesh"]
+    return sl_mesh, ls_mesh
+
+
 def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stations, buried, lamp_region, country,
                 q, rkey, centre, skin_margin=0.0, walks_raw=None, cache_dir=None, out_dir=None, vfs_dir=None, pole_profile=None,
                 de_junctions=False, towns_on=False, wear=None, de_detail=None, fast_lane=False, seat=None):
@@ -2590,6 +2743,19 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         if de_landscape_props:
             props = (props or []) + de_landscape_props
         mark("de_enhancer")
+    P.streetlife = None
+    P.signboards = None
+    if buildings and not fast_lane:
+        try:
+            _sl_gfn = lambda x, y: float(roadmeshmod.drawn_ground(frame, P.drawn, np.array([[float(x), float(y)]], dtype=np.float64), q)[0])
+            _tkey = tx.key if hasattr(tx, "key") else f"{tx}_{ty}"
+            P.streetlife, P.signboards = _build_street_life_and_signboards(
+                _s.md, frame, cell_keys, box, near_roads, items, walks, _sl_gfn,
+                centre, _tkey, out_dir, vfs_dir, de_faces_map,
+            )
+        except Exception as _sl_ex:
+            log.warning("street_life/local_signboards: tile %s_%s: %s: %s", tx, ty, type(_sl_ex).__name__, _sl_ex)
+        mark("street_life")
     P.de_streets, P.de_shops, P.de_faces = de_streets_blob, de_shops_blob, (de_faces_map or None)
     P.de_speed_cameras = de_speed_cameras
     P.de_roadworks = de_roadworks
@@ -2653,7 +2819,9 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                                de_faces=getattr(P, "de_faces", None),
                                de_speed_cameras=getattr(P, "de_speed_cameras", ()),
                                de_roadworks=getattr(P, "de_roadworks", ()),
-                               de_churches=getattr(P, "de_churches", ())) + (P.fuel_pads, P.fuel_tried)
+                               de_churches=getattr(P, "de_churches", ()),
+                               streetlife=getattr(P, "streetlife", None),
+                               signboards=getattr(P, "signboards", None)) + (P.fuel_pads, P.fuel_tried)
     mark("write")
     return out
 
@@ -2666,7 +2834,7 @@ GEO_INPUTS_KEPT = 96        # geotiles' skin inputs kept in memory per process (
 EXACT_TOL_COL_M = 0.03      # m a colliding part placed rigidly may be off before it gets its exact variant ...
 EXACT_TOL_M = 0.10          # ... and a render-only part
 GEO_COLLIDING = ("bldcol", "deck", "tunnel", "railcol", "railcol2", "railcol3", "rail", "rail2", "rail3", "barrier", "buscol")    # parts the car hits ("bld*" too without a bldcol)
-SCENERY_PART_WHATS = ("bld", "bld2", "bld3", "bld4", "bldcol", "buscol", "signs", "wire", "destreets", "deshops")
+SCENERY_PART_WHATS = ("bld", "bld2", "bld3", "bld4", "bldcol", "buscol", "signs", "wire", "destreets", "deshops", "streetlife", "signboards")
 SCENERY_COLLIDERS = frozenset(("bld", "bld2", "bld3", "bld4", "bldcol", "buscol"))
 SCENERY_JSON_KEYS = frozenset((
     "v", "key", "frame", "box", "h", "scene",
@@ -2674,7 +2842,7 @@ SCENERY_JSON_KEYS = frozenset((
     "signs", "regionalSigns",
     "wire", "props", "townsigns", "park", "b3dmr", "b3dmrMatRev",
     "fuel", "talus", "turbines", "wells", "sound",
-    "destreets", "deshops", "deFaces", "roofFaces", "deSpeedCameras", "deRoadworks", "deChurches",
+    "destreets", "deshops", "streetlife", "signboards", "deFaces", "roofFaces", "deSpeedCameras", "deRoadworks", "deChurches",
     "deRailCrossings", "deMaxHeightUnderpasses", "speedTraps",
 ))
 
@@ -2845,7 +3013,9 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
                                    de_speed_cameras=getattr(P, "de_speed_cameras", ()),
                                    de_roadworks=getattr(P, "de_roadworks", ()),
                                    de_churches=getattr(P, "de_churches", ()),
-                                   b3dmr_mat_rev=mat_rev)
+                                   b3dmr_mat_rev=mat_rev,
+                                   streetlife=getattr(P, "streetlife", None),
+                                   signboards=getattr(P, "signboards", None))
         with open(os.path.join(tmpdir, f"roads_0_{tile}_None.json"), encoding="utf-8") as f:
             data = json.loads(f.read())
         files = roadsmod.shape_files(0, tile, None)

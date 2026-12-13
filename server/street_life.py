@@ -33,7 +33,16 @@ BILLBOARD_CLEAR_M = 0.75
 CAFE_CLEAR_M = 1.20
 CAFE_MIN_SIDEWALK_M = 2.80
 
-ARTERIAL_CLASSES = frozenset({"primary", "secondary", "trunk", "primary_link", "secondary_link", "trunk_link"})
+ARTERIAL_CLASSES = frozenset({
+    "primary", "secondary", "trunk", "tertiary",
+    "primary_link", "secondary_link", "trunk_link", "tertiary_link",
+})
+URBAN_CLP_CLASSES = frozenset({
+    "primary", "secondary", "trunk", "tertiary",
+    "residential", "living_street", "pedestrian", "unclassified",
+})
+BILLBOARD_MIN_SPACING_M = 90.0
+CLP_MIN_SPACING_M = 32.0
 
 # Regional poster slot preferences in the 4x4 `bne_posters` atlas
 REGION_POSTER_SLOTS: dict[str, tuple[int, ...]] = {
@@ -424,7 +433,56 @@ def build_tile_street_life(
         occupied_xy.append((px, py, 2.0))
         counts["clps"] += 1
 
-    # 3. 18/1 Roadside Billboards along major arterials (`primary` / `secondary` / `trunk`)
+    # 2b. Standalone City-Light Posters (CLPs) at urban intersections & town-center sidewalks
+    if bld_bboxes and cdata is not None and counts["clps"] < max_clps:
+        clp_xy: list[tuple[float, float]] = [(p["x"], p["y"]) for p in placements if p["kind"] in ("clp", "bus_shelter")]
+        for r_idx, entry in enumerate(roads or ()):
+            if counts["clps"] >= max_clps:
+                break
+            if len(entry) < 3:
+                continue
+            _fid, sp, pts = entry[0], entry[1], np.asarray(entry[2], dtype=np.float64)
+            cls = str(getattr(sp, "cls", "") or "").lower()
+            hw = float(getattr(sp, "width", 0.0) or 0.0) * 0.5
+            if cls not in URBAN_CLP_CLASSES or hw <= 0.0 or len(pts) < 2:
+                continue
+            for k in range(len(pts) - 1):
+                if counts["clps"] >= max_clps:
+                    break
+                a = pts[k, :2]
+                b = pts[k + 1, :2]
+                dx, dy = float(b[0] - a[0]), float(b[1] - a[1])
+                seg_len = math.hypot(dx, dy)
+                if seg_len < 6.0:
+                    continue
+                tx, ty = dx / seg_len, dy / seg_len
+                # Candidate near start/mid of urban segment
+                px0 = float(a[0]) + tx * min(8.0, 0.35 * seg_len)
+                py0 = float(a[1]) + ty * min(8.0, 0.35 * seg_len)
+                for side in (1.0, -1.0):
+                    nx, ny = side * ty, -side * tx
+                    vx = px0 + nx * (hw + SHELTER_CLEAR_M + 0.32)
+                    vy = py0 + ny * (hw + SHELTER_CLEAR_M + 0.32)
+                    if any((vx - cx0) ** 2 + (vy - cy0) ** 2 < CLP_MIN_SPACING_M ** 2 for cx0, cy0 in clp_xy):
+                        continue
+                    if not _check_footprint_clear(vx, vy, tx, ty, nx, ny, 0.68, 0.15, cdata, SHELTER_CLEAR_M):
+                        continue
+                    if _point_inside_any_building(vx, vy, bld_bboxes, margin=0.35) or _too_close(vx, vy, 2.0):
+                        continue
+                    vz = float(gfn(vx, vy))
+                    vslot = _pick_poster_slot(vx * 0.17 + vy * 0.31 + r_idx + k, region_id)
+                    bb.add_struct(_CLP_STRUCT, vx, vy, vz, tx, ty, nx, ny)
+                    bb.add_poster_quad(vx - nx * 0.10, vy - ny * 0.10, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
+                    bb.add_poster_quad(vx + nx * 0.10, vy + ny * 0.10, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, (vslot + 2) % 16)
+                    ecl = furniture._nearest_edge_info(vx, vy, cdata)[0]
+                    placements.append({"kind": "clp", "x": vx, "y": vy, "z": vz, "edge_clear_m": round(ecl, 3), "poster_slot": vslot})
+                    occupied_xy.append((vx, vy, 1.8))
+                    clp_xy.append((vx, vy))
+                    counts["clps"] += 1
+                    break
+
+    # 3. 18/1 Roadside Billboards along arterials (`primary` / `secondary` / `trunk` / `tertiary` & wide commercial/industrial)
+    billboard_xy: list[tuple[float, float]] = []
     for r_idx, entry in enumerate(roads or ()):
         if counts["billboards"] >= max_billboards:
             break
@@ -434,10 +492,11 @@ def build_tile_street_life(
             hw = float(getattr(sp, "width", 0.0) or 0.0) * 0.5
         else:
             continue
-        if cls not in ARTERIAL_CLASSES or hw <= 0.0 or len(pts) < 2:
+        is_wide_arterial = cls in ("unclassified", "residential", "service") and hw >= 3.25
+        if (cls not in ARTERIAL_CLASSES and not is_wide_arterial) or hw <= 0.0 or len(pts) < 2:
             continue
 
-        acc_dist = 35.0  # first candidate ~35m along arterial
+        acc_dist = 65.0  # allow first candidate on segments >= 25m; global spacing >= 90m enforced below
         for k in range(len(pts) - 1):
             if counts["billboards"] >= max_billboards:
                 break
@@ -448,42 +507,51 @@ def build_tile_street_life(
             if seg_len < 1.0:
                 continue
             tx, ty = dx / seg_len, dy / seg_len
-            nx, ny = ty, -tx  # right-hand verge
-            if (r_idx + k) % 2 == 1:
-                nx, ny = -nx, -ny
             acc_dist += seg_len
-            if acc_dist < 90.0:
+            if acc_dist < BILLBOARD_MIN_SPACING_M:
                 continue
-            acc_dist = 0.0
 
             mx, my = 0.5 * (float(a[0]) + float(b[0])), 0.5 * (float(a[1]) + float(b[1]))
-            # Place 18/1 billboard >= 0.75 m outside carriageway + half housing depth
-            bx = mx + nx * (hw + BILLBOARD_CLEAR_M + 1.45)
-            by = my + ny * (hw + BILLBOARD_CLEAR_M + 1.45)
-            # Angle slightly (~20 deg) toward approaching traffic for realistic visibility
-            ang = math.radians(18.0)
-            ca, sa = math.cos(ang), math.sin(ang)
-            btx, bty = tx * ca - ty * sa, tx * sa + ty * ca
-            bnx, bny = -bty, btx
-            if bnx * nx + bny * ny < 0.0:
-                bnx, bny = -bnx, -bny
-
-            if not _check_footprint_clear(bx, by, btx, bty, bnx, bny, 1.92, 0.22, cdata, BILLBOARD_CLEAR_M):
-                continue
-            if _point_inside_any_building(bx, by, bld_bboxes, margin=0.6) or _too_close(bx, by, 18.0):
+            if any((mx - ox) ** 2 + (my - oy) ** 2 < BILLBOARD_MIN_SPACING_M ** 2 for ox, oy in billboard_xy):
                 continue
 
-            bz = float(gfn(bx, by))
-            slot = _pick_poster_slot(bx * 0.07 + by * 0.11 + r_idx, region_id)
-            bb.add_struct(_BILLBOARD_STRUCT, bx, by, bz, btx, bty, bnx, bny)
-            # Front + back illuminated poster faces (3.60 m x 2.50 m)
-            bb.add_poster_quad(bx - bnx * 0.13, by - bny * 0.13, bz + 1.33, btx, bty, -bnx, -bny, 3.60, 2.50, slot)
-            bb.add_poster_quad(bx + bnx * 0.13, by + bny * 0.13, bz + 1.33, -btx, -bty, bnx, bny, 3.60, 2.50, (slot + 3) % 16)
+            placed_bb = False
+            first_side = -1.0 if (r_idx + k) % 2 == 1 else 1.0
+            for side in (first_side, -first_side):
+                nx, ny = side * ty, -side * tx
+                # Place 18/1 billboard >= 0.75 m outside carriageway + half housing depth
+                bx = mx + nx * (hw + BILLBOARD_CLEAR_M + 1.45)
+                by = my + ny * (hw + BILLBOARD_CLEAR_M + 1.45)
+                # Angle slightly (~18 deg) toward approaching traffic for realistic visibility
+                ang = math.radians(18.0)
+                ca, sa = math.cos(ang), math.sin(ang)
+                btx, bty = tx * ca - ty * sa, tx * sa + ty * ca
+                bnx, bny = -bty, btx
+                if bnx * nx + bny * ny < 0.0:
+                    bnx, bny = -bnx, -bny
 
-            ecl = furniture._nearest_edge_info(bx, by, cdata)[0] if cdata is not None else 99.0
-            placements.append({"kind": "billboard", "x": bx, "y": by, "z": bz, "edge_clear_m": round(ecl, 3), "poster_slot": slot})
-            occupied_xy.append((bx, by, 4.5))
-            counts["billboards"] += 1
+                if not _check_footprint_clear(bx, by, btx, bty, bnx, bny, 1.92, 0.22, cdata, BILLBOARD_CLEAR_M):
+                    continue
+                if _point_inside_any_building(bx, by, bld_bboxes, margin=0.6) or _too_close(bx, by, 12.0):
+                    continue
+
+                bz = float(gfn(bx, by))
+                slot = _pick_poster_slot(bx * 0.07 + by * 0.11 + r_idx, region_id)
+                bb.add_struct(_BILLBOARD_STRUCT, bx, by, bz, btx, bty, bnx, bny)
+                # Front + back illuminated poster faces (3.60 m x 2.50 m)
+                bb.add_poster_quad(bx - bnx * 0.13, by - bny * 0.13, bz + 1.33, btx, bty, -bnx, -bny, 3.60, 2.50, slot)
+                bb.add_poster_quad(bx + bnx * 0.13, by + bny * 0.13, bz + 1.33, -btx, -bty, bnx, bny, 3.60, 2.50, (slot + 3) % 16)
+
+                ecl = furniture._nearest_edge_info(bx, by, cdata)[0] if cdata is not None else 99.0
+                placements.append({"kind": "billboard", "x": bx, "y": by, "z": bz, "edge_clear_m": round(ecl, 3), "poster_slot": slot})
+                occupied_xy.append((bx, by, 4.5))
+                billboard_xy.append((bx, by))
+                counts["billboards"] += 1
+                acc_dist = 0.0
+                placed_bb = True
+                break
+            if placed_bb:
+                continue
 
     # 4. Sidewalk Cafe Seating (`amenity=cafe` / `restaurant`) on wide sidewalks (walk >= 2.8 m)
     for idx, cf in enumerate(cafes or ()):

@@ -1372,7 +1372,7 @@ M.geoStats = { tiles = 0, kept = 0, replaced = 0, skins = 0, skinSwaps = 0, exac
 local geotile = require('beamngEarth/geotile')
 local geodesy = require('beamngEarth/geodesy')
 local anchorObj = nil       -- the current anchor (geodesy) the geotiles are placed into (M.update, onTile)
-M.CONTENT_WHATS = { 'signs', 'destreets', 'deshops', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'wire', 'tunnel', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3', 'buscol' }
+M.CONTENT_WHATS = { 'signs', 'destreets', 'deshops', 'streetlife', 'signboards', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'wire', 'tunnel', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3', 'buscol' }
 M.SKIN_WHATS = { 'road', 'walk', 'walkcol', 'puddle', 'bank' }     -- (puddle: shown only while wet, M.setPuddles; bank: winter W3's snowbanks, render only, with winter on)
 
 local swapState = nil        -- a generation swap being staged: { gen, parts, tiles } (M.swapBegin)
@@ -1869,6 +1869,7 @@ end
 local function queueGeoPart(key, t, what, lean, leanRail)
   local q = { key = key, what = what, tile = t, geo = true,
     renderOnly = what == 'wire' or what == 'signs' or what == 'destreets' or what == 'deshops'
+      or what == 'streetlife' or what == 'signboards'
       or (lean and what:sub(1, 3) == 'bld' and what ~= 'bldcol') or (leanRail and isRailDrawn(what))
       or geoRenderOnly(what, t) }
   if not q.renderOnly then t.colWant[what] = true end
@@ -2696,7 +2697,7 @@ function M.onTile(msg, currentAnchor, a)
   M.loadWalkMaterials(data.walk)
   -- pooled shape files: the server's slot paths instead of the tile's own files
   local slots = {}
-  for _, what in ipairs(withStreamParts({ 'road', 'deck', 'walk', 'walkcol', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'wire', 'signs', 'destreets', 'deshops', 'tunnel', 'rail', 'rail2', 'rail3',
+  for _, what in ipairs(withStreamParts({ 'road', 'deck', 'walk', 'walkcol', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'wire', 'signs', 'destreets', 'deshops', 'streetlife', 'signboards', 'tunnel', 'rail', 'rail2', 'rail3',
       'railcol', 'railcol2', 'railcol3', 'barrier', 'buscol', 'exits', 'mileposts', 'merges', 'speeds', 'dirs', 'rsigns', 'autobahn' })) do
     local sl = msgSlot(msg, what)
     if sl then
@@ -2818,10 +2819,10 @@ function M.onTile(msg, currentAnchor, a)
   if type(data.roofFaces) == 'table' and M._roofMat then
     M._roofMat.retain(key, data.roofFaces)
   end
-  for _, what in ipairs({ 'signs', 'wire', 'destreets', 'deshops' }) do
+  for _, what in ipairs({ 'signs', 'wire', 'destreets', 'deshops', 'streetlife', 'signboards' }) do
     if type(data[what]) == 'table' and data[what].shape and type(data[what].pos) == 'table' then
       walkQ[#walkQ + 1] = { key = key, walk = data[what], what = what, tile = tiles[key],
-        renderOnly = what == 'signs' or what == 'destreets' or what == 'deshops' }
+        renderOnly = what == 'signs' or what == 'destreets' or what == 'deshops' or what == 'streetlife' or what == 'signboards' }
     end
   end
   -- a sign tile (key "s<tx>_<ty>"): its render-only sign shapes, kept in signData for setSignsEnabled
@@ -3692,7 +3693,7 @@ end
 M.GHOST_FAR_WAIT_S = 2      -- ... from this long after the rebase on
 local ghostSince = nil      -- stopwatch since the last rebase that left ghosts
 
-local WHATS = { 'walk', 'road', 'puddle', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'walkcol', 'wire', 'signs', 'tunnel', 'barrier', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3', 'buscol',
+local WHATS = { 'walk', 'road', 'puddle', 'deck', 'bld', 'bld2', 'bld3', 'bld4', 'bldcol', 'walkcol', 'wire', 'signs', 'destreets', 'deshops', 'streetlife', 'signboards', 'tunnel', 'barrier', 'rail', 'rail2', 'rail3', 'railcol', 'railcol2', 'railcol3', 'buscol',
   'exits', 'mileposts', 'merges', 'speeds', 'dirs', 'rsigns', 'autobahn' }
 
 -- hello's cliffs ({available, natural, roadCuts}; core.lua): the cliff parts join WHATS, CONTENT_WHATS and SKIN_WHATS

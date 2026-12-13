@@ -130,11 +130,53 @@ def _load_font(script: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
-def is_eligible_local_poi(tags: dict) -> tuple[bool, str, str]:
-    """Return `(eligible, category, name)` for an OSM POI dict.
+_OVERTURE_CAT_MAP: dict[str, str] = {
+    "restaurant": "restaurant",
+    "casual_eatery": "restaurant",
+    "cafe": "cafe",
+    "coffee_shop": "cafe",
+    "bakery": "bakery",
+    "pharmacy": "pharmacy",
+    "bank": "bank",
+    "bank_or_credit_union": "bank",
+    "fast_food": "fast_food",
+    "fast_food_restaurant": "fast_food",
+    "supermarket": "supermarket",
+    "grocery": "grocery",
+    "grocery_store": "grocery",
+    "convenience_store": "grocery",
+    "electronics": "electronics",
+    "electronics_store": "electronics",
+    "clothes": "clothes",
+    "clothing_store": "clothes",
+    "fashion_and_apparel_store": "clothes",
+    "hairdresser": "hairdresser",
+    "hair_salon": "hair_salon",
+    "butcher": "butcher",
+    "florist": "florist",
+    "books": "books",
+    "bookstore": "books",
+    "optician": "optician",
+    "bar": "bar",
+    "pub": "pub",
+    "ice_cream": "ice_cream",
+    "ice_cream_shop": "ice_cream",
+    "dentist": "dentist",
+    "doctor": "doctors",
+    "doctors": "doctors",
+    "clinic": "clinic",
+    "post_office": "post_office",
+    "shopping": "default",
+    "retail": "default",
+}
 
-    Eligible when it has a non-empty `name`, represents a `shop=*` or supported
-    `amenity=*`, and does NOT match a pre-baked Tier-1 global brand.
+
+def is_eligible_local_poi(tags: dict) -> tuple[bool, str, str]:
+    """Return `(eligible, category, name)` for an OSM or Overture POI dict.
+
+    Eligible when it has a non-empty `name`, represents a `shop=*`, supported
+    `amenity=*`, or mapped Overture retail/food/service category, and does NOT
+    match a pre-baked Tier-1 global brand.
     """
     if not isinstance(tags, dict):
         return False, "", ""
@@ -143,11 +185,16 @@ def is_eligible_local_poi(tags: dict) -> tuple[bool, str, str]:
         return False, "", ""
     shop = str(tags.get("shop") or "").strip().lower()
     amenity = str(tags.get("amenity") or "").strip().lower()
+    raw_cat = str(tags.get("category") or tags.get("taxonomy") or tags.get("basic_category") or "").strip().lower()
     cat = ""
     if shop and shop not in ("no", "none", "vacant", "false", "0"):
         cat = "default" if shop == "yes" else shop
     elif amenity in LOCAL_SIGN_AMENITIES:
         cat = amenity
+    elif raw_cat in _OVERTURE_CAT_MAP:
+        cat = _OVERTURE_CAT_MAP[raw_cat]
+    elif raw_cat in LOCAL_SIGN_AMENITIES:
+        cat = raw_cat
     else:
         return False, "", ""
 
@@ -506,7 +553,7 @@ def build_tile_local_signboards(
         return None
 
     h_hex = hashlib.sha1(str(tile_key).encode("utf-8")).hexdigest()[:10]
-    mat_name = f"bne_lsign_{h_hex}"
+    mat_name = f"bne_de_sh_{h_hex}"
 
     n = len(placed)
     verts = np.empty((n * 4, 3), dtype=np.float32)
@@ -557,3 +604,73 @@ def build_tile_local_signboards(
         "atlas_size": (atlas["width"], atlas["height"]),
         "signs": sign_meta,
     }
+
+
+def build_tile_place_global_brands(
+    pois: list[dict],
+    buildings_list: list[dict] | None = None,
+    roads_or_cdata=None,
+) -> tuple | None:
+    """Build batched `bne_global_brands` fascia mesh for Overture/OSM POIs that match Tier-1 global brands."""
+    if not pois or not buildings_list:
+        return None
+    cdata = None
+    if roads_or_cdata is not None:
+        cdata = (
+            roads_or_cdata
+            if (isinstance(roads_or_cdata, tuple) and len(roads_or_cdata) == 2 and isinstance(roads_or_cdata[0], tuple))
+            else furniture.prepare_carriageway_clearance(roads_or_cdata)
+        )
+    bld_rings = []
+    bld_centers = []
+    for b in buildings_list:
+        ring = np.asarray(b.get("ring_xy"), dtype=np.float64)
+        if ring.ndim == 2 and len(ring) >= 3:
+            bld_rings.append((ring, float(b.get("z", 0.0)), float(b.get("height", 6.0))))
+            bld_centers.append((float(ring[:, 0].mean()), float(ring[:, 1].mean())))
+    if not bld_centers:
+        return None
+    bld_centers_arr = np.asarray(bld_centers, dtype=np.float64)
+
+    sign_quads: list[dict] = []
+    used_blds: set[int] = set()
+    for p in pois:
+        pxy = p.get("xy")
+        if pxy is None:
+            continue
+        cat = str(p.get("category") or p.get("taxonomy") or p.get("basic_category") or p.get("shop") or p.get("amenity") or "").strip().lower()
+        sp, _lbl, uv_rect = global_brands.match_global_brand(
+            brand_wikidata=p.get("brand:wikidata") or p.get("brand_wikidata"),
+            brand_name=p.get("brand") or p.get("brand_name"),
+            name=p.get("name"),
+            category=cat,
+            lat=p.get("lat"),
+            lon=p.get("lon"),
+        )
+        if sp is None or uv_rect is None:
+            continue
+        px, py = float(pxy[0]), float(pxy[1])
+        d2 = (bld_centers_arr[:, 0] - px) ** 2 + (bld_centers_arr[:, 1] - py) ** 2
+        bi = int(np.argmin(d2))
+        if float(d2[bi]) > 28.0 * 28.0 or bi in used_blds:
+            continue
+        ring, gz, bh = bld_rings[bi]
+        if bh < 3.6:
+            continue
+        wall = _find_street_facing_wall(ring, cdata)
+        if wall is None:
+            continue
+        (cx, cy), (tx, ty), (nx, ny), wall_len = wall
+        cz = gz + min(2.9, max(2.2, bh - 1.1))
+        used_blds.add(bi)
+        sign_quads.append({
+            "center": (cx, cy, cz),
+            "tangent": (tx, ty),
+            "normal": (nx, ny),
+            "width": min(3.4, max(2.0, wall_len * 0.55)),
+            "height": 0.78,
+            "uv_rect": uv_rect,
+        })
+    if not sign_quads:
+        return None
+    return global_brands.build_brand_fascia_mesh(sign_quads)

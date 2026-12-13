@@ -9240,7 +9240,7 @@ class Server:
         out_data["deFaces"] = new_faces
         payload["data"] = out_data
         slots = payload.get("slots") or {}
-        for what in ("destreets", "deshops"):
+        for what in ("destreets", "deshops", "signboards"):
             src_name = files.get(what) if isinstance(files, dict) else None
             if not src_name and isinstance(data.get(what), dict) and isinstance(data[what].get("shape"), str):
                 src_name = os.path.basename(data[what]["shape"])

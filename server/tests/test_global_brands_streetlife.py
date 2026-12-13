@@ -313,6 +313,87 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
         # Strict performance budget: < 20 ms for dense 300-building urban tile
         self.assertLess(elapsed_ms, 20.0, f"street_life took {elapsed_ms:.2f} ms (budget < 20 ms)")
 
+    def test_tertiary_arterial_billboards_and_urban_clps(self):
+        roads = [
+            (1, types.SimpleNamespace(cls="tertiary", kind="paved", width=7.0), np.array([[0.0, 0.0], [140.0, 0.0]], dtype=np.float64)),
+            (2, types.SimpleNamespace(cls="residential", kind="paved", width=6.0), np.array([[40.0, -50.0], [40.0, 50.0]], dtype=np.float64)),
+        ]
+        blds = [{"ring_xy": [[10.0, 14.0], [22.0, 14.0], [22.0, 24.0], [10.0, 24.0]], "z": 0.0, "height": 9.0}]
+        res = street_life.build_tile_street_life(roads=roads, buildings_list=blds, region_id="temperate_eu")
+        self.assertIsNotNone(res)
+        self.assertGreaterEqual(res["counts"]["billboards"], 1)
+        self.assertGreaterEqual(res["counts"]["clps"], 1)
+        cdata = furniture.prepare_carriageway_clearance(roads)
+        for p in res["placements"]:
+            ec, *_ = furniture._nearest_edge_info(p["x"], p["y"], cdata)
+            if p["kind"] == "billboard":
+                self.assertGreaterEqual(ec, 0.75)
+            elif p["kind"] == "clp":
+                self.assertGreaterEqual(ec, 0.65)
+
+    def test_buildings_global_brands_and_scenery_delta_pipeline(self):
+        import json
+        import tempfile
+        import numpy as np
+        import blockworker
+        import buildings
+        import roads as roadsmod
+
+        ring = np.array([[0.0, 10.0], [16.0, 10.0], [16.0, 22.0], [0.0, 22.0]], dtype=np.float64)
+        spec = buildings.Spec(
+            ring=ring, floors=3, floor_h=3.2, height=9.6, roof="flat",
+            roof_mat=buildings.ROOF_FLAT, facade="bne_bld_fac_white",
+            cls="commercial", name="Aldi", brand="Aldi", region_pack="temperate_eu",
+        )
+        parts = buildings.build_parts([(spec, 0.0, 0.0)], lite=False, with_lod=True)
+        self.assertTrue(parts)
+        self.assertIn(global_brands.GLOBAL_BRAND_MATERIAL, parts[0][4])
+
+        road_list = [(1, types.SimpleNamespace(cls="tertiary", kind="paved", width=7.0), np.array([[-40.0, 0.0], [100.0, 0.0]], dtype=np.float64))]
+        sl_res = street_life.build_tile_street_life(
+            roads=road_list,
+            buildings_list=[{"ring_xy": ring, "z": 0.0, "height": 9.6}],
+            region_id="temperate_eu",
+        )
+        ls_res = local_signboards.build_tile_local_signboards(
+            [{"name": "Bäckerei Müller", "shop": "bakery", "xy": (8.0, 15.0)}],
+            [{"ring_xy": ring, "z": 0.0, "height": 9.6}],
+            road_list,
+            tile_key="test_scenery_delta",
+            fast_mode=True,
+        )
+        self.assertIsNotNone(sl_res)
+        self.assertIsNotNone(ls_res)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            de_faces = {
+                ls_res["material"]: {
+                    "texture": "levels/beamng_earth/stream/lsign_test_b.dds",
+                    "emissive": True,
+                    "emissiveMap": "levels/beamng_earth/stream/lsign_test_e.dds",
+                    "nits": 35,
+                }
+            }
+            vpath, _ = roadsmod.write_tile(
+                tmp, "levels/beamng_earth/stream", 0, 0, 0, [], decals=False,
+                bld=(parts[0], [[-1.0, 9.0, 0.0, 17.0, 23.0, 10.0]]),
+                de_faces=de_faces,
+                streetlife=sl_res["mesh"],
+                signboards=ls_res["mesh"],
+            )
+            with open(os.path.join(tmp, os.path.basename(vpath)), encoding="utf-8") as fh:
+                data = json.load(fh)
+            sc_data = blockworker.scenery_delta_data(data)
+            self.assertIn("streetlife", sc_data)
+            self.assertIn("signboards", sc_data)
+            self.assertIn("deFaces", sc_data)
+            self.assertTrue(os.path.exists(os.path.join(tmp, os.path.basename(sc_data["streetlife"]["shape"]))))
+            self.assertTrue(os.path.exists(os.path.join(tmp, os.path.basename(sc_data["signboards"]["shape"]))))
+            sc_parts = blockworker.scenery_delta_parts({"streetlife": {}, "signboards": {}, "road": {}})
+            self.assertIn("streetlife", sc_parts)
+            self.assertIn("signboards", sc_parts)
+            self.assertNotIn("road", sc_parts)
+
 
 if __name__ == "__main__":
     unittest.main()

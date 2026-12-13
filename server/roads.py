@@ -18842,7 +18842,8 @@ def shape_files(aid, tx, ty, deck_pieces=True):
            "bld": f"bld_{aid}_{tx}_{ty}.cdae", "tunnel": f"tunnel_{aid}_{tx}_{ty}.cdae",
            "rail": f"rail_{aid}_{tx}_{ty}.cdae", "signs": f"signs_{aid}_{tx}_{ty}.cdae", "railcol": f"railcol_{aid}_{tx}_{ty}.cdae",
            "barrier": f"barrier_{aid}_{tx}_{ty}.cdae", "buscol": f"buscol_{aid}_{tx}_{ty}.cdae",
-           "destreets": f"destreets_{aid}_{tx}_{ty}.cdae", "deshops": f"deshops_{aid}_{tx}_{ty}.cdae"}
+           "destreets": f"destreets_{aid}_{tx}_{ty}.cdae", "deshops": f"deshops_{aid}_{tx}_{ty}.cdae",
+           "streetlife": f"streetlife_{aid}_{tx}_{ty}.cdae", "signboards": f"signboards_{aid}_{tx}_{ty}.cdae"}
     if deck_pieces and _deck_pieces_enabled():
         for k in range(1, DECK_PARTS + 1):
             out[f"deckCol{k}"] = f"deckCol{k}_{aid}_{tx}_{ty}.cdae"
@@ -19051,7 +19052,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                walk_ground=None, speed_traps=(), bus_col=None, cliff_mesh=None,
                de_streets=None, de_shops=None, de_faces=None, de_speed_cameras=(), de_roadworks=(),
                de_churches=(), de_tunnel_lights=(), de_bridges=(), b3dmr_mat_rev=None, forest_props=None,
-               roof_faces=None):
+               roof_faces=None, streetlife=None, signboards=None):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -19249,6 +19250,29 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
         data["deFaces"] = de_faces
     if roof_faces:
         data["roofFaces"] = roof_faces
+    for _what, _obj_name, _mesh in (("streetlife", "streetlife", streetlife), ("signboards", "signboards", signboards)):
+        if _mesh is None:
+            continue
+        import cdae
+        _verts, _norms, _uvs, _tris_by_mat, _mats, _colors = _mesh
+        _mats_list = list(_mats)
+        _t_parts, _m_parts = [], []
+        for _mi, _mname in enumerate(_mats_list):
+            _t = _tris_by_mat.get(_mname)
+            if _t is None or len(_t) == 0:
+                continue
+            _ta = np.asarray(_t, dtype=np.int64)
+            _t_parts.append(_ta)
+            _m_parts.append(np.full(len(_ta), _mi, dtype=np.int64))
+        if not _t_parts:
+            continue
+        x0, y0, _, _ = tile_bbox(tx, ty)
+        shape = shape_files(aid, tx, ty)[_what]
+        cdae.write(os.path.join(out_dir, shape), np.asarray(_verts, dtype=np.float64),
+                   np.concatenate(_t_parts, axis=0), uvs=np.asarray(_uvs, dtype=np.float64),
+                   material=_mats_list, tri_materials=np.concatenate(_m_parts, axis=0),
+                   object_name=_obj_name, colors=np.asarray(_colors, dtype=np.uint8))
+        data[_what] = {"shape": f"{vfs_dir}/{shape}", "pos": [x0, y0, 0.0]}
 
     tmp = staging.tmp_for(path)
     with open(tmp, "w") as f:

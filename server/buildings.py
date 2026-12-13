@@ -911,7 +911,8 @@ class Spec:
                  "roof_h", "hf", "holes", "skel", "skel_cap", "tank", "street", "slope_dir", "ml", "name", "box_fill",
                  "de_eaves", "de_in", "de_hn", "de_fachwerk", "de_alpine", "de_brick_gables",
                  "de_fire_station", "de_fascia_label", "de_bell_tower", "de_clerestory",
-                 "lm_kind", "lm_meta", "interior_subtype", "pp", "region_pack", "parapet")
+                 "lm_kind", "lm_meta", "interior_subtype", "pp", "region_pack", "parapet",
+                 "brand", "brand_wikidata", "lat", "lon")
 
     def __init__(self, **kw):
         for k in self.__slots__:
@@ -1782,7 +1783,11 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
                 de_bell_tower=True if bell_tower else None,
                 de_clerestory=True if (is_school or is_sports_hall) else None,
                 region_pack=rpack.id,
-                parapet=bool(roof == "flat" and rpack.parapet_on_flat))
+                parapet=bool(roof == "flat" and rpack.parapet_on_flat),
+                brand=attrs.get("brand") or attrs.get("brand_name"),
+                brand_wikidata=attrs.get("brand_wikidata"),
+                lat=lat,
+                lon=lon)
     if skel:
         spec.pitch = skel_pitch
     spec = francehouses.adapt(spec, attrs, lat, lon)
@@ -3334,6 +3339,65 @@ def _concat(meshes):
             meshes[0][4], np.concatenate([m[5] for m in meshes]))
 
 
+def _from_cdae_mesh(mesh):
+    """Convert `(verts, norms, uvs, tris_by_mat, mats, colors)` to buildings' `(verts, uvs, tris, tri_mats, mats, colors)`."""
+    verts, _norms, uvs, tris_by_mat, mats, colors = mesh
+    mats_list = list(mats)
+    tris_parts = []
+    tmats_parts = []
+    for idx, mname in enumerate(mats_list):
+        t = tris_by_mat.get(mname)
+        if t is None or len(t) == 0:
+            continue
+        t_arr = np.asarray(t, dtype=np.int32)
+        tris_parts.append(t_arr)
+        tmats_parts.append(np.full(len(t_arr), idx, dtype=np.int32))
+    if not tris_parts:
+        return None
+    return (
+        np.asarray(verts, dtype=np.float32),
+        np.asarray(uvs, dtype=np.float32),
+        np.concatenate(tris_parts, axis=0),
+        np.concatenate(tmats_parts, axis=0),
+        tuple(mats_list),
+        np.asarray(colors, dtype=np.uint8),
+    )
+
+
+def _concat_with_mats(a, b):
+    """Concatenate two `(verts, uvs, tris, tri_mats, mats, colors)` meshes, unioning material lists."""
+    off = len(a[0])
+    mats = list(a[4])
+    b_mats = list(b[4])
+    remap = []
+    for m in b_mats:
+        if m not in mats:
+            mats.append(m)
+        remap.append(mats.index(m))
+    remap_arr = np.asarray(remap, dtype=np.int32)
+    return (
+        np.concatenate([a[0], b[0]], axis=0),
+        np.concatenate([a[1], b[1]], axis=0),
+        np.concatenate([a[2], b[2] + off], axis=0),
+        np.concatenate([a[3], remap_arr[np.asarray(b[3], dtype=np.int32)]], axis=0),
+        tuple(mats),
+        np.concatenate([a[5], b[5]], axis=0),
+    )
+
+
+def _append_cdae_mesh(parts, raw_mesh, max_verts, make_lod):
+    """Convert a cdae-format mesh and merge into `parts[0]` (under `max_verts`) or append as a new part."""
+    extra = _from_cdae_mesh(raw_mesh)
+    if extra is None:
+        return
+    first = parts[0]
+    if len(first[0]) + len(extra[0]) <= max_verts:
+        merged = _concat_with_mats(first[:6], extra)
+        parts[0] = merged + (first[6],) if len(first) > 6 else merged
+    else:
+        parts.append(extra + (None,) if make_lod else extra)
+
+
 @profile_step('Building mesh assembly')
 def build_parts(specs_and_ground, lite=False, max_verts=MAX_MESH_VERTS, with_lod=False, de_detail=None):
     """build() split into meshes of at most max_verts vertices each (whole buildings per mesh): a list, [] if empty.
@@ -3382,21 +3446,11 @@ def build_parts(specs_and_ground, lite=False, max_verts=MAX_MESH_VERTS, with_lod
         import rooftop_props
         rprops = rooftop_props.build_tile_rooftop_props(specs_and_ground)
         if rprops is not None:
-            first = parts[0]
-            if len(first[0]) + len(rprops[0]) <= max_verts:
-                merged = _concat([first[:6], rprops])
-                parts[0] = merged + (first[6],) if len(first) > 6 else merged
-            else:
-                parts.append(rprops + (None,) if make_lod else rprops)
+            _append_cdae_mesh(parts, rprops, max_verts, make_lod)
     if not lite and parts:
         brand_mesh = _build_global_brand_fascias(specs_and_ground)
         if brand_mesh is not None:
-            first = parts[0]
-            if len(first[0]) + len(brand_mesh[0]) <= max_verts:
-                merged = _concat([first[:6], brand_mesh])
-                parts[0] = merged + (first[6],) if len(first) > 6 else merged
-            else:
-                parts.append(brand_mesh + (None,) if make_lod else brand_mesh)
+            _append_cdae_mesh(parts, brand_mesh, max_verts, make_lod)
     return parts
 
 
