@@ -20,6 +20,7 @@ M.VALID_DESIGNS = { gmaps_card = true, round_minimap = true, ets_advisor = true 
 M.VALID_UNITS = { metric = true, imperial = true }
 M.VALID_THEMES = { auto = true, light = true, dark = true }
 M.VALID_STYLES = { standard = true, hybrid = true, terrain = true }
+M.VALID_CACHE_OVERLAYS = { off = true, world = true, elevation = true }
 M.MINIMAP_SIZE_MIN = 180
 M.MINIMAP_SIZE_MAX = 320
 M.MINIMAP_SIZE_DEFAULT = 236
@@ -42,9 +43,9 @@ M.CHIME_TURN_NEAR_M = 150.0
 M.CHIME_ARRIVE_M = 60.0
 
 -- Minimap canvas sampling caps (for 'round_minimap' design)
-M.MINI_ROUTE_M = 650.0
-M.MINI_ROUTE_BACK_M = 60.0
-M.MINI_ROUTE_MAX_PTS = 70
+M.MINI_ROUTE_M = 1800.0
+M.MINI_ROUTE_BACK_M = 120.0
+M.MINI_ROUTE_MAX_PTS = 180
 M.MINI_ROAD_RADIUS_M = 950.0
 M.MINI_ROAD_MAX_SEGS = 2500
 M.MINI_ROAD_REFRESH_M = 35.0
@@ -69,6 +70,7 @@ local state = {
   telemetryGrid = false,
   routeChevrons = true,
   autoZoom = true,
+  cacheOverlay = 'off',
   prefsLoaded = false,
 
   -- Cached route & maneuvers
@@ -729,6 +731,7 @@ function M.savePrefs(path)
     telemetryGrid = state.telemetryGrid,
     routeChevrons = state.routeChevrons,
     autoZoom = state.autoZoom,
+    cacheOverlay = state.cacheOverlay,
   }
   local ok, res = pcall(write, path or M.PREFS_FILE, out, true)
   return ok and res ~= false
@@ -762,6 +765,11 @@ function M.loadPrefs(path)
   if data.telemetryGrid ~= nil then state.telemetryGrid = data.telemetryGrid == true end
   if data.routeChevrons ~= nil then state.routeChevrons = data.routeChevrons == true end
   if data.autoZoom ~= nil then state.autoZoom = data.autoZoom == true end
+  if type(data.cacheOverlay) == 'string' and M.VALID_CACHE_OVERLAYS[data.cacheOverlay] then
+    state.cacheOverlay = data.cacheOverlay
+  else
+    state.cacheOverlay = 'off'
+  end
   -- Apply world marker preference to gps.lua if loaded
   local okG, gps = pcall(require, 'beamngEarth/gps')
   if okG and gps and gps.setWorldArrows then
@@ -787,6 +795,9 @@ function M.setDesign(design)
     return state.navDesign, false
   end
   state.navDesign = design
+  if design == 'round_minimap' and state.active and state.routeX and state.routeY and state.routeCum then
+    state.miniRoute = M.buildMiniRoute(state.routeX, state.routeY, state.routeCum, nil, state.playerX, state.playerY)
+  end
   M.savePrefs()
   return state.navDesign, true
 end
@@ -799,6 +810,9 @@ function M.cycleDesign()
   end
   local nextIdx = (curIdx % #M.DESIGNS) + 1
   state.navDesign = M.DESIGNS[nextIdx]
+  if state.navDesign == 'round_minimap' and state.active and state.routeX and state.routeY and state.routeCum then
+    state.miniRoute = M.buildMiniRoute(state.routeX, state.routeY, state.routeCum, nil, state.playerX, state.playerY)
+  end
   M.savePrefs()
   return state.navDesign, nextIdx
 end
@@ -853,6 +867,9 @@ function M.setMapPref(key, val)
   elseif key == 'mapStyle' then
     if type(val) ~= 'string' or not M.VALID_STYLES[val] then return state.mapStyle, false end
     state.mapStyle = val
+  elseif key == 'cacheOverlay' then
+    if type(val) ~= 'string' or not M.VALID_CACHE_OVERLAYS[val] then return state.cacheOverlay, false end
+    state.cacheOverlay = val
   elseif key == 'buildings3d' or key == 'poiPins' or key == 'speedCameras'
       or key == 'telemetryGrid' or key == 'routeChevrons' or key == 'autoZoom' then
     state[key] = val == true
@@ -900,26 +917,96 @@ end
 ------------------------------------------------------------------------------------------
 -- Minimap Canvas Data Builders (world-space ENU coordinates for 60-FPS smooth rendering)
 
-local function buildMiniRoute(xs, ys, cum, sNow)
-  if not xs or #xs < 2 then return nil end
-  local out = {}
+-- Pure: interpolate (x, y) at arc-length s along polyline (xs, ys, cum).
+local function sampleAtS(xs, ys, cum, s)
   local n = #xs
-  local sStart = math.max(0, sNow - M.MINI_ROUTE_BACK_M)
-  local sEnd = math.min(cum[n], sNow + M.MINI_ROUTE_M)
-  local step = math.max(10, (sEnd - sStart) / M.MINI_ROUTE_MAX_PTS)
-  local k = 1
-  while k < n - 1 and cum[k + 1] < sStart do k = k + 1 end
-  local s = sStart
-  while #out < M.MINI_ROUTE_MAX_PTS * 2 do
-    while k < n - 1 and cum[k + 1] < s do k = k + 1 end
-    local seg = cum[k + 1] - cum[k]
-    local f = seg > 0 and math.max(0, math.min(1, (s - cum[k]) / seg)) or 0
-    local rx = xs[k] + f * (xs[k + 1] - xs[k])
-    local ry = ys[k] + f * (ys[k + 1] - ys[k])
-    out[#out + 1] = math.floor(rx * 10 + 0.5) / 10
-    out[#out + 1] = math.floor(ry * 10 + 0.5) / 10
-    if s >= sEnd - 0.5 then break end
-    s = math.min(s + step, sEnd)
+  if s <= 0 then return xs[1], ys[1] end
+  if s >= cum[n] then return xs[n], ys[n] end
+  local lo, hi = 1, n - 1
+  while lo < hi do
+    local mid = math.floor((lo + hi) * 0.5)
+    if cum[mid + 1] < s then lo = mid + 1 else hi = mid end
+  end
+  local seg = cum[lo + 1] - cum[lo]
+  local f = seg > 1e-6 and math.max(0, math.min(1, (s - cum[lo]) / seg)) or 0
+  return xs[lo] + f * (xs[lo + 1] - xs[lo]), ys[lo] + f * (ys[lo + 1] - ys[lo])
+end
+
+-- Pure: project (px, py) onto polyline (xs, ys, cum) to find nearest arc-length s and squared distance.
+local function projectOntoRoute(xs, ys, cum, px, py)
+  local n = #xs
+  local bestS = 0
+  local bestD2 = math.huge
+  for i = 1, n - 1 do
+    local ax, ay = xs[i], ys[i]
+    local abx, aby = xs[i + 1] - ax, ys[i + 1] - ay
+    local l2 = abx * abx + aby * aby
+    local t = l2 > 1e-6 and math.max(0, math.min(1, ((px - ax) * abx + (py - ay) * aby) / l2)) or 0
+    local qx, qy = ax + t * abx - px, ay + t * aby - py
+    local d2 = qx * qx + qy * qy
+    if d2 < bestD2 then
+      bestD2 = d2
+      bestS = cum[i] + t * (cum[i + 1] - cum[i])
+    end
+  end
+  return bestS, bestD2
+end
+
+-- Pure: build world-space minimap route polyline covering [centerS - MINI_ROUTE_BACK_M, centerS + MINI_ROUTE_M].
+-- Preserves original route vertices (no corner-cutting), centers around the vehicle's actual nearest route point
+-- if progressS is stale/zero, and guarantees the exact sEnd endpoint (or destination) is always included.
+function M.buildMiniRoute(xs, ys, cum, sNow, px, py)
+  if type(xs) ~= 'table' or type(ys) ~= 'table' or type(cum) ~= 'table' or #xs < 2 then return nil end
+  local n = #xs
+  local totalM = cum[n] or 0
+  local centerS = tonumber(sNow) or 0
+  if isFinite(px) and isFinite(py) then
+    local projS, projD2 = projectOntoRoute(xs, ys, cum, px, py)
+    local sx, sy = sampleAtS(xs, ys, cum, centerS)
+    local curD2 = (sx - px) * (sx - px) + (sy - py) * (sy - py)
+    if sNow == nil or centerS <= 0 or curD2 > projD2 + 1225 then
+      centerS = projS
+    end
+  end
+  local sStart = math.max(0, centerS - M.MINI_ROUTE_BACK_M)
+  local sEnd = math.min(totalM, centerS + M.MINI_ROUTE_M)
+  if sEnd <= sStart + 0.1 then sEnd = totalM end
+
+  local ptsX, ptsY = {}, {}
+  local sx0, sy0 = sampleAtS(xs, ys, cum, sStart)
+  ptsX[1], ptsY[1] = sx0, sy0
+  for k = 1, n do
+    local ck = cum[k]
+    if ck > sStart + 0.5 and ck < sEnd - 0.5 then
+      local m = #ptsX
+      local dx, dy = xs[k] - ptsX[m], ys[k] - ptsY[m]
+      if dx * dx + dy * dy >= 0.25 then
+        ptsX[m + 1], ptsY[m + 1] = xs[k], ys[k]
+      end
+    end
+  end
+  local sx1, sy1 = sampleAtS(xs, ys, cum, sEnd)
+  local last = #ptsX
+  if (sx1 - ptsX[last]) ^ 2 + (sy1 - ptsY[last]) ^ 2 >= 0.04 or last < 2 then
+    ptsX[last + 1], ptsY[last + 1] = sx1, sy1
+  end
+
+  local count = #ptsX
+  local maxPts = M.MINI_ROUTE_MAX_PTS
+  local out = {}
+  if count <= maxPts then
+    for i = 1, count do
+      out[#out + 1] = math.floor(ptsX[i] * 10 + 0.5) / 10
+      out[#out + 1] = math.floor(ptsY[i] * 10 + 0.5) / 10
+    end
+  else
+    -- Evenly decimate interior vertices while always preserving exact start (1) and exact end (count)
+    local stride = (count - 1) / (maxPts - 1)
+    for i = 0, maxPts - 1 do
+      local idx = (i == maxPts - 1) and count or math.max(1, math.min(count, math.floor(1 + i * stride + 0.5)))
+      out[#out + 1] = math.floor(ptsX[idx] * 10 + 0.5) / 10
+      out[#out + 1] = math.floor(ptsY[idx] * 10 + 0.5) / 10
+    end
   end
   return out
 end
@@ -1403,7 +1490,7 @@ function M.update(dtReal, anchor, player, clock)
     end
 
     if state.navDesign == 'round_minimap' then
-      state.miniRoute = buildMiniRoute(enu.x, enu.y, enu.cum, sNow)
+      state.miniRoute = M.buildMiniRoute(enu.x, enu.y, enu.cum, sNow, px, py)
       M.pushRoads(px, py, false)
     else
       state.miniRoute = nil
@@ -1484,7 +1571,7 @@ function M.update(dtReal, anchor, player, clock)
         end
       end
       if state.navDesign == 'round_minimap' then
-        state.miniRoute = buildMiniRoute(state.routeX, state.routeY, state.routeCum, sNow)
+        state.miniRoute = M.buildMiniRoute(state.routeX, state.routeY, state.routeCum, sNow, px, py)
         M.pushRoads(px, py, false)
       end
       return
@@ -1523,6 +1610,7 @@ function M.hudPayload()
     telemetryGrid = state.telemetryGrid,
     routeChevrons = state.routeChevrons,
     autoZoom = state.autoZoom,
+    cacheOverlay = state.cacheOverlay,
     isNight = resolveIsNight(),
     maneuver = state.maneuver,
     streetName = state.streetName,
@@ -1597,6 +1685,7 @@ function M._resetForTest()
   state.telemetryGrid = false
   state.routeChevrons = true
   state.autoZoom = true
+  state.cacheOverlay = 'off'
   state.prefsLoaded = true
   state.chimeSeq = 0
   state.chimeKind = nil

@@ -86,6 +86,11 @@ export function setMapPref(key, val) {
   runAction(`beamngEarth_settings and beamngEarth_settings.uiNavSetMapPref and beamngEarth_settings.uiNavSetMapPref(${JSON.stringify(String(key || ""))}, ${lit}) or nil`)
 }
 
+export function setCacheOverlay(mode) {
+  const clean = (mode === "world" || mode === "elevation") ? mode : "off"
+  setMapPref("cacheOverlay", clean)
+}
+
 export function resetTrip(which) {
   const w = which === "b" ? "b" : (which === "all" ? "all" : "a")
   runAction(`beamngEarth_turnByTurn and beamngEarth_turnByTurn.resetTrip and beamngEarth_turnByTurn.resetTrip(${JSON.stringify(w)}) or nil`)

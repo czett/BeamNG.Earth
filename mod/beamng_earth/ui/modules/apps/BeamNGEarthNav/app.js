@@ -1,19 +1,14 @@
 // BeamNG.Earth Turn-by-Turn Navigation & Multi-Design HUD App (turnByTurn.lua + hudapps.lua).
+// Unified "BeamNG Dev × Apple" frosted-glass system synced with EarthMap.vue (Light / Dark / Auto).
 // Pure vector <svg> 60-FPS round_minimap + gmaps_card + ets_advisor.
-// Zero box-shadow/text-shadow/filter (crisp CEF rendering, zero dark halo), always visible, zero clipping.
 angular.module('beamng.apps')
 .directive('beamngEarthNav', [function () {
-  var FONT = 'font-family:"Overpass",var(--fnt-defs,sans-serif);'
-  var NUM = 'font-variant-numeric:tabular-nums;'
-  var CARD_BG = 'rgba(var(--bng-off-black-rgb,26,26,26),0.86)'
-  var CTRL_BTN = 'background:rgba(15,18,22,0.82);color:var(--bng-off-white,#f4f6f8);' +
-    'border:1px solid rgba(255,255,255,0.22);border-radius:var(--bng-corners-1,4px);' +
-    'padding:2px 6px;font-size:10px;font-weight:700;cursor:pointer;line-height:1.15;' +
-    'display:inline-flex;align-items:center;justify-content:center;gap:3px;' + FONT + NUM
+  var FONT = 'font-family:"Overpass",-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",var(--fnt-defs,sans-serif);'
+  var NUM = 'font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1;'
 
   function svgPaths (varName, size) {
     return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" ' +
-      'stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" ' +
+      'stroke="currentColor" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round" ' +
       'style="display:block;flex-shrink:0;" ng-switch="' + varName + '">' +
       '<g ng-switch-when="turn_left"><path d="M16 20V11a3 3 0 0 0-3-3H6"/><polyline points="10 4 6 8 10 12"/></g>' +
       '<g ng-switch-when="turn_right"><path d="M8 20V11a3 3 0 0 1 3-3h7"/><polyline points="14 4 18 8 14 12"/></g>' +
@@ -65,15 +60,16 @@ angular.module('beamng.apps')
   var TSR_BADGE =
     '<span ng-if="tsrLabel" ng-class="{\'is-overspeed\': overspeed}" class="bng-tsr-badge" ' +
       'style="display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 5px;' +
-      'border-radius:var(--bng-corners-1,4px);background:#ffffff;border:3px solid #d92d20;color:#111827;' +
+      'border-radius:7px;background:#ffffff;border:2.5px solid #d92d20;color:#111827;' +
       'font-size:10px;font-weight:800;line-height:1;white-space:nowrap;' + NUM + '">{{ tsrLabel }}</span>'
 
+  // Compact integrated chrome controls (view-mode badge + mute toggle) tucked cleanly into card headers
   var CTRL_BAR =
-    '<div class="bng-nav-ctrls" style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">' +
-      '<button type="button" ng-click="cycleDesign($event)" title="Switch navigation HUD design (Maps / Minimap / Advisor)" style="' + CTRL_BTN + '">' +
+    '<div class="bng-nav-ctrls">' +
+      '<button type="button" class="bng-nav-ctrl-btn" ng-click="cycleDesign($event)" title="Switch navigation HUD design (Maps / Minimap / Advisor)">' +
         '<span>{{ designBadge }}</span>' +
       '</button>' +
-      '<button type="button" ng-click="toggleChime($event)" title="{{ nav.chimeEnabled ? \'Mute turn chimes\' : \'Enable turn chimes\' }}" style="' + CTRL_BTN + '">' +
+      '<button type="button" class="bng-nav-ctrl-btn bng-nav-ctrl-icon" ng-class="{\'is-muted\': !nav.chimeEnabled}" ng-click="toggleChime($event)" title="{{ nav.chimeEnabled ? \'Mute turn chimes\' : \'Enable turn chimes\' }}">' +
         '<svg ng-if="nav.chimeEnabled" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
           '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>' +
         '</svg>' +
@@ -83,85 +79,109 @@ angular.module('beamng.apps')
       '</button>' +
     '</div>'
 
+  var STYLE_BLOCK =
+    '<style>' +
+      '@keyframes bngTsrPulse{0%{opacity:1}50%{opacity:0.4}100%{opacity:1}}' +
+      '.bng-tsr-badge.is-overspeed{animation:bngTsrPulse 0.8s ease-in-out infinite;}' +
+      '.bng-nav-root{--nav-accent:#FF6600;--nav-blue:#1A73E8;--nav-exit:#005AA9;--nav-radius:13px;--nav-pill-radius:12px;--nav-blur:blur(18px) saturate(165%);width:100%;height:100%;background:transparent;overflow:visible;' + FONT + '}' +
+      '.bng-nav-root.bng-nav-dark{--nav-glass:rgba(18,22,30,0.82);--nav-glass-strong:rgba(15,19,26,0.92);--nav-border:rgba(255,255,255,0.13);--nav-shadow:0 10px 28px rgba(0,0,0,0.42);--nav-ink:#f1f5f9;--nav-ink-muted:#94a3b8;--nav-sub:rgba(255,255,255,0.08);--nav-sub-hover:rgba(255,255,255,0.15);--nav-divider:rgba(255,255,255,0.10);--nav-bezel:rgba(18,22,30,0.74);--nav-prog-track:rgba(255,255,255,0.12);}' +
+      '.bng-nav-root.bng-nav-light{--nav-glass:rgba(255,255,255,0.84);--nav-glass-strong:rgba(255,255,255,0.94);--nav-border:rgba(15,23,42,0.12);--nav-shadow:0 10px 28px rgba(15,23,42,0.15);--nav-ink:#0f172a;--nav-ink-muted:#475569;--nav-sub:rgba(15,23,42,0.06);--nav-sub-hover:rgba(15,23,42,0.12);--nav-divider:rgba(15,23,42,0.10);--nav-bezel:rgba(255,255,255,0.80);--nav-prog-track:rgba(15,23,42,0.10);}' +
+      '.bng-nav-glass{background:var(--nav-glass);backdrop-filter:var(--nav-blur);-webkit-backdrop-filter:var(--nav-blur);border:1px solid var(--nav-border);border-radius:var(--nav-radius);box-shadow:var(--nav-shadow);color:var(--nav-ink);overflow:hidden;box-sizing:border-box;}' +
+      '.bng-nav-pill{background:var(--nav-glass-strong);backdrop-filter:var(--nav-blur);-webkit-backdrop-filter:var(--nav-blur);border:1px solid var(--nav-border);border-radius:var(--nav-pill-radius);box-shadow:0 4px 14px rgba(0,0,0,0.24);color:var(--nav-ink);box-sizing:border-box;}' +
+      '.bng-nav-bezel{background:var(--nav-bezel);backdrop-filter:var(--nav-blur);-webkit-backdrop-filter:var(--nav-blur);border:1px solid var(--nav-border);border-radius:50%;box-shadow:var(--nav-shadow);padding:4px;box-sizing:border-box;}' +
+      '.bng-nav-ctrls{display:inline-flex;align-items:center;gap:4px;flex-shrink:0;}' +
+      '.bng-nav-ctrl-btn{height:22px;padding:0 6px;border-radius:7px;background:var(--nav-sub);color:var(--nav-ink);border:1px solid var(--nav-border);font-size:10px;font-weight:700;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:3px;transition:background 0.14s ease;' + FONT + NUM + '}' +
+      '.bng-nav-ctrl-btn:hover{background:var(--nav-sub-hover);}' +
+      '.bng-nav-ctrl-icon{width:22px;padding:0;}' +
+      '.bng-nav-ctrl-btn.is-muted{color:var(--nav-ink-muted);}' +
+      '.bng-nav-icon-chip{display:flex;align-items:center;justify-content:center;flex-shrink:0;color:#ffffff;border-radius:10px;background:linear-gradient(135deg,#1A73E8,#0F56B8);box-shadow:0 2px 8px rgba(26,115,232,0.34);}' +
+      '.bng-nav-icon-chip.is-exit{background:linear-gradient(135deg,#005AA9,#003F7A);box-shadow:0 2px 8px rgba(0,90,169,0.38);}' +
+      '.bng-nav-exit-tag{font-size:9.5px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;padding:1px 5px;border-radius:5px;background:var(--nav-exit);color:#ffffff;line-height:1.3;}' +
+      '.bng-nav-prog{position:absolute;left:0;right:0;bottom:0;height:2.5px;background:var(--nav-prog-track);}' +
+      '.bng-nav-prog-fill{height:100%;background:var(--nav-accent);transition:width 0.18s ease-out;}' +
+      '.bng-nav-muted{color:var(--nav-ink-muted);}' +
+      '.bng-nav-accent{color:var(--nav-accent);}' +
+      '.bng-nav-sep{opacity:0.38;}' +
+      '.bng-nav-subrow{display:flex;align-items:center;gap:6px;padding:5px 12px;font-size:11px;font-weight:600;color:var(--nav-ink-muted);border-top:1px solid var(--nav-divider);background:var(--nav-sub);}' +
+      '.bng-nav-triprow{display:flex;align-items:center;gap:6px;padding:4px 12px;font-size:10.5px;color:var(--nav-ink-muted);border-top:1px solid var(--nav-divider);' + NUM + '}' +
+    '</style>'
+
   return {
     template:
-      '<div class="bngApp" style="width:100%;height:100%;background:transparent;overflow:visible;' + FONT + '">' +
-        '<style>@keyframes bngTsrPulse{0%{opacity:1}50%{opacity:0.4}100%{opacity:1}}.bng-tsr-badge.is-overspeed{animation:bngTsrPulse 0.8s ease-in-out infinite;}</style>' +
+      '<div class="bngApp bng-nav-root" ng-class="isLightTheme ? \'bng-nav-light\' : \'bng-nav-dark\'">' +
+        STYLE_BLOCK +
 
         // ============================================================
-        // DESIGN 1: gmaps_card (BeamNG Dev × Apple Turn Card — Theme-Aware, Crisp Hairline)
+        // DESIGN 1: gmaps_card (BeamNG Dev × Apple Frosted Turn Card)
         // ============================================================
         '<div ng-if="nav && nav.enabled && !hidden && nav.navDesign === \'gmaps_card\'" ' +
-          'ng-style="cardShellStyle" style="width:100%;border-radius:13px;overflow:hidden;">' +
+          'class="bng-nav-glass" style="width:100%;">' +
 
-          // ACTIVE ROUTE: High-contrast maneuver banner
-          '<div ng-if="nav.active" ng-style="bannerStyle" style="position:relative;padding:9px 11px 11px;color:#ffffff;">' +
+          // ACTIVE ROUTE: Frosted turn-by-turn header with integrated controls
+          '<div ng-if="nav.active" style="position:relative;padding:10px 12px 12px;">' +
             '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">' +
               '<div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">' +
-                '<div style="width:40px;height:40px;border-radius:var(--bng-corners-1,6px);background:rgba(0,0,0,0.22);display:flex;align-items:center;justify-content:center;flex-shrink:0;">' +
-                  svgPaths('nav.maneuver', 28) +
+                '<div class="bng-nav-icon-chip" ng-class="{\'is-exit\': nav.isHighwayExit}" style="width:40px;height:40px;">' +
+                  svgPaths('nav.maneuver', 25) +
                 '</div>' +
                 '<div style="min-width:0;flex:1;">' +
                   '<div style="display:flex;align-items:baseline;gap:6px;">' +
-                    '<span style="font-size:23px;font-weight:800;line-height:1.05;letter-spacing:-0.01em;' + NUM + '">{{ distText }}</span>' +
-                    '<span ng-if="nav.isHighwayExit" style="font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;padding:1px 5px;border-radius:3px;background:rgba(255,255,255,0.22);">EXIT</span>' +
-                    '<span ng-if="nav.exitNum && !nav.isHighwayExit" style="font-size:10px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;padding:1px 5px;border-radius:3px;background:rgba(255,255,255,0.22);">EXIT {{ nav.exitNum }}</span>' +
+                    '<span style="font-size:22px;font-weight:800;line-height:1.05;letter-spacing:-0.015em;' + NUM + '">{{ distText }}</span>' +
+                    '<span ng-if="nav.isHighwayExit" class="bng-nav-exit-tag">EXIT</span>' +
+                    '<span ng-if="nav.exitNum && !nav.isHighwayExit" class="bng-nav-exit-tag">EXIT {{ nav.exitNum }}</span>' +
                   '</div>' +
-                  '<div style="font-size:13.5px;font-weight:700;line-height:1.25;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ primaryTitle }}</div>' +
+                  '<div style="font-size:13px;font-weight:700;line-height:1.25;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ primaryTitle }}</div>' +
                 '</div>' +
               '</div>' +
               CTRL_BAR +
             '</div>' +
-            '<div style="position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(0,0,0,0.28);">' +
-              '<div ng-style="{width: progressPct + \'%\'}" style="height:100%;background:var(--bng-orange-b400,#ff6600);"></div>' +
-            '</div>' +
+            '<div class="bng-nav-prog"><div class="bng-nav-prog-fill" ng-style="{width: progressPct + \'%\'}"></div></div>' +
           '</div>' +
 
-          // ACTIVE ROUTE: Compact "Then:" sub-bar
-          '<div ng-if="nav.active && nav.nextManeuver" ng-style="subBannerStyle" ' +
-            'style="display:flex;align-items:center;gap:6px;padding:5px 11px;color:rgba(255,255,255,0.92);font-size:11.5px;font-weight:600;border-top:1px solid rgba(255,255,255,0.12);">' +
-            '<span style="opacity:0.78;text-transform:uppercase;font-size:10px;letter-spacing:0.05em;">Then</span>' +
-            svgPaths('nav.nextManeuver', 15) +
-            '<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ nav.nextStreetName || nextActionLabel }}</span>' +
+          // ACTIVE ROUTE: Compact "Then" sub-bar
+          '<div ng-if="nav.active && nav.nextManeuver" class="bng-nav-subrow">' +
+            '<span style="text-transform:uppercase;font-size:9.5px;font-weight:800;letter-spacing:0.06em;">Then</span>' +
+            svgPaths('nav.nextManeuver', 14) +
+            '<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--nav-ink);">{{ nav.nextStreetName || nextActionLabel }}</span>' +
           '</div>' +
 
-          // ACTIVE ROUTE: Spacious bottom trip footer with 36px crisp SVG speed sign
-          '<div ng-if="nav.active" ng-style="cardSurfaceStyle" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;font-size:12.5px;">' +
+          // ACTIVE ROUTE: Telemetry footer with 36px crisp SVG speed sign
+          '<div ng-if="nav.active" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;font-size:12.5px;border-top:1px solid var(--nav-divider);">' +
             '<div style="display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap;' + NUM + '">' +
-              '<span style="font-weight:800;color:var(--bng-orange-b400,#ff6600);">{{ etaText }}</span>' +
-              '<span style="opacity:0.4;">&middot;</span>' +
+              '<span class="bng-nav-accent" style="font-weight:800;">{{ etaText }}</span>' +
+              '<span class="bng-nav-sep">&middot;</span>' +
               '<span style="font-weight:700;">{{ remText }}</span>' +
-              '<span style="opacity:0.4;">&middot;</span>' +
-              '<span style="color:var(--bng-cool-gray-300,#b4b8c2);">{{ arrivalClock }}</span>' +
+              '<span class="bng-nav-sep">&middot;</span>' +
+              '<span class="bng-nav-muted">{{ arrivalClock }}</span>' +
             '</div>' +
             '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' + TSR_BADGE + speedSignSvg(36) + '</div>' +
           '</div>' +
 
           // ACTIVE / IDLE: Trip A footer strip
-          '<div ng-if="tripDistText" style="display:flex;align-items:center;gap:6px;padding:3px 12px;background:rgba(0,0,0,0.34);color:var(--bng-cool-gray-300,#b4b8c2);font-size:10.5px;border-top:1px solid rgba(255,255,255,0.08);' + NUM + '">' +
-            '<span style="font-weight:700;color:var(--bng-off-white,#f0f0f0);">Trip A {{ tripDistText }}</span>' +
-            '<span style="opacity:0.4;">&middot;</span>' +
+          '<div ng-if="tripDistText" class="bng-nav-triprow">' +
+            '<span style="font-weight:700;color:var(--nav-ink);">Trip A {{ tripDistText }}</span>' +
+            '<span class="bng-nav-sep">&middot;</span>' +
             '<span>{{ tripAvg }}</span>' +
-            '<span ng-if="rangeText" style="opacity:0.4;">&middot;</span>' +
+            '<span ng-if="rangeText" class="bng-nav-sep">&middot;</span>' +
             '<span ng-if="rangeText">{{ rangeText }}</span>' +
-            '<span ng-if="cameraAlertText" style="margin-left:auto;color:var(--bng-orange-b400,#ff6600);font-weight:700;">{{ cameraAlertText }}</span>' +
+            '<span ng-if="cameraAlertText" class="bng-nav-accent" style="margin-left:auto;font-weight:700;">{{ cameraAlertText }}</span>' +
           '</div>' +
 
-          // IDLE CRUISE STATE (Always visible)
-          '<div ng-if="!nav.active" ng-style="cardSurfaceStyle" style="padding:10px 12px;">' +
-            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px;">' +
+          // IDLE CRUISE STATE
+          '<div ng-if="!nav.active" style="padding:10px 12px;">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">' +
               '<div style="display:flex;align-items:center;gap:6px;' + NUM + '">' +
-                '<span style="color:var(--bng-orange-b400,#ff6600);font-size:11px;font-weight:800;letter-spacing:0.05em;">{{ cardinalText }}</span>' +
-                '<span style="font-size:11px;color:var(--bng-cool-gray-300,#b4b8c2);">{{ headingText }}</span>' +
-                '<span style="opacity:0.35;">|</span>' +
-                '<span style="font-size:11px;font-weight:700;color:var(--bng-cool-gray-200,#d4d8e0);">{{ speedText }}</span>' +
+                '<span class="bng-nav-accent" style="font-size:11px;font-weight:800;letter-spacing:0.05em;">{{ cardinalText }}</span>' +
+                '<span class="bng-nav-muted" style="font-size:11px;font-weight:600;">{{ headingText }}</span>' +
+                '<span class="bng-nav-sep">&middot;</span>' +
+                '<span style="font-size:11px;font-weight:700;">{{ speedText }}</span>' +
               '</div>' +
               CTRL_BAR +
             '</div>' +
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">' +
               '<div style="min-width:0;flex:1;">' +
                 '<div style="font-size:13.5px;font-weight:700;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cruiseTitle }}</div>' +
-                '<div style="font-size:11px;color:var(--bng-cool-gray-300,#b4b8c2);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cruiseSub }}</div>' +
+                '<div class="bng-nav-muted" style="font-size:11px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ cruiseSub }}</div>' +
               '</div>' +
               '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' + TSR_BADGE + speedSignSvg(36) + '</div>' +
             '</div>' +
@@ -169,110 +189,122 @@ angular.module('beamng.apps')
         '</div>' +
 
         // ============================================================
-        // DESIGN 2: round_minimap (Pure Vector <svg>, 1:1 Minimap Palette, ResizeObserver + minimapSize)
+        // DESIGN 2: round_minimap (Cohesive Frosted Turn Header + Glass Bezel Minimap + Frosted Telemetry Pill)
         // ============================================================
         '<div ng-if="nav && nav.enabled && !hidden && nav.navDesign === \'round_minimap\'" ' +
-          'style="display:flex;flex-direction:column;align-items:center;width:100%;margin:0 auto;overflow:visible;">' +
+          'style="display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;margin:0 auto;overflow:visible;">' +
 
-          // Compact top control strip (24px) — outside circle, always clickable
-          '<div ng-style="{width: headerWidth + \'px\'}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">' +
-            '<div style="padding:2px 7px;border-radius:var(--bng-corners-1,4px);background:rgba(8,10,14,0.76);border:1px solid rgba(255,255,255,0.12);color:#e4e8ef;font-size:10px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;' + NUM + '">' +
-              '{{ nav.active ? (nav.isHighwayExit ? "AUTOBAHN EXIT" : "NAVIGATION") : (cardinalText + " " + headingText + " · " + speedText) }}' +
-            '</div>' +
-            CTRL_BAR +
-          '</div>' +
-
-          // Docked compact turn-by-turn banner (52px, only when active)
-          '<div ng-if="nav.active" ng-style="dockBannerStyle" ' +
-            'style="position:relative;border-radius:var(--bng-corners-2,7px);padding:5px 9px 7px;color:#ffffff;border:1px solid rgba(255,255,255,0.16);margin-bottom:5px;overflow:hidden;box-sizing:border-box;">' +
-            '<div style="display:flex;align-items:center;gap:8px;">' +
-              svgPaths('nav.maneuver', 22) +
-              '<div style="min-width:0;flex:1;">' +
-                '<div style="display:flex;align-items:baseline;justify-content:space-between;gap:5px;">' +
-                  '<span style="font-size:15.5px;font-weight:800;line-height:1.05;' + NUM + '">{{ distText }}</span>' +
-                  '<span style="font-size:10px;font-weight:700;opacity:0.9;' + NUM + '">{{ etaText }}</span>' +
+          // Unified Frosted-Glass Turn-by-Turn Header Card (replaces disjointed floating strip + flat green box)
+          '<div class="bng-nav-glass" ng-style="{width: headerWidth + \'px\'}" style="position:relative;">' +
+            // Active Route Header
+            '<div ng-if="nav.active" style="padding:8px 10px 10px;">' +
+              '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:7px;">' +
+                '<div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">' +
+                  '<div class="bng-nav-icon-chip" ng-class="{\'is-exit\': nav.isHighwayExit}" style="width:32px;height:32px;border-radius:9px;">' +
+                    svgPaths('nav.maneuver', 20) +
+                  '</div>' +
+                  '<div style="min-width:0;flex:1;">' +
+                    '<div style="display:flex;align-items:baseline;gap:5px;">' +
+                      '<span style="font-size:16.5px;font-weight:800;line-height:1.05;letter-spacing:-0.01em;' + NUM + '">{{ distText }}</span>' +
+                      '<span ng-if="nav.isHighwayExit" class="bng-nav-exit-tag">EXIT</span>' +
+                      '<span ng-if="nav.exitNum && !nav.isHighwayExit" class="bng-nav-exit-tag">EXIT {{ nav.exitNum }}</span>' +
+                    '</div>' +
+                    '<div style="font-size:11.5px;font-weight:700;line-height:1.22;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ primaryTitle }}</div>' +
+                  '</div>' +
                 '</div>' +
-                '<div style="font-size:11.5px;font-weight:700;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;">{{ primaryTitle }}</div>' +
+                CTRL_BAR +
               '</div>' +
+              '<div class="bng-nav-prog"><div class="bng-nav-prog-fill" ng-style="{width: progressPct + \'%\'}"></div></div>' +
             '</div>' +
-            '<div style="position:absolute;left:0;right:0;bottom:0;height:2.5px;background:rgba(0,0,0,0.28);">' +
-              '<div ng-style="{width: progressPct + \'%\'}" style="height:100%;background:var(--bng-orange-b400,#ff6600);"></div>' +
+            // Idle Cruise Compact Header (same integrated chrome controls)
+            '<div ng-if="!nav.active" style="display:flex;align-items:center;justify-content:space-between;gap:7px;padding:6px 10px;">' +
+              '<div style="display:flex;align-items:center;gap:5px;min-width:0;flex:1;font-size:11px;' + NUM + '">' +
+                '<span class="bng-nav-accent" style="font-weight:800;letter-spacing:0.04em;">{{ cardinalText }}</span>' +
+                '<span class="bng-nav-muted" style="font-weight:600;">{{ headingText }}</span>' +
+                '<span class="bng-nav-sep">&middot;</span>' +
+                '<span style="font-weight:700;white-space:nowrap;">{{ speedText }}</span>' +
+              '</div>' +
+              CTRL_BAR +
             '</div>' +
           '</div>' +
 
-          // Pure Vector <svg> circular minimap (scales dynamically from 160px..360px, default 236px)
-          '<div ng-style="{width: mapDiameter + \'px\', height: mapDiameter + \'px\'}" ' +
-            'style="position:relative;overflow:visible;flex-shrink:0;">' +
-            '<svg class="bng-nav-minimap-svg" viewBox="0 0 200 200" ' +
-              'ng-attr-width="{{ mapDiameter }}" ng-attr-height="{{ mapDiameter }}" ' +
-              'style="display:block;overflow:visible;">' +
-              '<defs>' +
-                '<clipPath id="bngNavCircleClip"><circle cx="100" cy="100" r="98.5"/></clipPath>' +
-              '</defs>' +
-              // Theme-aware frosted glass circle + subtle 1px hairline border (BeamNG Dev × Apple)
-              '<circle class="bng-nav-bg-circle" cx="100" cy="100" r="98.5" ng-attr-fill="{{ mmTheme.bg }}" ng-attr-stroke="{{ mmTheme.border }}" stroke-width="1.2"/>' +
-              // Clipped vector map group
-              '<g clip-path="url(#bngNavCircleClip)">' +
-                '<g class="bng-nav-world" transform="translate(100,108)">' +
-                  // Road casings by class (world-space paths, non-scaling-stroke)
-                  '<path class="bng-nav-rc3" fill="none" ng-attr-stroke="{{ mmTheme.rc3 }}" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
-                  '<path class="bng-nav-rc2" fill="none" ng-attr-stroke="{{ mmTheme.rc2 }}" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
-                  '<path class="bng-nav-rc1" fill="none" ng-attr-stroke="{{ mmTheme.rc1 }}" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
-                  '<path class="bng-nav-rc0" fill="none" ng-attr-stroke="{{ mmTheme.rc0 }}" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
-                  // Distinct Apple-Maps-style road hierarchy fills (Light & Dark synced)
-                  '<path class="bng-nav-rf3" fill="none" ng-attr-stroke="{{ mmTheme.rf3 }}" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
-                  '<path class="bng-nav-rf2" fill="none" ng-attr-stroke="{{ mmTheme.rf2 }}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
-                  '<path class="bng-nav-rf1" fill="none" ng-attr-stroke="{{ mmTheme.rf1 }}" stroke-width="4.0" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
-                  '<path class="bng-nav-rf0" fill="none" ng-attr-stroke="{{ mmTheme.rf0 }}" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
-                  // High-contrast Navigation Blue (#1A73E8) route over crisp casing + directional chevrons
-                  '<path class="bng-nav-route-bg" fill="none" ng-attr-stroke="{{ mmTheme.routeCasing }}" stroke-width="6.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
-                  '<path class="bng-nav-route-fg" fill="none" stroke="#1A73E8" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
-                  '<path class="bng-nav-route-chev" fill="none" stroke="rgba(255,255,255,0.92)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
+          // Circular Frosted-Glass Minimap Bezel + Pure Vector <svg>
+          '<div style="position:relative;overflow:visible;flex-shrink:0;" ng-style="{width: (mapDiameter + 8) + \'px\', height: (mapDiameter + 8) + \'px\'}">' +
+            '<div class="bng-nav-bezel" ng-style="{width: (mapDiameter + 8) + \'px\', height: (mapDiameter + 8) + \'px\'}">' +
+              '<svg class="bng-nav-minimap-svg" viewBox="0 0 200 200" ' +
+                'ng-attr-width="{{ mapDiameter }}" ng-attr-height="{{ mapDiameter }}" ' +
+                'style="display:block;overflow:visible;">' +
+                '<defs>' +
+                  '<clipPath id="bngNavCircleClip"><circle cx="100" cy="100" r="98.5"/></clipPath>' +
+                '</defs>' +
+                // Theme-aware map disc + crisp 1px inner hairline
+                '<circle class="bng-nav-bg-circle" cx="100" cy="100" r="98.5" ng-attr-fill="{{ mmTheme.bg }}" ng-attr-stroke="{{ mmTheme.innerBorder }}" stroke-width="1"/>' +
+                // Clipped vector map group
+                '<g clip-path="url(#bngNavCircleClip)">' +
+                  '<g class="bng-nav-world" transform="translate(100,108)">' +
+                    // Road casings by class (world-space paths, non-scaling-stroke)
+                    '<path class="bng-nav-rc3" fill="none" ng-attr-stroke="{{ mmTheme.rc3 }}" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
+                    '<path class="bng-nav-rc2" fill="none" ng-attr-stroke="{{ mmTheme.rc2 }}" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
+                    '<path class="bng-nav-rc1" fill="none" ng-attr-stroke="{{ mmTheme.rc1 }}" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
+                    '<path class="bng-nav-rc0" fill="none" ng-attr-stroke="{{ mmTheme.rc0 }}" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
+                    // Distinct Apple-Maps-style road hierarchy fills (Light & Dark synced)
+                    '<path class="bng-nav-rf3" fill="none" ng-attr-stroke="{{ mmTheme.rf3 }}" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
+                    '<path class="bng-nav-rf2" fill="none" ng-attr-stroke="{{ mmTheme.rf2 }}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
+                    '<path class="bng-nav-rf1" fill="none" ng-attr-stroke="{{ mmTheme.rf1 }}" stroke-width="4.0" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
+                    '<path class="bng-nav-rf0" fill="none" ng-attr-stroke="{{ mmTheme.rf0 }}" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
+                    // Subtle dotted off-route connector from vehicle arrow to nearest route point
+                    '<path class="bng-nav-route-conn" fill="none" stroke="#1A73E8" stroke-width="2.6" stroke-dasharray="3.5 4.5" stroke-linecap="round" opacity="0.85" vector-effect="non-scaling-stroke" d=""/>' +
+                    // High-contrast Navigation Blue (#1A73E8) route over crisp casing + directional chevrons
+                    '<path class="bng-nav-route-bg" fill="none" ng-attr-stroke="{{ mmTheme.routeCasing }}" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
+                    '<path class="bng-nav-route-fg" fill="none" stroke="#1A73E8" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
+                    '<path class="bng-nav-route-chev" fill="none" stroke="rgba(255,255,255,0.94)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" d=""/>' +
+                  '</g>' +
+                  // Sleek BeamNG Signal Orange player chevron (rotated by vehHeading - camHeading)
+                  '<g class="bng-nav-arrow" transform="translate(100,108) rotate(0)">' +
+                    '<path d="M 0,-11 Q 2.4,-5.2 7.8,6.2 Q 8.4,8.2 6.3,7.3 Q 1.7,4.6 0,4.4 Q -1.7,4.6 -6.3,7.3 Q -8.4,8.2 -7.8,6.2 Q -2.4,-5.2 0,-11 Z" ' +
+                      'fill="#FF6600" stroke="#ffffff" stroke-width="2.1" stroke-linejoin="round"/>' +
+                  '</g>' +
+                  // Theme-aware frosted North compass badge on inner rim
+                  '<g class="bng-nav-north" transform="translate(100,14)">' +
+                    '<circle cx="0" cy="0" r="9" ng-attr-fill="{{ mmTheme.northBg }}" ng-attr-stroke="{{ mmTheme.innerBorder }}" stroke-width="1"/>' +
+                    '<text x="0" y="0.6" text-anchor="middle" dominant-baseline="central" fill="#FF6600" ' +
+                      'font-family="Overpass, sans-serif" font-size="10" font-weight="800">N</text>' +
+                  '</g>' +
                 '</g>' +
-                // Sleek rounded orange-with-white-border player chevron (rotated by vehHeading - camHeading)
-                '<g class="bng-nav-arrow" transform="translate(100,108) rotate(0)">' +
-                  '<path d="M 0,-11 Q 2.4,-5.2 7.8,6.2 Q 8.4,8.2 6.3,7.3 Q 1.7,4.6 0,4.4 Q -1.7,4.6 -6.3,7.3 Q -8.4,8.2 -7.8,6.2 Q -2.4,-5.2 0,-11 Z" ' +
-                    'fill="#ff6600" stroke="#ffffff" stroke-width="2.1" stroke-linejoin="round"/>' +
-                '</g>' +
-                // North compass marker on inner rim (moves with camera rotation)
-                '<g class="bng-nav-north" transform="translate(100,14)">' +
-                  '<circle cx="0" cy="0" r="8.5" fill="rgba(8,10,14,0.78)"/>' +
-                  '<text x="0" y="0.6" text-anchor="middle" dominant-baseline="central" fill="#ff6600" ' +
-                    'font-family="Overpass, sans-serif" font-size="10" font-weight="800">N</text>' +
-                '</g>' +
-              '</g>' +
-            '</svg>' +
+              '</svg>' +
+            '</div>' +
 
-            // Crisp vector 32px speed-limit badge tucked cleanly at bottom-left rim (never clipped)
+            // Integrated crisp vector 32px speed-limit badge tucked cleanly at bottom-left bezel
             '<div ng-if="limitBadgeText" style="position:absolute;bottom:6px;left:2px;z-index:4;">' +
               speedSignSvg(32) +
             '</div>' +
 
-            // Bottom distance / street pill overlapping lower rim inside bounding box (bottom: 4px)
+            // Refined frosted-glass ETA / distance pill matching EarthMap.vue floating pills
             '<div style="position:absolute;left:0;right:0;bottom:4px;display:flex;justify-content:center;pointer-events:none;z-index:4;">' +
-              '<div style="max-width:74%;padding:2px 9px;border-radius:10px;background:rgba(8,10,14,0.84);border:1px solid rgba(255,255,255,0.14);color:#f4f6f8;font-size:10.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' + NUM + '">' +
-                '{{ nav.active ? (remText + " · " + etaText) : cruiseTitle }}' +
+              '<div class="bng-nav-pill" style="max-width:76%;padding:3px 10px;font-size:10.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' + NUM + '">' +
+                '<span ng-if="nav.active"><span>{{ remText }}</span> <span class="bng-nav-sep">&middot;</span> <span class="bng-nav-accent" style="font-weight:800;">{{ etaText }}</span></span>' +
+                '<span ng-if="!nav.active">{{ cruiseTitle }}</span>' +
               '</div>' +
             '</div>' +
           '</div>' +
         '</div>' +
 
         // ============================================================
-        // DESIGN 3: ets_advisor (ETS2 / Truck Cockpit Route Advisor — Always Visible, Zero Shadow)
+        // DESIGN 3: ets_advisor (BeamNG Dev × Apple Cockpit Route Advisor)
         // ============================================================
         '<div ng-if="nav && nav.enabled && !hidden && nav.navDesign === \'ets_advisor\'" ' +
-          'style="width:100%;background:' + CARD_BG + ';color:var(--bng-off-white,#f0f0f0);border-radius:var(--bng-corners-1,4px);border:1px solid rgba(255,255,255,0.16);overflow:hidden;">' +
-          '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 9px;background:rgba(0,0,0,0.34);border-bottom:1px solid rgba(255,255,255,0.1);font-size:10.5px;">' +
+          'class="bng-nav-glass" style="width:100%;">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 10px;background:var(--nav-sub);border-bottom:1px solid var(--nav-divider);font-size:10.5px;">' +
             '<div style="display:flex;align-items:center;gap:5px;min-width:0;' + NUM + '">' +
-              '<span style="color:var(--bng-orange-b400,#ff6600);font-weight:800;letter-spacing:0.05em;">{{ cardinalText }}</span>' +
-              '<span style="color:var(--bng-cool-gray-300,#b4b8c2);">{{ headingText }}</span>' +
-              '<span style="opacity:0.35;">|</span>' +
-              '<span style="max-width:118px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--bng-cool-gray-200,#d4d8e0);">{{ cruiseTitle }}</span>' +
+              '<span class="bng-nav-accent" style="font-weight:800;letter-spacing:0.05em;">{{ cardinalText }}</span>' +
+              '<span class="bng-nav-muted">{{ headingText }}</span>' +
+              '<span class="bng-nav-sep">&middot;</span>' +
+              '<span style="max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;">{{ cruiseTitle }}</span>' +
             '</div>' +
             CTRL_BAR +
           '</div>' +
 
-          '<div style="display:flex;align-items:center;gap:9px;padding:8px 10px;">' +
+          '<div style="display:flex;align-items:center;gap:10px;padding:9px 11px;">' +
             '<svg width="36" height="36" viewBox="0 0 36 36" style="display:block;flex-shrink:0;">' +
               '<circle cx="18" cy="18" r="16" ng-attr-fill="{{ limitSvgFill }}" ng-attr-stroke="{{ limitSvgStroke }}" stroke-width="3.2"/>' +
               '<text x="18" y="18.6" text-anchor="middle" dominant-baseline="central" ng-attr-fill="{{ limitSvgText }}" ' +
@@ -281,34 +313,35 @@ angular.module('beamng.apps')
             TSR_BADGE +
 
             '<div style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;">' +
-              '<div ng-if="nav.active" ng-style="bannerStyle" style="width:34px;height:34px;border-radius:var(--bng-corners-1,4px);display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0;">' +
-                svgPaths('nav.maneuver', 22) +
+              '<div ng-if="nav.active" class="bng-nav-icon-chip" ng-class="{\'is-exit\': nav.isHighwayExit}" style="width:34px;height:34px;border-radius:9px;">' +
+                svgPaths('nav.maneuver', 21) +
               '</div>' +
               '<div style="min-width:0;flex:1;">' +
                 '<div ng-if="nav.active" style="display:flex;align-items:baseline;gap:5px;">' +
                   '<span style="font-size:17px;font-weight:800;line-height:1.05;' + NUM + '">{{ distText }}</span>' +
-                  '<span ng-if="nav.isHighwayExit" style="font-size:9px;font-weight:800;padding:1px 4px;border-radius:2px;background:#0b4f8c;color:#fff;letter-spacing:0.05em;">EXIT</span>' +
+                  '<span ng-if="nav.isHighwayExit" class="bng-nav-exit-tag">EXIT</span>' +
                 '</div>' +
-                '<div ng-if="!nav.active" style="font-size:11px;font-weight:700;color:var(--bng-cool-gray-300,#b4b8c2);">Cruise · Free Drive</div>' +
-                '<div style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#f4f6f8;">{{ nav.active ? primaryTitle : cruiseSub }}</div>' +
-                '<div ng-if="nav.active" style="height:2.5px;background:rgba(255,255,255,0.14);border-radius:2px;margin-top:4px;overflow:hidden;">' +
-                  '<div ng-style="{width: progressPct + \'%\'}" style="height:100%;background:var(--bng-orange-b400,#ff6600);"></div>' +
+                '<div ng-if="!nav.active" class="bng-nav-muted" style="font-size:11px;font-weight:700;">Cruise &middot; Free Drive</div>' +
+                '<div style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ nav.active ? primaryTitle : cruiseSub }}</div>' +
+                '<div ng-if="nav.active" style="height:2.5px;background:var(--nav-prog-track);border-radius:2px;margin-top:4px;overflow:hidden;">' +
+                  '<div ng-style="{width: progressPct + \'%\'}" style="height:100%;background:var(--nav-accent);"></div>' +
                 '</div>' +
               '</div>' +
             '</div>' +
 
-            '<div style="text-align:right;flex-shrink:0;padding-left:8px;border-left:1px solid rgba(255,255,255,0.12);' + NUM + '">' +
-              '<div style="font-size:13px;font-weight:800;color:var(--bng-orange-b400,#ff6600);">{{ nav.active ? etaText : speedText }}</div>' +
-              '<div style="font-size:10.5px;font-weight:600;color:var(--bng-cool-gray-300,#b4b8c2);">{{ nav.active ? remText : "CRUISE" }}</div>' +
+            '<div style="text-align:right;flex-shrink:0;padding-left:9px;border-left:1px solid var(--nav-divider);' + NUM + '">' +
+              '<div class="bng-nav-accent" style="font-size:13px;font-weight:800;">{{ nav.active ? etaText : speedText }}</div>' +
+              '<div class="bng-nav-muted" style="font-size:10.5px;font-weight:600;">{{ nav.active ? remText : "CRUISE" }}</div>' +
             '</div>' +
           '</div>' +
-          '<div ng-if="tripDistText || cameraAlertText" style="display:flex;align-items:center;gap:6px;padding:3px 10px;background:rgba(0,0,0,0.28);border-top:1px solid rgba(255,255,255,0.09);font-size:10.5px;color:var(--bng-cool-gray-300,#b4b8c2);' + NUM + '">' +
-            '<span ng-if="tripDistText" style="font-weight:700;color:var(--bng-off-white,#f0f0f0);">Trip A {{ tripDistText }}</span>' +
-            '<span ng-if="tripDistText" style="opacity:0.4;">&middot;</span>' +
+
+          '<div ng-if="tripDistText || cameraAlertText" class="bng-nav-triprow">' +
+            '<span ng-if="tripDistText" style="font-weight:700;color:var(--nav-ink);">Trip A {{ tripDistText }}</span>' +
+            '<span ng-if="tripDistText" class="bng-nav-sep">&middot;</span>' +
             '<span ng-if="tripAvg">{{ tripAvg }}</span>' +
-            '<span ng-if="rangeText" style="opacity:0.4;">&middot;</span>' +
+            '<span ng-if="rangeText" class="bng-nav-sep">&middot;</span>' +
             '<span ng-if="rangeText">{{ rangeText }}</span>' +
-            '<span ng-if="cameraAlertText" style="margin-left:auto;color:var(--bng-orange-b400,#ff6600);font-weight:700;">{{ cameraAlertText }}</span>' +
+            '<span ng-if="cameraAlertText" class="bng-nav-accent" style="margin-left:auto;font-weight:700;">{{ cameraAlertText }}</span>' +
           '</div>' +
         '</div>' +
 
@@ -318,6 +351,7 @@ angular.module('beamng.apps')
       'use strict'
       scope.nav = null
       scope.hidden = false
+      scope.isLightTheme = false
       scope.distText = '--'
       scope.remText = '--'
       scope.etaText = '--'
@@ -332,7 +366,7 @@ angular.module('beamng.apps')
       scope.headingText = '000°'
       scope.speedText = '0 km/h'
       scope.mapDiameter = 236
-      scope.headerWidth = 236
+      scope.headerWidth = 244
       scope.limitBadgeText = ''
       scope.limitSvgFill = '#262b33'
       scope.limitSvgStroke = '#48515e'
@@ -345,28 +379,26 @@ angular.module('beamng.apps')
       scope.tripInstant = ''
       scope.tripAvg = ''
       scope.rangeText = ''
-      scope.bannerStyle = { background: '#125c32' }
-      scope.dockBannerStyle = { background: '#125c32', width: '236px' }
-      scope.subBannerStyle = { background: '#0c3f22' }
+
       var MM_THEMES = {
         dark: {
-          bg: 'rgba(16,20,28,0.86)', border: 'rgba(255,255,255,0.14)',
+          bg: 'rgba(17,21,28,0.92)',
+          innerBorder: 'rgba(255,255,255,0.14)',
+          northBg: 'rgba(15,19,26,0.90)',
           rc0: 'rgba(6,8,12,0.88)', rc1: 'rgba(8,10,15,0.82)', rc2: 'rgba(8,10,15,0.75)', rc3: 'rgba(8,10,15,0.68)',
           rf0: '#f59e0b', rf1: '#e2e8f0', rf2: '#94a3b8', rf3: '#64748b',
-          routeCasing: '#ffffff',
-          cardBg: 'rgba(18,22,30,0.88)', cardInk: '#f1f5f9', cardBorder: '1px solid rgba(255,255,255,0.14)'
+          routeCasing: 'rgba(10,24,48,0.94)'
         },
         light: {
-          bg: 'rgba(244,247,251,0.92)', border: 'rgba(15,23,42,0.16)',
+          bg: 'rgba(232,238,244,0.94)',
+          innerBorder: 'rgba(15,23,42,0.14)',
+          northBg: 'rgba(255,255,255,0.94)',
           rc0: '#d97706', rc1: '#cbd5e1', rc2: '#cbd5e1', rc3: '#cbd5e1',
           rf0: '#fbbf24', rf1: '#ffffff', rf2: '#f8fafc', rf3: '#e2e8f0',
-          routeCasing: '#ffffff',
-          cardBg: 'rgba(255,255,255,0.92)', cardInk: '#0f172a', cardBorder: '1px solid rgba(15,23,42,0.14)'
+          routeCasing: '#ffffff'
         }
       }
       scope.mmTheme = MM_THEMES.dark
-      scope.cardShellStyle = { border: MM_THEMES.dark.cardBorder }
-      scope.cardSurfaceStyle = { background: MM_THEMES.dark.cardBg, color: MM_THEMES.dark.cardInk }
 
       var lastChimeSeq = -1
       var audioCtx = null
@@ -519,6 +551,7 @@ angular.module('beamng.apps')
             svg.querySelector('.bng-nav-rf2'),
             svg.querySelector('.bng-nav-rf3')
           ],
+          routeConn: svg.querySelector('.bng-nav-route-conn'),
           routeBg: svg.querySelector('.bng-nav-route-bg'),
           routeFg: svg.querySelector('.bng-nav-route-fg'),
           routeChev: svg.querySelector('.bng-nav-route-chev')
@@ -565,7 +598,7 @@ angular.module('beamng.apps')
         })
       }
 
-      // 60-FPS Pure Vector SVG update (exact camera-pan rotation, relative chevron, zero-lag route)
+      // 60-FPS Pure Vector SVG update (camera-pan rotation, relative chevron, full remaining route + off-route connector)
       function updateRoundMinimapSvg () {
         var nav = scope.nav
         if (!nav || !nav.enabled || scope.hidden || nav.navDesign !== 'round_minimap') return
@@ -601,21 +634,23 @@ angular.module('beamng.apps')
           refs.arrow.setAttribute('transform', 'translate(' + cx + ',' + cy + ') rotate(' + arrowDeg.toFixed(2) + ')')
         }
 
-        // North marker moves counter-clockwise around rim by -camRad (when facing East +90 deg, N is on LEFT)
+        // North marker moves counter-clockwise around rim by -camRad
         if (refs.north) {
           var nx = 100 - Math.sin(camRad) * 84
           var ny = 100 - Math.cos(camRad) * 84
           refs.north.setAttribute('transform', 'translate(' + nx.toFixed(2) + ',' + ny.toFixed(2) + ')')
         }
 
-        // Zero-lag route path: project (px, py) onto closest route segment and trim passed vertices
+        // Full remaining route polyline: project (px, py) onto nearest route segment with loop/overpass guard
         var rpts = nav.miniRoute
         if (refs.routeBg && refs.routeFg) {
           if (Array.isArray(rpts) && rpts.length >= 4) {
             var bestSeg = 0
             var bestDistSq = Infinity
+            var bestArcS = 0
             var projX = rpts[0]
             var projY = rpts[1]
+            var arcS = 0
             for (var s = 0; s < rpts.length - 2; s += 2) {
               var ax = rpts[s]
               var ay = rpts[s + 1]
@@ -624,36 +659,58 @@ angular.module('beamng.apps')
               var abx = bx - ax
               var aby = by - ay
               var l2 = abx * abx + aby * aby
+              var segLen = l2 > 1e-6 ? Math.sqrt(l2) : 0
               var t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / l2)) : 0
               var qx = ax + t * abx
               var qy = ay + t * aby
               var d2 = (qx - px) * (qx - px) + (qy - py) * (qy - py)
-              if (d2 < bestDistSq) {
+              var candArcS = arcS + t * segLen
+              // Guard against cloverleaf/overpass self-crossing jumps when already locked on-route
+              var farJump = bestDistSq <= 324 && (candArcS - bestArcS) > 250
+              if ((!farJump && d2 < bestDistSq) || (farJump && d2 < bestDistSq * 0.25)) {
                 bestDistSq = d2
                 bestSeg = s
+                bestArcS = candArcS
                 projX = qx
                 projY = qy
               }
+              arcS += segLen
             }
-            var startX = bestDistSq <= 196 ? px : projX
-            var startY = bestDistSq <= 196 ? py : projY
-            var segs = ['M' + startX.toFixed(2) + ',' + (-startY).toFixed(2)]
+
+            // Smooth snap on-route (<= 18m) or subtle dotted off-route connector (> 18m)
+            var segs = []
+            var connD = ''
+            var chevStartX = projX
+            var chevStartY = -projY
+            if (bestDistSq <= 16) {
+              segs.push('M' + px.toFixed(2) + ',' + (-py).toFixed(2))
+              chevStartX = px
+              chevStartY = -py
+            } else if (bestDistSq <= 324) {
+              segs.push('M' + px.toFixed(2) + ',' + (-py).toFixed(2))
+              segs.push('L' + projX.toFixed(2) + ',' + (-projY).toFixed(2))
+            } else {
+              segs.push('M' + projX.toFixed(2) + ',' + (-projY).toFixed(2))
+              connD = 'M' + px.toFixed(2) + ',' + (-py).toFixed(2) + 'L' + projX.toFixed(2) + ',' + (-projY).toFixed(2)
+            }
             for (var k = bestSeg + 2; k < rpts.length; k += 2) {
               segs.push('L' + rpts[k] + ',' + (-rpts[k + 1]))
             }
             var rd = segs.join('')
+            if (refs.routeConn) refs.routeConn.setAttribute('d', connD)
             refs.routeBg.setAttribute('d', rd)
             refs.routeFg.setAttribute('d', rd)
+
             if (refs.routeChev) {
               if (nav.routeChevrons === false) {
                 refs.routeChev.setAttribute('d', '')
               } else {
                 var chevSegs = []
                 var chevStep = Math.max(24, viewM * 0.16)
-                var chevSize = Math.max(3.5, viewM * 0.022)
+                var chevSize = Math.max(3.6, viewM * 0.022)
                 var acc = chevStep * 0.5
-                var prevX = startX, prevY = -startY
-                for (var ck = bestSeg + 2; ck < rpts.length && chevSegs.length < 18; ck += 2) {
+                var prevX = chevStartX, prevY = chevStartY
+                for (var ck = bestSeg + 2; ck < rpts.length && chevSegs.length < 28; ck += 2) {
                   var nx2 = rpts[ck], ny2 = -rpts[ck + 1]
                   var cdx = nx2 - prevX, cdy = ny2 - prevY
                   var clen = Math.sqrt(cdx * cdx + cdy * cdy)
@@ -661,7 +718,7 @@ angular.module('beamng.apps')
                     var ux = cdx / clen, uy = cdy / clen
                     var pxv = -uy, pyv = ux
                     var cd = acc
-                    while (cd <= clen && chevSegs.length < 18) {
+                    while (cd <= clen && chevSegs.length < 28) {
                       var mx = prevX + ux * cd, my = prevY + uy * cd
                       var tx = mx + ux * chevSize * 0.5, ty = my + uy * chevSize * 0.5
                       var lx = mx - ux * chevSize * 0.5 + pxv * chevSize * 0.65
@@ -679,6 +736,7 @@ angular.module('beamng.apps')
               }
             }
           } else {
+            if (refs.routeConn) refs.routeConn.setAttribute('d', '')
             refs.routeBg.setAttribute('d', '')
             refs.routeFg.setAttribute('d', '')
             if (refs.routeChev) refs.routeChev.setAttribute('d', '')
@@ -729,22 +787,18 @@ angular.module('beamng.apps')
       function recomputeMapSize () {
         var nav = scope.nav
         var pref = Math.max(180, Math.min(320, Math.round(Number(nav && nav.minimapSize) || 236)))
-        var overhead = (nav && nav.active) ? 86 : 30
+        var overhead = (nav && nav.active) ? 68 : 44
         var diam = pref
         if (boxW > 80 && boxH > 80) {
-          var avail = Math.floor(Math.min(boxW - 6, boxH - overhead))
+          var avail = Math.floor(Math.min(boxW - 14, boxH - overhead - 8))
           if (avail > pref + 12) {
-            // Dragged larger in UI Apps editor: scale smoothly up to 360px
             diam = Math.min(360, avail)
           } else if (avail < pref) {
-            // Container is smaller than preference: fit cleanly without clipping
             diam = Math.max(160, avail)
           }
         }
         scope.mapDiameter = Math.max(160, Math.min(360, diam))
-        scope.headerWidth = Math.max(216, Math.min(340, scope.mapDiameter))
-        var bg = (nav && nav.isHighwayExit) ? '#0b4f8c' : '#14532d'
-        scope.dockBannerStyle = { background: bg, width: scope.headerWidth + 'px' }
+        scope.headerWidth = Math.max(224, Math.min(348, scope.mapDiameter + 8))
       }
 
       function applyNav (nav) {
@@ -761,18 +815,9 @@ angular.module('beamng.apps')
         }
         prevDesign = design
 
-        if (nav.isHighwayExit) {
-          scope.bannerStyle = { background: '#0b5394' }
-          scope.subBannerStyle = { background: '#083b6b' }
-        } else {
-          scope.bannerStyle = { background: '#125c32' }
-          scope.subBannerStyle = { background: '#0c3f22' }
-        }
         var useLight = nav.mapTheme === 'light' || (nav.mapTheme === 'auto' && nav.isNight === false)
-        var themeObj = useLight ? MM_THEMES.light : MM_THEMES.dark
-        scope.mmTheme = themeObj
-        scope.cardShellStyle = { border: themeObj.cardBorder }
-        scope.cardSurfaceStyle = { background: themeObj.cardBg, color: themeObj.cardInk }
+        scope.isLightTheme = useLight
+        scope.mmTheme = useLight ? MM_THEMES.light : MM_THEMES.dark
         recomputeMapSize()
 
         scope.distText = formatDist(nav.distToTurnM, nav.units)
@@ -825,9 +870,9 @@ angular.module('beamng.apps')
           scope.limitSvgText = '#111827'
         } else {
           scope.limitBadgeText = ''
-          scope.limitSvgFill = '#262b33'
-          scope.limitSvgStroke = '#48515e'
-          scope.limitSvgText = '#9aa2b0'
+          scope.limitSvgFill = useLight ? '#e2e8f0' : '#262b33'
+          scope.limitSvgStroke = useLight ? '#94a3b8' : '#48515e'
+          scope.limitSvgText = useLight ? '#475569' : '#9aa2b0'
         }
 
         // TSR sign + overspeed, upcoming camera, trip A computer

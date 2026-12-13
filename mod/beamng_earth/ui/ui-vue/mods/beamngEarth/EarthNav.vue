@@ -166,17 +166,17 @@ const designOptions = [
   {
     value: "gmaps_card",
     label: "Maps Card",
-    desc: "High-contrast Google Maps / CarPlay turn banner with motorway exit callout, approach bar, 'Then' preview, and trip footer.",
+    desc: "Frosted-glass turn-by-turn card with navigation maneuver chip, Signal Orange approach bar, 'Then' preview, and telemetry footer.",
   },
   {
     value: "round_minimap",
     label: "Round Minimap",
-    desc: "Circular BeamNG.Earth road & route minimap topped with a docked compact turn-by-turn header.",
+    desc: "Frosted-glass turn header docked above a glass-bezel circular minimap with full route polyline, speed limit badge, and ETA pill.",
   },
   {
     value: "ets_advisor",
     label: "Route Advisor",
-    desc: "Wide dark translucent cockpit bar with compass strip, speed-limit sign badge, next turn/exit, and ETA telemetry.",
+    desc: "Wide frosted-glass cockpit bar with compass strip, speed-limit sign badge, next turn/exit chip, and ETA telemetry.",
   },
 ]
 
@@ -285,10 +285,13 @@ const rangeText = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 0.45em;
-  padding: 0.55em 0.65em;
-  border-radius: var(--bng-corners-1, 4px);
-  background: rgba(var(--bng-ter-blue-gray-900-rgb, 24, 28, 36), 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0.65em 0.75em;
+  border-radius: 12px;
+  background: rgba(18, 22, 30, 0.78);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
 }
 
 .nv-preview-top {
@@ -301,7 +304,7 @@ const rangeText = computed(() => {
 .nv-preview-label {
   font-weight: 700;
   font-size: 0.92em;
-  color: var(--bng-off-white, #f0f0f0);
+  color: var(--bng-off-white, #f1f5f9);
 }
 
 .nv-designs {
@@ -318,17 +321,21 @@ const rangeText = computed(() => {
 .nv-design-desc {
   font-size: 0.86em;
   line-height: 1.35;
-  color: var(--bng-cool-gray-300, #b4b8c2);
+  color: var(--bng-cool-gray-300, #94a3b8);
 }
 
 .nv-live {
   display: flex;
   flex-direction: column;
   gap: 0.25em;
-  padding: 0.55em 0.7em;
-  border-radius: var(--bng-corners-1, 4px);
-  background: rgba(20, 83, 45, 0.35);
+  padding: 0.6em 0.75em;
+  border-radius: 12px;
+  background: rgba(18, 22, 30, 0.82);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-left: 3px solid var(--bng-orange-b400, #ff6600);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.26);
 }
 
 .nv-live-head {

@@ -467,8 +467,62 @@ do
   T.check(st.telemetryGrid == true, 'persisted telemetryGrid restored')
   T.check(st.routeChevrons == false, 'persisted routeChevrons restored')
   T.check(st.autoZoom == false, 'persisted autoZoom restored')
+  T.check(st.cacheOverlay == 'off', 'cacheOverlay defaults strictly to off')
+
+  -- Cache overlay preference accepts off/world/elevation and rejects invalid/legacy values
+  local c1, cok1 = N.setMapPref('cacheOverlay', 'world')
+  T.check(cok1 == true and c1 == 'world', 'setMapPref accepts cacheOverlay=world')
+  local c2, cok2 = N.setMapPref('cacheOverlay', 'elevation')
+  T.check(cok2 == true and c2 == 'elevation', 'setMapPref accepts cacheOverlay=elevation')
+  local cBad, cokBad = N.setMapPref('cacheOverlay', true)
+  T.check(cokBad == false and cBad == 'elevation', 'setMapPref rejects legacy boolean cacheOverlay')
+  saved.cacheOverlay = true
+  N._resetForTest()
+  N.loadPrefs()
+  T.check(N.uiState().cacheOverlay == 'off', 'loadPrefs migrates legacy boolean cacheOverlay to off')
 
   _G.jsonWriteFile, _G.jsonReadFile, _G.FS = origWrite, origRead, origFs
+  N._resetForTest()
+end
+
+------------------------------------------------------------------------------------------
+-- 11. Full Minimap Route Polyline Coverage & Stale Progress Recovery (buildMiniRoute)
+------------------------------------------------------------------------------------------
+do
+  N._resetForTest()
+  -- 3 km route with sharp 90-degree corner at 800 m
+  local xs = { 0, 0, 0, 800, 1400, 2200 }
+  local ys = { 0, 400, 800, 800, 800, 800 }
+  local cum = { 0, 400, 800, 1600, 2200, 3000 }
+
+  -- Generous forward margin (>= 1800 m) preserves exact corner vertex (0, 800) and reaches sEnd (1800 m -> x=1000, y=800)
+  local r1 = N.buildMiniRoute(xs, ys, cum, 0, 0, 0)
+  T.check(type(r1) == 'table' and #r1 >= 6, 'buildMiniRoute returns non-empty world-space route')
+  local hasCorner = false
+  for i = 1, #r1, 2 do
+    if math.abs(r1[i] - 0) < 0.2 and math.abs(r1[i + 1] - 800) < 0.2 then hasCorner = true end
+  end
+  T.check(hasCorner, 'buildMiniRoute preserves exact sharp corner vertex without corner-cutting')
+  T.check(math.abs(r1[#r1 - 1] - 1000) < 1.0 and math.abs(r1[#r1] - 800) < 1.0,
+    'buildMiniRoute reaches full MINI_ROUTE_M forward margin (1800 m ahead)')
+
+  -- Stale progressS (0 m) while vehicle is actually at (1400, 800) -> projects vehicle & includes full remaining route to destination (2200, 800)
+  local r2 = N.buildMiniRoute(xs, ys, cum, 0, 1400, 800)
+  T.check(type(r2) == 'table' and #r2 >= 4, 'buildMiniRoute recovers from stale progressS=0')
+  T.check(math.abs(r2[#r2 - 1] - 2200) < 0.2 and math.abs(r2[#r2] - 800) < 0.2,
+    'buildMiniRoute includes exact destination endpoint when within forward window')
+
+  -- High-density polyline (> MINI_ROUTE_MAX_PTS) still reaches exact sEnd without premature truncation
+  local dxs, dys, dcum = {}, {}, { 0 }
+  for i = 0, 400 do
+    dxs[i + 1] = i * 5
+    dys[i + 1] = 0
+    if i > 0 then dcum[i + 1] = i * 5 end
+  end
+  local r3 = N.buildMiniRoute(dxs, dys, dcum, 0, 0, 0)
+  T.check(#r3 == N.MINI_ROUTE_MAX_PTS * 2, 'high-density route capped cleanly at MINI_ROUTE_MAX_PTS')
+  T.check(math.abs(r3[#r3 - 1] - N.MINI_ROUTE_M) < 0.5,
+    'decimated high-density route still reaches exact MINI_ROUTE_M endpoint')
   N._resetForTest()
 end
 
