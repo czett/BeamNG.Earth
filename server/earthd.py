@@ -3587,14 +3587,8 @@ class Server:
         if pool is not None:
             job = functools.partial(blockworker.retry_live, job)
         pool = pool or self.road_pool
-        if content and fast_lane and not st and revisitmod.ON and getattr(self, "cache_dir", None):
-            try:
-                if self.geo_prebuilt(gx, gy, fast_lane=False):
-                    fast_lane = False
-            except Exception:
-                pass
         if pool is self.road_pool:
-            if tier == 2 or (scenery_delta and tier is None):
+            if tier == 2 or scenery_delta:
                 submit_fn = getattr(pool, "submit_low", None) or pool.submit
             elif tier == 1:
                 submit_fn = getattr(pool, "submit_mid", None) or pool.submit

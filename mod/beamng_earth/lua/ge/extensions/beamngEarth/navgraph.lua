@@ -154,6 +154,8 @@ local cuts = {}         -- { x, y } of the applied graph's nodes that lost a roa
 local openCuts = {}     -- { x, y } of the applied graph's nodes that still have an open dead-end in `nodes`
 local director          -- forward-declared (initialized below with traffic director state)
 local playerForwardHalo -- forward-declared (defined after playerId)
+local protectedTraffic, aiTraffic = {}, {}
+local heldActive = nil
 
 -- Pure: point inside box {x0, y0, x1, y1} shrunk by m (no box: anywhere).
 function M.inside(b, x, y, m)
@@ -1179,6 +1181,9 @@ local function guard(b, all, lag)
     if localplayers.controlled(id, o, controlled) or (type(traffic) == 'table' and traffic.isAi == false) then
       stillSince[id], seenAt[id], lastTeleport[id] = nil, nil, nil
     else
+      if type(traffic) == 'table' and traffic.enableRespawn == false and not protectedTraffic[id] and heldActive == nil then
+        traffic.enableRespawn = true
+      end
       if o and o:getActive() then
         local p = o:getPosition()
         local u = o:getVelocity()
@@ -1353,7 +1358,7 @@ end
 -- Stock can keep a traffic car in its AI pool after somebody enters it. In particular, setActiveAmount(0) would
 -- deactivate that car, and reactivating it can invoke stock forceTeleport before our filtered scatter. Protect only
 -- the occupied AI cars, and return each to its original pool and respawn policy when its last local occupant leaves.
-local protectedTraffic, aiTraffic = {}, {}
+-- protectedTraffic, aiTraffic forward-declared near top of module
 local function trafficPool()
   local pools = rawget(_G, 'core_vehicleActivePooling')
   local pool = pools and pools.getPool and pools.getPool('autoTraffic')
@@ -3290,10 +3295,10 @@ function M.updateTrafficDirector(dtReal, player, box)
   if simTimeAuthority and simTimeAuthority.getPause and simTimeAuthority.getPause() then return false end
   local gt = gameplay_traffic
   if not gt or not gt.getState or gt.getState() ~= 'on' then return false end
-  if gt.setTrafficVars then
+  if gt.setTrafficVars and heldActive == nil then
     local tv = gt.getTrafficVars and gt.getTrafficVars()
-    if not tv or tv.enableRespawn ~= false then
-      pcall(gt.setTrafficVars, { enableRespawn = false })
+    if tv and tv.enableRespawn == false then
+      pcall(gt.setTrafficVars, { enableRespawn = true })
     end
   end
   local data = gt.getTrafficData and gt.getTrafficData()
@@ -3367,8 +3372,10 @@ function M.updateTrafficDirector(dtReal, player, box)
   for id, t in pairs(data) do
     if type(t) == 'table' and t.isAi ~= false then
       local o = getObjectByID and getObjectByID(id) or nil
+      if not protectedTraffic[id] and heldActive == nil and t.enableRespawn == false then
+        t.enableRespawn = true
+      end
       if o and o:getActive() and not localplayers.controlled(id, o, controlled) then
-        t.enableRespawn = false
         local p = o:getPosition()
         local u = o:getVelocity()
         local f = o:getDirectionVector()
@@ -3986,7 +3993,7 @@ local function setupTraffic(gt, c)
     { police = c.police, vehGroup = okG and group or nil })
   if not ok then log('W', 'beamngEarth', 'navgraph: setupTraffic: ' .. tostring(err)) end
   if gt.setTrafficVars then
-    pcall(gt.setTrafficVars, { enableRespawn = false })
+    pcall(gt.setTrafficVars, { enableRespawn = true })
   end
   return ok
 end
@@ -4002,6 +4009,9 @@ local function startTraffic(hasRoads)
   if gt and gt.getState() ~= 'on' then
     local ok = setupTraffic(gt, c)
     if not ok then return false end
+    -- If setupTraffic returned cleanly but gameplay_traffic stayed 'off' (e.g. autoParking was mid-spawn
+    -- or ideal amount resolved to 0), do not permanently lock started = true; retry on a later navgraph update.
+    if gt.getState and gt.getState() == 'off' then return false end
   end
   started = true
   return true
@@ -4028,7 +4038,7 @@ end
 
 -- The player teleported: the traffic cars go inactive (no physics: their old positions have no ground) and come
 -- back on the new place's graph once it is in.
-local heldActive = nil
+-- heldActive forward-declared near top of module
 
 -- Adaptive traffic amount (PR #728 / #773, ProxyFirewall202; docs/ADAPTIVE_TRAFFIC.md): with the setting on (M.ADAPTIVE,
 -- settings adaptiveTraffic; off by default), the stock traffic's active amount follows the graph's trafficProfile.target

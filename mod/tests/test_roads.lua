@@ -1884,6 +1884,28 @@ do
   end
   T.check(liveAfter == 0, 'streetlife and signboards TSStatics deleted on tile drop (no scene/VRAM leak)')
   T.check(#released == 1 and released[1] == '9:9_9', 'deEnhancer.release fires once signboards TSStatic is deleted')
+  -- Regression: routine dropTile must NOT immediately trigger be:reloadCollision() (no collision-reload freeze storms)
+  files['/t/col_drop.json'] = '{ h = "h_col_drop", chunks = {}, bldcol = { shape = "/t/bc.cdae", pos = { 0, 0, 0 } }, ' ..
+    'streetlife = { shape = "/t/sl2.cdae", pos = { 0, 0, 0 } } }'
+  roads.onTile({ anchorId = 9, key = '9_10', path = '/t/col_drop.json', n = 0 }, 9)
+  frames9(6)
+  local reloadsAfterCreate = S.reloads
+  roads.onDrop({ anchorId = 9, key = '9_10' })
+  -- Immediately after onDrop (before RELOAD_DELETES_S = 30s elapses), no synchronous reload storm occurs
+  frames9(2)
+  T.check(S.reloads == reloadsAfterCreate, 'dropTile does not trigger immediate be:reloadCollision() storm')
+  -- Regression: additive roads_scenery merge must not duplicate an already-live streetlife TSStatic
+  files['/t/sl_merge.json'] = '{ h = "h_sl_merge", chunks = {}, streetlife = { shape = "/t/sl_dup.cdae", pos = { 0, 0, 0 } } }'
+  files['/t/sl_merge2.json'] = '{ h = "h_sl_merge2", chunks = {}, streetlife = { shape = "/t/sl_dup.cdae", pos = { 0, 0, 0 } } }'
+  roads.onTile({ anchorId = 9, key = '9_11', path = '/t/sl_merge.json', n = 0 }, 9)
+  frames9(6)
+  roads.onScenery({ anchorId = 9, key = '9_11', path = '/t/sl_merge2.json', merge = true, n = 0 }, 9)
+  frames9(6)
+  local dupCount = 0
+  for _, o in pairs(S.objects) do
+    if o.fields and o.fields.shapeName == '/t/sl_dup.cdae' then dupCount = dupCount + 1 end
+  end
+  T.check(dupCount == 1, 'roads_scenery merge never spawns a duplicate streetlife TSStatic (count=' .. tostring(dupCount) .. ')')
   roads._deEnh = origDeEnh
   roads.reset()
 end

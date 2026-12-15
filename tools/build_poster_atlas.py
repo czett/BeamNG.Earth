@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Offline/build-time 2K BC7 + emissive commercial poster atlas generator.
+"""Offline/build-time BC7 + emissive commercial & civic poster atlas generator.
 
-Generates 16 realistic, multi-layered editorial 18/1 Plakatwand & City-Light
-advertising campaigns in a 4x4 grid (512x512 px per poster) featuring iconic
-German/European & international retail, telecom, mobility, and fuel brands:
+Generates 32 realistic, multi-layered editorial 18/1 Plakatwand & City-Light
+advertising, civic, cultural, and local-business campaigns in an 8x4 grid
+(4096x2048 px, 512x512 px per poster):
   - mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/bne_posters_b.dds
   - mod/beamng_earth/levels/beamng_earth/art/shapes/beamngEarth/bne_posters_e.dds
 
@@ -30,9 +30,12 @@ if str(SERVER_DIR) not in sys.path:
 import bc7  # noqa: E402
 
 OUT_DIR = ROOT / "mod" / "beamng_earth" / "levels" / "beamng_earth" / "art" / "shapes" / "beamngEarth"
-ATLAS_SIZE = 2048
-GRID = 4
-CELL = ATLAS_SIZE // GRID  # 512
+GRID_COLS = 8
+GRID_ROWS = 4
+CELL = 512
+ATLAS_W = GRID_COLS * CELL  # 4096
+ATLAS_H = GRID_ROWS * CELL  # 2048
+ATLAS_SIZE = ATLAS_W  # backwards-compat alias
 
 # Each entry:
 # (slot, brand, region, headline_1, headline_2, subline, badge_text, footer,
@@ -149,6 +152,118 @@ POSTERS = (
         "SHELL V-POWER SMARTDEAL", "V-POWER", "shell.de/vpower  ·  Jetzt tanken",
         (216, 24, 24), (42, 16, 20), (255, 212, 0), (255, 212, 0), (28, 16, 12), (255, 255, 255),
         "bold_slash", "car",
+    ),
+    (
+        16, "STADTTHEATER", "temperate_eu",
+        "NEUE SPIELZEIT", "AB OKTOBER.",
+        "SCHAUSPIEL · OPER · TANZ", "PREMIERE", "stadttheater.de  ·  Abendkasse ab 18 Uhr",
+        (96, 18, 38), (32, 14, 24), (236, 196, 118), (236, 196, 118), (28, 16, 18), (255, 255, 255),
+        "header_editorial", "home",
+    ),
+    (
+        17, "KUNSTMUSEUM", "global",
+        "LICHT &", "MODERNE.",
+        "SONDERAUSSTELLUNG IM HAUPTHAUS", "AUSSTELLUNG", "Di–So 10–18 Uhr  ·  Eintritt frei Fr",
+        (242, 238, 230), (222, 216, 206), (34, 68, 112), (34, 68, 112), (255, 255, 255), (24, 26, 32),
+        "header_editorial", "home",
+    ),
+    (
+        18, "PHILHARMONIE", "global",
+        "SYMPHONIE-", "KONZERT.",
+        "KLASSIK & FILMMUSIK LIVE", "SA 20 UHR", "Karten ab 19 €  ·  philharmonie.de",
+        (16, 26, 56), (34, 52, 98), (238, 194, 72), (238, 194, 72), (18, 22, 34), (255, 255, 255),
+        "diag_split", "signal5g",
+    ),
+    (
+        19, "STADTFEST", "temperate_eu",
+        "SOMMER IN", "DER CITY.",
+        "LIVE-MUSIK · STREETFOOD · MARKT", "EINTRITT FREI", "Fr–So Innenstadt  ·  Für die ganze Familie",
+        (18, 112, 118), (234, 152, 34), (255, 220, 82), (218, 56, 42), (255, 255, 255), (255, 255, 255),
+        "ribbon_band", "fresh",
+    ),
+    (
+        20, "DM DROGERIE", "temperate_eu",
+        "HIER BIN ICH", "MENSCH.",
+        "DAUERPREISE FÜR JEDEN TAG", "DAUERPREIS", "dm.de  ·  Über 2.100 Märkte",
+        (246, 244, 238), (228, 234, 244), (0, 56, 132), (224, 24, 46), (255, 255, 255), (18, 28, 52),
+        "header_editorial", "fresh",
+    ),
+    (
+        21, "ROSSMANN", "temperate_eu",
+        "MEIN", "DROGERIEMARKT.",
+        "APP-COUPONS & WOCHENDEALS", "-20 % APP", "rossmann.de  ·  Gültig bis Samstag",
+        (196, 18, 36), (244, 240, 236), (255, 212, 56), (196, 18, 36), (255, 255, 255), (255, 255, 255),
+        "diag_split", "discount",
+    ),
+    (
+        22, "BAUHAUS", "temperate_eu",
+        "WENN'S GUT", "WERDEN MUSS.",
+        "WERKZEUG · HOLZ · GARTEN", "PROFI-TIPP", "bauhaus.info  ·  Fachcentrum vor Ort",
+        (188, 16, 28), (32, 34, 38), (242, 242, 244), (255, 214, 36), (22, 22, 24), (255, 255, 255),
+        "corner_wedge", "diy",
+    ),
+    (
+        23, "DECATHLON", "global",
+        "READY TO", "PLAY.",
+        "OUTDOOR · LAUFEN · RADSPORT", "AB 19,99 €", "decathlon.de  ·  Sport für alle",
+        (0, 118, 206), (14, 52, 114), (112, 228, 255), (255, 255, 255), (0, 96, 178), (255, 255, 255),
+        "bold_slash", "car",
+    ),
+    (
+        24, "VOLKSBANK", "temperate_eu",
+        "MORGEN KANN", "KOMMEN.",
+        "PERSÖNLICHE BERATUNG VOR ORT", "FAIR & NAH", "vr.de  ·  Ihre Genossenschaftsbank",
+        (12, 56, 134), (0, 102, 178), (255, 118, 24), (255, 118, 24), (255, 255, 255), (255, 255, 255),
+        "diag_split", "card",
+    ),
+    (
+        25, "STADTWERKE", "temperate_eu",
+        "100 %", "ÖKOSTROM.",
+        "REGIONALER TARIF & WALLBOX", "REGIONAL", "stadtwerke.de  ·  Energie aus der Region",
+        (20, 98, 62), (38, 146, 94), (178, 244, 126), (255, 255, 255), (20, 92, 56), (255, 255, 255),
+        "diag_split", "ev_fuel",
+    ),
+    (
+        26, "BÄCKEREI", "temperate_eu",
+        "OFENFRISCH", "SEIT 1928.",
+        "HANDWERKSBROT · KAFFEE & KUCHEN", "AB 6 UHR", "Täglich frisch gebacken im Ort",
+        (78, 46, 28), (128, 84, 48), (246, 208, 126), (246, 208, 126), (48, 28, 16), (255, 255, 255),
+        "ribbon_band", "burger",
+    ),
+    (
+        27, "OPEN AIR KINO", "global",
+        "SOMMERNACHTS-", "KINO.",
+        "KLASSIKER & NEUSTARTS IM PARK", "AB 21:30", "Stadtpark  ·  Tickets ab 9 €",
+        (24, 22, 62), (62, 34, 96), (255, 198, 56), (255, 198, 56), (22, 18, 36), (255, 255, 255),
+        "bold_slash", "tech",
+    ),
+    (
+        28, "STADTRADELN", "temperate_eu",
+        "KLIMAFREUNDLICH", "UNTERWEGS.",
+        "GEMEINSAM KILOMETER SAMMELN", "MITMACHEN!", "stadtradeln.de  ·  Aktion deiner Stadt",
+        (22, 118, 78), (240, 244, 236), (255, 204, 44), (22, 118, 78), (255, 255, 255), (255, 255, 255),
+        "corner_wedge", "train",
+    ),
+    (
+        29, "KAUFLAND", "temperate_eu",
+        "HIER BIN ICH", "RICHTIG.",
+        "GROSSE AUSWAHL · KLEINE PREISE", "WOCHEN-DEAL", "kaufland.de  ·  Mo–Sa 7–22 Uhr",
+        (246, 246, 248), (228, 230, 236), (224, 0, 26), (224, 0, 26), (255, 255, 255), (24, 24, 28),
+        "ribbon_band", "discount",
+    ),
+    (
+        30, "ADAC", "temperate_eu",
+        "SICHER", "ANS ZIEL.",
+        "PANNENHILFE & MOBILITÄTSGARANTIE", "24/7 HILFE", "adac.de  ·  Immer an deiner Seite",
+        (252, 204, 0), (226, 174, 0), (26, 28, 34), (26, 28, 34), (255, 214, 0), (24, 24, 26),
+        "bold_slash", "car",
+    ),
+    (
+        31, "BOTANISCHER GARTEN", "global",
+        "BLÜTENPRACHT", "ENTDECKEN.",
+        "GEWÄCHSHÄUSER & SOMMERPARK", "TÄGLICH", "9–19 Uhr  ·  Führungen am Wochenende",
+        (32, 92, 54), (236, 242, 228), (194, 232, 96), (32, 92, 54), (255, 255, 255), (255, 255, 255),
+        "header_editorial", "fresh",
     ),
 )
 
@@ -348,7 +463,7 @@ def _fit_font(draw: ImageDraw.ImageDraw, text: str, max_w: int, start_size: int,
 
 
 def render_poster_atlases() -> tuple[Image.Image, Image.Image]:
-    albedo_arr = np.zeros((ATLAS_SIZE, ATLAS_SIZE, 4), dtype=np.uint8)
+    albedo_arr = np.zeros((ATLAS_H, ATLAS_W, 4), dtype=np.uint8)
     albedo_arr[:, :, :3] = 22
     albedo_arr[:, :, 3] = 255
 
@@ -356,12 +471,12 @@ def render_poster_atlases() -> tuple[Image.Image, Image.Image]:
         slot = entry[0]
         bg1, bg2 = entry[8], entry[9]
         layout = entry[14]
-        col, row = slot % GRID, slot // GRID
+        col, row = slot % GRID_COLS, slot // GRID_COLS
         x0, y0 = col * CELL + 8, row * CELL + 8
         _fill_cell_background(albedo_arr, x0, y0, CELL - 16, CELL - 16, bg1, bg2, layout)
 
     albedo = Image.fromarray(albedo_arr, mode="RGBA")
-    emissive = Image.new("RGBA", (ATLAS_SIZE, ATLAS_SIZE), (0, 0, 0, 255))
+    emissive = Image.new("RGBA", (ATLAS_W, ATLAS_H), (0, 0, 0, 255))
     da = ImageDraw.Draw(albedo)
     de = ImageDraw.Draw(emissive)
 
@@ -370,7 +485,7 @@ def render_poster_atlases() -> tuple[Image.Image, Image.Image]:
             slot, brand, _reg, hl1, hl2, subline, badge_txt, footer,
             bg1, bg2, acc, badge_bg, badge_fg, text_rgb, layout, motif,
         ) = entry
-        col, row = slot % GRID, slot // GRID
+        col, row = slot % GRID_COLS, slot // GRID_COLS
         x0, y0 = col * CELL, row * CELL
         ix0, iy0 = x0 + 8, y0 + 8
         ix1, iy1 = x0 + CELL - 8, y0 + CELL - 8

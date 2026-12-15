@@ -35,6 +35,7 @@ local DUSK_WIN_NITS_STR = tostring(M.DUSK_WIN_NITS)
 M.CHECK_S = 1.0
 M.FRAME_BUDGET_MS = 1.5
 M.SLOT_BUDGET_MS = 1.0
+M.SWEEP_MAX_PER_FRAME = 2
 
 local function makeFrameTimer()
   local hpt = rawget(_G, 'HighPerfTimer') or rawget(_G, 'hptimer')
@@ -803,6 +804,9 @@ function M.retain(tileKey, deFaces, budgetOrOpts, merge)
     end
   end
   if #list > 0 then byTile[tileKey] = list end
+  if budgetMs == 0 then
+    return 0
+  end
   local elapsed = makeFrameTimer()
   local effectiveBudget = budgetMs or (hasPooled and M.SLOT_BUDGET_MS or M.FRAME_BUDGET_MS)
   local changed = drainMakeQueue(elapsed, effectiveBudget)
@@ -888,6 +892,7 @@ function M.sweep(budgetMs, elapsed, gov)
   local timer = elapsed or makeFrameTimer()
   local budget = budgetMs or M.FRAME_BUDGET_MS
   local deleted = 0
+  local maxDeletes = (budget == math.huge) and math.huge or M.SWEEP_MAX_PER_FRAME
   if next(pendingDel) ~= nil then
     local n = 0
     for name in pairs(pendingDel) do
@@ -896,7 +901,7 @@ function M.sweep(budgetMs, elapsed, gov)
     end
     for i = n + 1, #sweepBuf do sweepBuf[i] = nil end
     for i = 1, n do
-      if deleted > 0 and timer() >= budget then break end
+      if deleted >= maxDeletes or (deleted > 0 and timer() >= budget) then break end
       local name = sweepBuf[i]
       local entry = mats[name]
       if not entry or entry.refs > 0 then

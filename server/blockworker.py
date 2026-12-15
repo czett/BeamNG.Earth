@@ -2080,6 +2080,8 @@ def _build_street_life_and_signboards(md, frame, cell_keys, box, near_roads, ite
         ground_fn=ground_fn,
         region_id=region_id,
         poles=poles_xy,
+        tile_bbox=(x0, y0, x1, y1),
+        frame=frame,
     )
     sl_mesh = sl_res["mesh"] if sl_res is not None else None
     gb_mesh = local_signboards.build_tile_place_global_brands(pois, buildings_list, near_roads)

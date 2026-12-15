@@ -434,10 +434,7 @@ function M.evictMicroTiles(px, py)
         local hk = '_' .. w .. 'Hidden'
         if t[hk] ~= hide then
           local o = scenetree.findObjectById(id)
-          if o then
-            o:setField('collisionType', 0, 'None')
-            o:setHidden(hide)
-          end
+          if o then o:setHidden(hide) end
           t[hk] = hide
         end
       end
@@ -959,17 +956,18 @@ local function dropTile(key)
   if t.signboards then deleteQ[#deleteQ + 1] = t.signboards end
   if t.curb_drains then deleteQ[#deleteQ + 1] = t.curb_drains end
   if t.rooftop_props then deleteQ[#deleteQ + 1] = t.rooftop_props end
-  -- Ensure dropping a near tile with any live structural collider always schedules a static collision rebuild,
-  -- even when the tile's SW corner (TSStatic position) is > DELETE_NEAR_M from the vehicle.
-  if M.collideNear(t, M.TILE_M) then
-    local hadCol = t.walk or t.walkcol or t.deck or t.bld or t.bld2 or t.bld3 or t.bld4 or t.bldcol
-      or t.tunnel or t.barrier or t.rail or t.rail2 or t.rail3 or t.railcol or t.railcol2 or t.railcol3
-      or t.buscol or (t.custom and #t.custom > 0)
-    if not hadCol then
-      for _, dw in ipairs(M.DECK_PIECES) do if t[dw] then hadCol = true; break end end
-    end
-    if hadCol then markDirty('drop') end
+  -- Dropping a tile queues its objects onto deleteQ; never trigger an immediate full
+  -- be:reloadCollision() storm on routine tile evictions. Mark deletesDirty so stale
+  -- far/evicted colliders are cleaned up on the debounced RELOAD_DELETES_S cadence,
+  -- while any structural collider actually deleted within DELETE_NEAR_M still marks
+  -- collisionDirty when deleteQ removes it.
+  local hadCol = t.walk or t.walkcol or t.deck or t.bld or t.bld2 or t.bld3 or t.bld4 or t.bldcol
+    or t.tunnel or t.barrier or t.rail or t.rail2 or t.rail3 or t.railcol or t.railcol2 or t.railcol3
+    or t.buscol or (t.custom and #t.custom > 0)
+  if not hadCol then
+    for _, dw in ipairs(M.DECK_PIECES) do if t[dw] then hadCol = true; break end end
   end
+  if hadCol then deletesDirty = true end
   if (deTileLive[key] or 0) > 0 then
     deTileDropped[key] = true
   else
@@ -2011,7 +2009,7 @@ function M.onGeoTile(msg, currentAnchor, a)
     for _, what in ipairs(M.CONTENT_WHATS) do
       local e = data[what]
       local sl = msgSlot(msg, what)
-      if type(e) == 'table' and e.shape and type(e.pos) == 'table' and not old.parts[what] then
+      if type(e) == 'table' and e.shape and type(e.pos) == 'table' and not old.parts[what] and not old[what] then
         old.parts[what] = { shape = sl and sl.path or e.shape, pos = e.pos, pivot = tonumber(e.pivot) or 0,
           relief = tonumber(e.relief) or 0 }
         if sl then old.slots[what] = sl end
@@ -2047,7 +2045,7 @@ function M.onGeoTile(msg, currentAnchor, a)
     queueB3dmr(key, old, data, msg)
     if type(data.deFaces) == 'table' then
       deTileDropped[key] = nil
-      M._deEnh.retain(key, data.deFaces, nil, true)
+      M._deEnh.retain(key, data.deFaces, { budgetMs = 0, merge = true })
     end
     if type(data.roofFaces) == 'table' and M._roofMat then
       M._roofMat.retain(key, data.roofFaces, nil, true)
@@ -2114,7 +2112,7 @@ function M.onGeoTile(msg, currentAnchor, a)
   queueB3dmr(key, t, data, msg)
   if type(data.deFaces) == 'table' then
     deTileDropped[key] = nil
-    M._deEnh.retain(key, data.deFaces)
+    M._deEnh.retain(key, data.deFaces, { budgetMs = 0 })
   end
   if type(data.roofFaces) == 'table' and M._roofMat then
     M._roofMat.retain(key, data.roofFaces)
@@ -2855,7 +2853,7 @@ function M.onTile(msg, currentAnchor, a)
   end
   if type(data.deFaces) == 'table' then
     deTileDropped[key] = nil
-    M._deEnh.retain(key, data.deFaces)
+    M._deEnh.retain(key, data.deFaces, { budgetMs = 0 })
   end
   if type(data.roofFaces) == 'table' and M._roofMat then
     M._roofMat.retain(key, data.roofFaces)

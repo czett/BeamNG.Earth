@@ -44,20 +44,23 @@ ARTERIAL_CLASSES = frozenset({
     "primary_link", "secondary_link", "trunk_link",
 })
 URBAN_CLP_CLASSES = frozenset({
-    "primary", "secondary", "trunk", "tertiary",
-    "residential", "living_street", "pedestrian", "unclassified",
+    "primary", "secondary", "trunk", "pedestrian",
 })
-BILLBOARD_MIN_SPACING_M = 150.0
-CLP_MIN_SPACING_M = 32.0
+BILLBOARD_MIN_SPACING_M = 320.0
+BILLBOARD_GRID_M = 320.0
+CLP_MIN_SPACING_M = 80.0
+POSTER_GRID_COLS = 8
+POSTER_GRID_ROWS = 4
+POSTER_COUNT = POSTER_GRID_COLS * POSTER_GRID_ROWS  # 32
 
-# Regional poster slot preferences in the 4x4 `bne_posters` atlas
+# Regional poster slot preferences in the 8x4 (32-slot) `bne_posters` atlas
 REGION_POSTER_SLOTS: dict[str, tuple[int, ...]] = {
-    "temperate_eu":  (0, 1, 3, 4, 6, 9, 12, 13, 14),
-    "balkan_med":    (0, 3, 6, 7, 9, 10, 13, 14),
-    "levant_mena":   (0, 3, 5, 6, 8, 9, 13, 14),
-    "north_america": (0, 2, 3, 6, 9, 13, 14),
-    "east_asia":     (0, 3, 6, 9, 11, 13, 14, 15),
-    "global":        tuple(range(16)),
+    "temperate_eu":  tuple(range(32)),
+    "balkan_med":    (0, 2, 3, 5, 7, 9, 11, 15, 16, 17, 18, 19, 23, 25, 26, 27, 29, 31),
+    "levant_mena":   (2, 5, 7, 9, 11, 15, 17, 18, 23, 26, 27, 31),
+    "north_america": (2, 5, 7, 9, 11, 15, 17, 18, 23, 27, 31),
+    "east_asia":     (2, 5, 7, 9, 11, 15, 17, 18, 23, 27, 31),
+    "global":        tuple(range(32)),
 }
 
 # Vertex colors (RGBA uint8)
@@ -75,21 +78,65 @@ COL_WHITE = np.array([255, 255, 255, 255], dtype=np.uint8)
 
 
 def poster_uv_rect(slot: int) -> tuple[float, float, float, float]:
-    """Return `(u0, v0, u1, v1)` for poster `slot` (0..15) in the 4x4 2K atlas."""
-    s = int(slot) % 16
-    col, row = s % 4, s // 4
-    inset = 10.0 / 2048.0
-    u0 = col * 0.25 + inset
-    v0 = row * 0.25 + inset
-    u1 = (col + 1) * 0.25 - inset
-    v1 = (row + 1) * 0.25 - inset
+    """Return `(u0, v0, u1, v1)` for poster `slot` (0..31) in the 8x4 (4096x2048) atlas."""
+    s = int(slot) % POSTER_COUNT
+    col, row = s % POSTER_GRID_COLS, s // POSTER_GRID_COLS
+    inset_u = 10.0 / 4096.0
+    inset_v = 10.0 / 2048.0
+    du = 1.0 / POSTER_GRID_COLS
+    dv = 1.0 / POSTER_GRID_ROWS
+    u0 = col * du + inset_u
+    v0 = row * dv + inset_v
+    u1 = (col + 1) * du - inset_u
+    v1 = (row + 1) * dv - inset_v
     return (u0, v0, u1, v1)
 
 
-def _pick_poster_slot(seed_val: float, region_id: str) -> int:
+def _spatial_hash_u32(gx: int, gy: int, salt: int = 0) -> int:
+    """Deterministic avalanche integer hash for well-distributed spatial slot selection."""
+    h = ((gx * 374761393) ^ (gy * 668265263) ^ (salt * 2246822519)) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    h = (h ^ (h >> 16)) & 0xFFFFFFFF
+    return h
+
+
+def _world_xy_for_key(x: float, y: float, frame=None) -> tuple[float, float]:
+    """Return tile-invariant world-space planar meters `(wx, wy)` for deterministic deduplication & hashing."""
+    if frame is not None and hasattr(frame, "enu_to_geodetic"):
+        try:
+            lat, lon, _ = frame.enu_to_geodetic(float(x), float(y), 0.0)
+            # Equirectangular/Mercator meters invariant across tile frames
+            wx = float(lon) * 111319.49079327358 * math.cos(math.radians(float(lat)))
+            wy = float(lat) * 111319.49079327358
+            return wx, wy
+        except Exception:
+            pass
+    return float(x), float(y)
+
+
+def _pick_poster_slot(
+    x: float,
+    y: float,
+    region_id: str,
+    frame=None,
+    salt: int = 0,
+    used_slots: set[int] | None = None,
+) -> int:
+    """Pick a spatially well-distributed poster slot that avoids repeating recent/adjacent slots."""
     pool = REGION_POSTER_SLOTS.get(region_id or "global", REGION_POSTER_SLOTS["global"])
-    idx = int(abs(math.sin(seed_val * 12.9898) * 43758.5453)) % len(pool)
-    return pool[idx]
+    wx, wy = _world_xy_for_key(x, y, frame=frame)
+    gx = int(math.floor(wx / 16.0))
+    gy = int(math.floor(wy / 16.0))
+    n = len(pool)
+    base = _spatial_hash_u32(gx, gy, salt) % n
+    if used_slots and len(used_slots) < n:
+        # Walk with a coprime stride so adjacent billboards/CLPs never pick the same design
+        stride = 7 if n % 7 != 0 else 5
+        for step in range(n):
+            cand = pool[(base + step * stride) % n]
+            if cand not in used_slots:
+                return cand
+    return pool[base]
 
 
 def _box_mesh(cx: float, cy: float, z0: float, sx: float, sy: float, sz: float, col: np.ndarray):
@@ -150,8 +197,8 @@ def _concat_local(parts):
 _BILLBOARD_STRUCT = _concat_local([
     _box_mesh(-1.25, 0.0, -0.35, 0.14, 0.14, 2.25, COL_STEEL_DARK),    # left leg (-0.35..+1.90)
     _box_mesh(1.25, 0.0, -0.35, 0.14, 0.14, 2.25, COL_STEEL_DARK),     # right leg (-0.35..+1.90)
-    _box_mesh(0.0, 0.0, BILLBOARD_HOUSING_Z0, 3.76, 0.20, 2.66, COL_STEEL_DARK),  # 18/1 thin metallic housing (1.85..4.51)
-    _box_mesh(0.0, 0.0, BILLBOARD_HOUSING_Z0 + 2.66, 3.82, 0.26, 0.08, COL_STEEL_LIGHT),  # top cap (4.51..4.59)
+    _box_mesh(0.0, 0.0, BILLBOARD_HOUSING_Z0, 3.76, 0.22, 2.66, COL_STEEL_DARK),  # 18/1 metallic housing (depth 0.22 m, 1.85..4.51)
+    _box_mesh(0.0, 0.0, BILLBOARD_HOUSING_Z0 + 2.66, 3.82, 0.28, 0.08, COL_STEEL_LIGHT),  # top cap (4.51..4.59)
 ])
 
 _CLP_STRUCT = _concat_local([
@@ -353,11 +400,13 @@ def build_tile_street_life(
     buildings_list: list[dict] | None = None,
     ground_fn=None,
     region_id: str = "global",
-    max_billboards: int = 6,
+    max_billboards: int = 2,
     max_shelters: int = 12,
-    max_clps: int = 12,
+    max_clps: int = 4,
     max_cafes: int = 16,
     poles: list[tuple[float, float]] | None = None,
+    tile_bbox: tuple[float, float, float, float] | None = None,
+    frame=None,
 ) -> dict | None:
     """Build batched street-life static mesh (billboards, CLPs, bus shelters, sidewalk cafes).
 
@@ -381,7 +430,14 @@ def build_tile_street_life(
     bb = _BatchBuilder()
     placements: list[dict] = []
     occupied_xy: list[tuple[float, float, float]] = []  # (x, y, radius)
+    used_poster_slots: set[int] = set()
     counts = {"billboards": 0, "clps": 0, "shelters": 0, "cafes": 0}
+
+    def _in_tile_bbox(x: float, y: float) -> bool:
+        if tile_bbox is None:
+            return True
+        tx0, ty0, tx1, ty1 = tile_bbox
+        return tx0 <= x < tx1 and ty0 <= y < ty1
 
     def _too_close(x: float, y: float, min_r: float) -> bool:
         for ox, oy, r in occupied_xy:
@@ -409,6 +465,8 @@ def build_tile_street_life(
         else:
             cx, cy = px, py
             tx, ty, nx, ny = 1.0, 0.0, 0.0, 1.0
+        if not _in_tile_bbox(cx, cy):
+            continue
         if _footprint_inside_any_building(cx, cy, tx, ty, nx, ny, 1.65, 0.68, bld_bboxes, margin=0.35) or _too_close(cx, cy, 4.0):
             continue
 
@@ -417,13 +475,15 @@ def build_tile_street_life(
         road_z = float(gfn(road_qx, road_qy)) if has_gfn else cz
         if not (math.isfinite(cz) and math.isfinite(road_z)) or abs(cz - road_z) > MAX_ROAD_GROUND_DZ_M:
             continue
-        slot = _pick_poster_slot(cx * 0.13 + cy * 0.29 + idx, region_id)
+        slot = _pick_poster_slot(cx, cy, region_id, frame=frame, salt=1, used_slots=used_poster_slots)
+        used_poster_slots.add(slot)
+        back_slot = _pick_poster_slot(cx, cy, region_id, frame=frame, salt=2, used_slots=used_poster_slots)
         bb.add_struct(_SHELTER_STRUCT, cx, cy, cz, tx, ty, nx, ny)
         # Integrated illuminated CLP on the right end of shelter (both faces)
         clp_x = cx + tx * 1.55 + nx * 0.02
         clp_y = cy + ty * 1.55 + ny * 0.02
         bb.add_poster_quad(clp_x + tx * 0.09, clp_y + ty * 0.09, cz + 0.36, nx, ny, tx, ty, 1.16, 1.76, slot)
-        bb.add_poster_quad(clp_x - tx * 0.09, clp_y - ty * 0.09, cz + 0.36, -nx, -ny, -tx, -ty, 1.16, 1.76, (slot + 1) % 16)
+        bb.add_poster_quad(clp_x - tx * 0.09, clp_y - ty * 0.09, cz + 0.36, -nx, -ny, -tx, -ty, 1.16, 1.76, back_slot)
 
         edge_cl = furniture._nearest_edge_info(cx, cy, cdata)[0] if cdata is not None else 99.0
         placements.append({"kind": "bus_shelter", "x": cx, "y": cy, "z": cz, "road_z": round(road_z, 3), "edge_clear_m": round(edge_cl, 3), "poster_slot": slot})
@@ -432,10 +492,11 @@ def build_tile_street_life(
 
         # Optional standalone City-Light vitrine adjacent to busy bus stops
         if counts["clps"] < max_clps:
-            vx = cx - tx * 3.6
-            vy = cy - ty * 3.6
+            vx = cx - tx * 4.8
+            vy = cy - ty * 4.8
             if (
-                _check_footprint_clear(vx, vy, tx, ty, nx, ny, 0.68, 0.15, cdata, SHELTER_CLEAR_M)
+                _in_tile_bbox(vx, vy)
+                and _check_footprint_clear(vx, vy, tx, ty, nx, ny, 0.68, 0.15, cdata, SHELTER_CLEAR_M)
                 and not _footprint_inside_any_building(vx, vy, tx, ty, nx, ny, 0.68, 0.15, bld_bboxes, margin=0.35)
                 and not _too_close(vx, vy, 1.5)
             ):
@@ -446,10 +507,12 @@ def build_tile_street_life(
                 else:
                     ecl, v_road_z = 99.0, vz
                 if math.isfinite(vz) and math.isfinite(v_road_z) and abs(vz - v_road_z) <= MAX_ROAD_GROUND_DZ_M:
-                    vslot = _pick_poster_slot(vx * 0.17 + vy * 0.31 + 3.0, region_id)
+                    vslot = _pick_poster_slot(vx, vy, region_id, frame=frame, salt=3, used_slots=used_poster_slots)
+                    used_poster_slots.add(vslot)
+                    vslot_back = _pick_poster_slot(vx, vy, region_id, frame=frame, salt=4, used_slots=used_poster_slots)
                     bb.add_struct(_CLP_STRUCT, vx, vy, vz, tx, ty, nx, ny)
-                    bb.add_poster_quad(vx - nx * 0.10, vy - ny * 0.10, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
-                    bb.add_poster_quad(vx + nx * 0.10, vy + ny * 0.10, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, vslot)
+                    bb.add_poster_quad(vx - nx * 0.11, vy - ny * 0.11, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
+                    bb.add_poster_quad(vx + nx * 0.11, vy + ny * 0.11, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, vslot_back)
                     placements.append({"kind": "clp", "x": vx, "y": vy, "z": vz, "road_z": round(v_road_z, 3), "edge_clear_m": round(ecl, 3), "poster_slot": vslot})
                     occupied_xy.append((vx, vy, 1.5))
                     counts["clps"] += 1
@@ -459,6 +522,8 @@ def build_tile_street_life(
         if counts["clps"] >= max_clps:
             break
         px, py = float(pz["xy"][0]), float(pz["xy"][1])
+        if not _in_tile_bbox(px, py):
+            continue
         tx, ty, nx, ny = 1.0, 0.0, 0.0, 1.0
         road_qx, road_qy = px, py
         if cdata is not None:
@@ -474,17 +539,19 @@ def build_tile_street_life(
         road_z = float(gfn(road_qx, road_qy)) if has_gfn else vz
         if not (math.isfinite(vz) and math.isfinite(road_z)) or abs(vz - road_z) > MAX_ROAD_GROUND_DZ_M:
             continue
-        vslot = _pick_poster_slot(px * 0.19 + py * 0.23 + idx, region_id)
+        vslot = _pick_poster_slot(px, py, region_id, frame=frame, salt=5, used_slots=used_poster_slots)
+        used_poster_slots.add(vslot)
+        vslot_back = _pick_poster_slot(px, py, region_id, frame=frame, salt=6, used_slots=used_poster_slots)
         bb.add_struct(_CLP_STRUCT, px, py, vz, tx, ty, nx, ny)
-        bb.add_poster_quad(px - nx * 0.10, py - ny * 0.10, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
-        bb.add_poster_quad(px + nx * 0.10, py + ny * 0.10, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, vslot)
+        bb.add_poster_quad(px - nx * 0.11, py - ny * 0.11, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
+        bb.add_poster_quad(px + nx * 0.11, py + ny * 0.11, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, vslot_back)
         ecl = furniture._nearest_edge_info(px, py, cdata)[0] if cdata is not None else 99.0
         placements.append({"kind": "clp", "x": px, "y": py, "z": vz, "road_z": round(road_z, 3), "edge_clear_m": round(ecl, 3), "poster_slot": vslot})
         occupied_xy.append((px, py, 2.0))
         counts["clps"] += 1
 
-    # 2b. Standalone City-Light Posters (CLPs) at urban intersections & town-center sidewalks
-    if bld_bboxes and cdata is not None and counts["clps"] < max_clps:
+    # 2b. Standalone City-Light Posters (CLPs) only at dense commercial plazas/arterials (never ordinary residential streets)
+    if len(bld_bboxes) >= 20 and cdata is not None and counts["clps"] < max_clps:
         clp_xy: list[tuple[float, float]] = [(p["x"], p["y"]) for p in placements if p["kind"] in ("clp", "bus_shelter")]
         for r_idx, entry in enumerate(roads or ()):
             if counts["clps"] >= max_clps:
@@ -503,16 +570,17 @@ def build_tile_street_life(
                 b = pts[k + 1, :2]
                 dx, dy = float(b[0] - a[0]), float(b[1] - a[1])
                 seg_len = math.hypot(dx, dy)
-                if seg_len < 6.0:
+                if seg_len < 12.0:
                     continue
                 tx, ty = dx / seg_len, dy / seg_len
-                # Candidate near start/mid of urban segment
                 px0 = float(a[0]) + tx * min(8.0, 0.35 * seg_len)
                 py0 = float(a[1]) + ty * min(8.0, 0.35 * seg_len)
                 for side in (1.0, -1.0):
                     nx, ny = side * ty, -side * tx
                     vx = px0 + nx * (hw + SHELTER_CLEAR_M + 0.32)
                     vy = py0 + ny * (hw + SHELTER_CLEAR_M + 0.32)
+                    if not _in_tile_bbox(vx, vy):
+                        continue
                     if any((vx - cx0) ** 2 + (vy - cy0) ** 2 < CLP_MIN_SPACING_M ** 2 for cx0, cy0 in clp_xy):
                         continue
                     if not _check_footprint_clear(vx, vy, tx, ty, nx, ny, 0.68, 0.15, cdata, SHELTER_CLEAR_M):
@@ -523,10 +591,12 @@ def build_tile_street_life(
                     road_z = float(gfn(px0, py0)) if has_gfn else vz
                     if not (math.isfinite(vz) and math.isfinite(road_z)) or abs(vz - road_z) > MAX_ROAD_GROUND_DZ_M:
                         continue
-                    vslot = _pick_poster_slot(vx * 0.17 + vy * 0.31 + r_idx + k, region_id)
+                    vslot = _pick_poster_slot(vx, vy, region_id, frame=frame, salt=7, used_slots=used_poster_slots)
+                    used_poster_slots.add(vslot)
+                    vslot_back = _pick_poster_slot(vx, vy, region_id, frame=frame, salt=8, used_slots=used_poster_slots)
                     bb.add_struct(_CLP_STRUCT, vx, vy, vz, tx, ty, nx, ny)
-                    bb.add_poster_quad(vx - nx * 0.10, vy - ny * 0.10, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
-                    bb.add_poster_quad(vx + nx * 0.10, vy + ny * 0.10, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, (vslot + 2) % 16)
+                    bb.add_poster_quad(vx - nx * 0.11, vy - ny * 0.11, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
+                    bb.add_poster_quad(vx + nx * 0.11, vy + ny * 0.11, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, vslot_back)
                     ecl = furniture._nearest_edge_info(vx, vy, cdata)[0]
                     placements.append({"kind": "clp", "x": vx, "y": vy, "z": vz, "road_z": round(road_z, 3), "edge_clear_m": round(ecl, 3), "poster_slot": vslot})
                     occupied_xy.append((vx, vy, 1.8))
@@ -534,8 +604,8 @@ def build_tile_street_life(
                     counts["clps"] += 1
                     break
 
-    # 3. 18/1 Roadside Billboards along open commercial/industrial/arterial verges (>= 150 m spacing, >= 2.5 m clear)
-    # Never spawn on narrow village sidewalks, residential/unclassified/service roads, or within 12 m of bus stops/poles/doorways.
+    # 3. 18/1 Roadside Billboards along commercial/arterial corridors (>= 320 m spacing, <= 2 per tile, >= 2.5 m clear)
+    # Deduplicated by half-open tile_bbox AND deterministic world-space grid cell so adjacent tiles never overlap.
     bb_obstacles: list[tuple[float, float]] = []
     for bs in bus_stops or ():
         bxy = bs.get("xy")
@@ -556,6 +626,7 @@ def build_tile_street_life(
         return False
 
     billboard_xy: list[tuple[float, float]] = []
+    billboard_cells: set[tuple[int, int]] = set()
     for r_idx, entry in enumerate(roads or ()):
         if counts["billboards"] >= max_billboards:
             break
@@ -565,11 +636,10 @@ def build_tile_street_life(
             hw = float(getattr(sp, "width", 0.0) or 0.0) * 0.5
         else:
             continue
-        is_open_tertiary = cls in ("tertiary", "tertiary_link") and hw >= 3.5
-        if (cls not in ARTERIAL_CLASSES and not is_open_tertiary) or hw <= 0.0 or len(pts) < 2:
+        if cls not in ARTERIAL_CLASSES or hw <= 0.0 or len(pts) < 2:
             continue
 
-        acc_dist = 110.0  # allow first candidate on arterial segments >= 40 m; global spacing >= 150 m enforced below
+        acc_dist = 260.0  # allow first candidate on arterial segments >= 60 m; global spacing >= 320 m enforced below
         for k in range(len(pts) - 1):
             if counts["billboards"] >= max_billboards:
                 break
@@ -605,6 +675,14 @@ def build_tile_street_life(
                 bx = mx + nx * (hw + BILLBOARD_CLEAR_M + rot_proj + 0.25)
                 by = my + ny * (hw + BILLBOARD_CLEAR_M + rot_proj + 0.25)
 
+                if not _in_tile_bbox(bx, by):
+                    continue
+                wx, wy = _world_xy_for_key(bx, by, frame=frame)
+                bb_cell = (int(math.floor(wx / BILLBOARD_GRID_M)), int(math.floor(wy / BILLBOARD_GRID_M)))
+                if bb_cell in billboard_cells:
+                    continue
+                if any((bx - ox) ** 2 + (by - oy) ** 2 < BILLBOARD_MIN_SPACING_M ** 2 for ox, oy in billboard_xy):
+                    continue
                 if not _check_footprint_clear(bx, by, btx, bty, bnx, bny, 1.92, 0.22, cdata, BILLBOARD_CLEAR_M):
                     continue
                 if _footprint_inside_any_building(bx, by, btx, bty, bnx, bny, 1.92, 0.22, bld_bboxes, margin=BILLBOARD_BLD_CLEAR_M):
@@ -625,12 +703,14 @@ def build_tile_street_life(
                     continue
                 if (bz - min(g_c, g_l, g_r)) > MAX_BILLBOARD_LEG_SLOPE_M:
                     continue
-                slot = _pick_poster_slot(bx * 0.07 + by * 0.11 + r_idx, region_id)
+                slot = _pick_poster_slot(bx, by, region_id, frame=frame, salt=11, used_slots=used_poster_slots)
+                used_poster_slots.add(slot)
+                back_slot = _pick_poster_slot(bx, by, region_id, frame=frame, salt=13, used_slots=used_poster_slots)
                 bb.add_struct(_BILLBOARD_STRUCT, bx, by, bz, btx, bty, bnx, bny)
-                # Double-sided illuminated poster faces (3.60 m x 2.50 m) at z0 = bz + 1.93 m (>= 1.8 m above ground)
+                # Double-sided illuminated poster faces (3.60 m x 2.50 m) separated by 0.26 m (>= 0.22 m housing depth)
                 poster_z0 = bz + BILLBOARD_POSTER_Z0
-                bb.add_poster_quad(bx - bnx * 0.11, by - bny * 0.11, poster_z0, btx, bty, -bnx, -bny, 3.60, 2.50, slot)
-                bb.add_poster_quad(bx + bnx * 0.11, by + bny * 0.11, poster_z0, -btx, -bty, bnx, bny, 3.60, 2.50, (slot + 3) % 16)
+                bb.add_poster_quad(bx - bnx * 0.13, by - bny * 0.13, poster_z0, btx, bty, -bnx, -bny, 3.60, 2.50, slot)
+                bb.add_poster_quad(bx + bnx * 0.13, by + bny * 0.13, poster_z0, -btx, -bty, bnx, bny, 3.60, 2.50, back_slot)
 
                 ecl = furniture._nearest_edge_info(bx, by, cdata)[0] if cdata is not None else 99.0
                 placements.append({
@@ -638,9 +718,11 @@ def build_tile_street_life(
                     "road_z": round(road_z, 3),
                     "poster_z0": round(poster_z0, 3),
                     "edge_clear_m": round(ecl, 3), "poster_slot": slot,
+                    "world_cell": bb_cell,
                 })
                 occupied_xy.append((bx, by, 4.5))
                 billboard_xy.append((bx, by))
+                billboard_cells.add(bb_cell)
                 counts["billboards"] += 1
                 acc_dist = 0.0
                 placed_bb = True
@@ -668,6 +750,8 @@ def build_tile_street_life(
             off = (t_i - 0.5 * (n_tables - 1)) * 2.15
             tx_pos = base_x + tx * off
             ty_pos = base_y + ty * off
+            if not _in_tile_bbox(tx_pos, ty_pos):
+                continue
             if not _check_footprint_clear(tx_pos, ty_pos, tx, ty, nx, ny, 0.80, 0.50, cdata, CAFE_CLEAR_M):
                 continue
             if _too_close(tx_pos, ty_pos, 1.3):

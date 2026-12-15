@@ -220,9 +220,9 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
         self.assertTrue(os.path.exists(b_path))
         self.assertTrue(os.path.exists(e_path))
         with open(b_path, "rb") as fh:
-            _assert_valid_bc7_dds(self, fh.read(), 2048, 2048)
+            _assert_valid_bc7_dds(self, fh.read(), 4096, 2048)
         with open(e_path, "rb") as fh:
-            _assert_valid_bc7_dds(self, fh.read(), 2048, 2048)
+            _assert_valid_bc7_dds(self, fh.read(), 4096, 2048)
 
     def test_street_life_clearance_and_300_building_timing(self):
         # Build a dense 300-building urban tile with primary & secondary arterials, bus stops, plazas, cafes
@@ -314,23 +314,38 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
         # Strict performance budget: < 20 ms for dense 300-building urban tile
         self.assertLess(elapsed_ms, 20.0, f"street_life took {elapsed_ms:.2f} ms (budget < 20 ms)")
 
-    def test_tertiary_arterial_billboards_and_urban_clps(self):
+    def test_arterial_billboards_and_no_residential_clp_spam(self):
+        """Billboards spawn only on commercial/arterial corridors (not tertiary/residential),
+        and CLPs do not spam ordinary residential streets."""
         roads = [
-            (1, types.SimpleNamespace(cls="tertiary", kind="paved", width=7.0), np.array([[0.0, 0.0], [140.0, 0.0]], dtype=np.float64)),
+            (1, types.SimpleNamespace(cls="primary", kind="paved", width=11.0), np.array([[0.0, 0.0], [160.0, 0.0]], dtype=np.float64)),
             (2, types.SimpleNamespace(cls="residential", kind="paved", width=6.0), np.array([[40.0, -50.0], [40.0, 50.0]], dtype=np.float64)),
         ]
-        blds = [{"ring_xy": [[10.0, 14.0], [22.0, 14.0], [22.0, 24.0], [10.0, 24.0]], "z": 0.0, "height": 9.0}]
-        res = street_life.build_tile_street_life(roads=roads, buildings_list=blds, region_id="temperate_eu")
+        blds = [{"ring_xy": [[10.0, 18.0], [22.0, 18.0], [22.0, 28.0], [10.0, 28.0]], "z": 0.0, "height": 9.0}]
+        res = street_life.build_tile_street_life(
+            roads=roads,
+            bus_stops=[{"xy": (110.0, 8.0)}],
+            buildings_list=blds,
+            region_id="temperate_eu",
+        )
         self.assertIsNotNone(res)
         self.assertGreaterEqual(res["counts"]["billboards"], 1)
+        self.assertLessEqual(res["counts"]["billboards"], 2)
         self.assertGreaterEqual(res["counts"]["clps"], 1)
         cdata = furniture.prepare_carriageway_clearance(roads)
         for p in res["placements"]:
             ec, *_ = furniture._nearest_edge_info(p["x"], p["y"], cdata)
             if p["kind"] == "billboard":
-                self.assertGreaterEqual(ec, 0.75)
+                self.assertGreaterEqual(ec, 2.5)
             elif p["kind"] == "clp":
                 self.assertGreaterEqual(ec, 0.65)
+        # Ordinary residential street with no bus stops or plazas must spawn 0 CLPs and 0 billboards
+        res_only = street_life.build_tile_street_life(
+            roads=[(1, types.SimpleNamespace(cls="residential", kind="paved", width=6.0), np.array([[0.0, 0.0], [200.0, 0.0]], dtype=np.float64))],
+            buildings_list=blds,
+            region_id="temperate_eu",
+        )
+        self.assertIsNone(res_only)
 
     def test_buildings_global_brands_and_scenery_delta_pipeline(self):
         import json
@@ -350,9 +365,10 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
         self.assertTrue(parts)
         self.assertIn(global_brands.GLOBAL_BRAND_MATERIAL, parts[0][4])
 
-        road_list = [(1, types.SimpleNamespace(cls="tertiary", kind="paved", width=7.0), np.array([[-40.0, 0.0], [100.0, 0.0]], dtype=np.float64))]
+        road_list = [(1, types.SimpleNamespace(cls="primary", kind="paved", width=9.0), np.array([[-40.0, 0.0], [120.0, 0.0]], dtype=np.float64))]
         sl_res = street_life.build_tile_street_life(
             roads=road_list,
+            bus_stops=[{"xy": (40.0, 6.0)}],
             buildings_list=[{"ring_xy": ring, "z": 0.0, "height": 9.6}],
             region_id="temperate_eu",
         )
@@ -448,17 +464,18 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
 
     def test_billboard_grounding_sloped_and_strict_exclusions(self):
         """18/1 billboards: poster bottom >= 1.8 m above ground on slopes, >= 2.5 m road clearance,
-        >= 150 m spacing, excluded from residential streets, bus stops (< 12 m), and poles (< 12 m)."""
+        >= 320 m spacing, <= 2 per tile, excluded from residential streets, bus stops (< 12 m), and poles (< 12 m)."""
         # 1. Sloped arterial terrain: poster_z0 must stay >= 1.8 m above highest ground under legs
-        sloped_ground = lambda x, y: 10.0 + 0.08 * x
+        sloped_ground = lambda x, y: 10.0 + 0.04 * x
         arterial = [
             (1, types.SimpleNamespace(cls="primary", kind="paved", width=11.0),
-             np.array([[0.0, 0.0], [100.0, 0.0], [200.0, 0.0], [300.0, 0.0], [400.0, 0.0]], dtype=np.float64)),
+             np.array([[0.0, 0.0], [120.0, 0.0], [240.0, 0.0], [360.0, 0.0], [480.0, 0.0], [600.0, 0.0]], dtype=np.float64)),
         ]
         res = street_life.build_tile_street_life(roads=arterial, ground_fn=sloped_ground, region_id="temperate_eu")
         self.assertIsNotNone(res)
         bbs = [p for p in res["placements"] if p["kind"] == "billboard"]
         self.assertGreaterEqual(len(bbs), 2)
+        self.assertLessEqual(len(bbs), 2)
         cdata = furniture.prepare_carriageway_clearance(arterial)
         for bb in bbs:
             self.assertGreaterEqual(bb["poster_z0"] - bb["z"], 1.8)
@@ -467,7 +484,9 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
         for i in range(len(bbs)):
             for j in range(i + 1, len(bbs)):
                 dist = math.hypot(bbs[i]["x"] - bbs[j]["x"], bbs[i]["y"] - bbs[j]["y"])
-                self.assertGreaterEqual(dist, 149.9)
+                self.assertGreaterEqual(dist, 319.9)
+        # Adjacent billboards must pick distinct poster slots (no repeating ads down a street)
+        self.assertEqual(len({bb["poster_slot"] for bb in bbs}), len(bbs))
 
         # 2. Residential/narrow village street must NEVER spawn 18/1 billboards
         village = [
@@ -566,8 +585,8 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
             world_v = local_v + np.array(sl_entry["pos"], dtype=np.float64)
             np.testing.assert_allclose(world_v, orig_v, atol=1e-4)
 
-    def test_poster_atlas_16_editorial_brand_campaigns(self):
-        """tools/build_poster_atlas.py must ship 16 realistic German/European & international brand campaigns."""
+    def test_poster_atlas_32_editorial_and_civic_campaigns(self):
+        """tools/build_poster_atlas.py must ship 32 distinct retail + civic/cultural campaigns (4096x2048)."""
         import importlib.util
         from pathlib import Path
         spec = importlib.util.spec_from_file_location(
@@ -576,13 +595,54 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
         )
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        self.assertEqual(len(mod.POSTERS), 16)
+        self.assertEqual(len(mod.POSTERS), 32)
         brands = {p[1] for p in mod.POSTERS}
-        for required in ("REWE", "EDEKA", "LIDL", "ALDI", "TELEKOM", "VODAFONE", "DEUTSCHE BAHN", "IKEA", "MEDIAMARKT", "SIXT"):
+        self.assertEqual(len(brands), 32, "all 32 poster slots must have distinct brands/campaigns")
+        for required in ("REWE", "EDEKA", "LIDL", "ALDI", "TELEKOM", "VODAFONE", "DEUTSCHE BAHN", "IKEA",
+                         "STADTTHEATER", "KUNSTMUSEUM", "PHILHARMONIE", "STADTFEST", "STADTWERKE", "ADAC"):
             self.assertIn(required, brands)
         albedo, emissive = mod.render_poster_atlases()
-        self.assertEqual(albedo.size, (2048, 2048))
-        self.assertEqual(emissive.size, (2048, 2048))
+        self.assertEqual(albedo.size, (4096, 2048))
+        self.assertEqual(emissive.size, (4096, 2048))
+
+    def test_cross_tile_billboard_deduplication_and_face_separation(self):
+        """Adjacent tiles sharing the same overlapping arterial road must never spawn duplicate/overlapping
+        billboards (no Z-fighting flicker), and front/back poster faces must be separated by >= 0.22 m."""
+        shared_road = [
+            (1, types.SimpleNamespace(cls="primary", kind="paved", width=11.0),
+             np.array([[0.0, 128.0], [120.0, 128.0], [250.0, 128.0], [380.0, 128.0], [512.0, 128.0]], dtype=np.float64)),
+        ]
+        res_a = street_life.build_tile_street_life(
+            roads=shared_road, region_id="temperate_eu", tile_bbox=(0.0, 0.0, 256.0, 256.0),
+        )
+        res_b = street_life.build_tile_street_life(
+            roads=shared_road, region_id="temperate_eu", tile_bbox=(256.0, 0.0, 512.0, 256.0),
+        )
+        bbs_a = [p for p in (res_a["placements"] if res_a else []) if p["kind"] == "billboard"]
+        bbs_b = [p for p in (res_b["placements"] if res_b else []) if p["kind"] == "billboard"]
+        self.assertGreaterEqual(len(bbs_a) + len(bbs_b), 1)
+        for p in bbs_a:
+            self.assertTrue(0.0 <= p["x"] < 256.0 and 0.0 <= p["y"] < 256.0)
+        for p in bbs_b:
+            self.assertTrue(256.0 <= p["x"] < 512.0 and 0.0 <= p["y"] < 256.0)
+        for pa in bbs_a:
+            for pb in bbs_b:
+                self.assertGreater(math.hypot(pa["x"] - pb["x"], pa["y"] - pb["y"]), 5.0,
+                                   "adjacent tiles must never spawn overlapping billboards")
+        # Verify front/back poster faces of each billboard are separated by >= 0.22 m with opposite normals
+        res_check = res_a or res_b
+        verts, _norms, _uvs, tris_by_mat, _mats, _cols = res_check["mesh"]
+        ptris = tris_by_mat[street_life.POSTER_MATERIAL]
+        self.assertGreaterEqual(len(ptris), 4)
+        c0 = verts[sorted(set(ptris[0].tolist() + ptris[1].tolist()))].mean(axis=0)
+        c1 = verts[sorted(set(ptris[2].tolist() + ptris[3].tolist()))].mean(axis=0)
+        sep = float(np.linalg.norm(c1 - c0))
+        self.assertGreaterEqual(sep, 0.22, f"billboard front/back face separation {sep:.3f} m < 0.22 m")
+        n0 = np.cross(verts[ptris[0][1]] - verts[ptris[0][0]], verts[ptris[0][2]] - verts[ptris[0][0]])
+        n1 = np.cross(verts[ptris[2][1]] - verts[ptris[2][0]], verts[ptris[2][2]] - verts[ptris[2][0]])
+        n0 /= np.linalg.norm(n0)
+        n1 /= np.linalg.norm(n1)
+        self.assertLess(float(np.dot(n0, n1)), -0.99, "front/back billboard faces must have opposite outward normals")
 
 
 if __name__ == "__main__":

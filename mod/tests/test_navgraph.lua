@@ -850,7 +850,7 @@ do
     queueLuaCommand = function(_, c) dirCmds[#dirCmds + 1] = c end,
   }
   getObjectByID = function(id) return id == 201 and aiObj or nil end
-  be = { getPlayerVehicleID = function() return 1 end }
+  be = { getPlayerVehicleID = function() return 1 end, queueAllObjectLua = function() end }
   core_camera = { getPosition = function() return v(0, 0, 0) end }
   map = nil
   gameplay_traffic = {
@@ -925,7 +925,7 @@ do
               queueLuaCommand = function(_, c) cmds302[#cmds302 + 1] = c end },
   }
   getObjectByID = function(id) return objs[id] end
-  be = { getPlayerVehicleID = function() return 1 end }
+  be = { getPlayerVehicleID = function() return 1 end, queueAllObjectLua = function() end }
   core_camera = { getPosition = function() return v(0, 0, 0) end }
   map = nil
   gameplay_traffic = {
@@ -1187,7 +1187,7 @@ do
     queueLuaCommand = function() end,
   }
   getObjectByID = function(id) return id == 61 and dwellingCourierObj or nil end
-  be = { getPlayerVehicleID = function() return 1 end }
+  be = { getPlayerVehicleID = function() return 1 end, queueAllObjectLua = function() end }
   core_camera = { getPosition = function() return v(0, 0, 0) end }
   map = nil
   gameplay_traffic = {
@@ -1581,7 +1581,7 @@ do
     [404] = makeCar(404, 240, 0, 0, 0, 1, 0),   -- disabled on highway -> not boosted
   }
   getObjectByID = function(id) return objs[id] end
-  be = { getPlayerVehicleID = function() return 1 end }
+  be = { getPlayerVehicleID = function() return 1 end, queueAllObjectLua = function() end }
   core_camera = { getPosition = function() return v(0, 0, 0) end }
   gameplay_traffic = {
     getState = function() return 'on' end,
@@ -2217,8 +2217,8 @@ do
   -- Apply graph first so launchRespawned runs in N.update
   N.update(1, { -600, -600, 600, 600 })
   N.updateTrafficDirector(0.30, { x = 0, y = 0, z = 0, vx = 30, vy = 0 }, { -600, -600, 600, 600 })
-  T.check(tvars.enableRespawn == false and tdata[801].enableRespawn == false and tdata[802].enableRespawn == false,
-    'director: disables stock gameplay_traffic enableRespawn globally and per active AI vehicle')
+  T.check(tvars.enableRespawn == true and tdata[801].enableRespawn == true and tdata[802].enableRespawn == true,
+    'director: keeps stock gameplay_traffic enableRespawn enabled globally and per active AI vehicle')
   T.check(#tports == 1 and tports[1].id == 801 and tports[1].dmin == 430 and tports[1].dmax == 460
     and math.abs(tports[1].pos.z - 37.5) < 1e-6,
     'director (highway): rejects 0.5 motorway_link candidate, narrows range around valid 0.75 motorway with exact roadZ=37.5')
@@ -3231,6 +3231,189 @@ do
   T.check(N._startTraffic() == false and N.status().started == false,
     'startTraffic returns false and leaves started=false when gameplay_traffic is not yet loaded')
   gameplay_traffic, core_multiSpawn, gameplay_walk, extensions = gt0, cm0, gw0, ext0
+  N.reset()
+end
+
+-- Regression: 2+ minutes of driving across multiple navgraph rebuilds/reclips keeps AI traffic alive,
+-- preserves enableRespawn = true, repositions cars around the player, and retries if setupTraffic stays off.
+do
+  N.reset()
+  local keys = { 'map', 'gameplay_traffic', 'gameplay_parking', 'gameplay_walk', 'core_multiSpawn',
+    'core_camera', 'be', 'getObjectByID', 'getPlayerVehicle', 'simTimeAuthority', 'settings', 'vec3' }
+  local sg = {}
+  for _, k in ipairs(keys) do sg[k] = rawget(_G, k) end
+  local clock0 = os.clock
+  local tc0 = table.clear
+  local log0 = rawget(_G, 'log')
+  local simT = 100.0
+  os.clock = function() return simT end
+  table.clear = function(t) for k in pairs(t) do t[k] = nil end end
+  log = function() end
+  vec3 = function(x, y, z)
+    return {
+      x = x or 0, y = y or 0, z = z or 0,
+      length = function(self) return math.sqrt(self.x * self.x + self.y * self.y + self.z * self.z) end,
+      normalized = function(self)
+        local l = self:length()
+        if l < 1e-6 then return vec3(0, 0, 0) end
+        return vec3(self.x / l, self.y / l, self.z / l)
+      end,
+      dot = function(self, o) return self.x * o.x + self.y * o.y + self.z * o.z end,
+    }
+  end
+  simTimeAuthority = { getPause = function() return false end }
+  settings = { getValue = function() return nil end }
+  be = { getPlayerVehicleID = function() return 1 end, queueAllObjectLua = function() end }
+
+  local px, py = 0.0, 0.0
+  local pvx, pvy = 18.0, 0.0 -- ~65 km/h inner-city / arterial driving
+  local aiCars = {
+    [101] = { x = 80, y = 0, vx = 14, vy = 0, active = true },
+    [102] = { x = 160, y = 0, vx = 12, vy = 0, active = true },
+    [103] = { x = -40, y = 0, vx = 10, vy = 0, active = true },
+  }
+  local tdata = {
+    [101] = { isAi = true, enableRespawn = true, state = 'active', respawnCount = 0 },
+    [102] = { isAi = true, enableRespawn = true, state = 'active', respawnCount = 0 },
+    [103] = { isAi = true, enableRespawn = true, state = 'active', respawnCount = 0 },
+  }
+  local tvars = { activeAmount = 3, enableRespawn = true }
+  local trafficState = 'off'
+  local setupAttempts = 0
+  local teleports = 0
+
+  local function makeVehObj(getPos, getVel, isAct)
+    return {
+      getPosition = function() local x, y = getPos(); return vec3(x, y, 0) end,
+      getVelocity = function() local vx, vy = getVel(); return vec3(vx, vy, 0) end,
+      getDirectionVector = function() return vec3(1, 0, 0) end,
+      getActive = function() return isAct() end,
+      queueLuaCommand = function() end,
+    }
+  end
+  local playerObj = makeVehObj(function() return px, py end, function() return pvx, pvy end, function() return true end)
+  local aiObjs = {}
+  for id, c in pairs(aiCars) do
+    aiObjs[id] = makeVehObj(function() return c.x, c.y end, function() return c.vx, c.vy end, function() return c.active end)
+  end
+  getObjectByID = function(id)
+    if id == 1 then return playerObj end
+    return aiObjs[id]
+  end
+  getPlayerVehicle = function() return playerObj end
+  core_camera = {
+    getPosition = function() return vec3(px - 6, py, 3) end,
+    getForward = function() return vec3(1, 0, 0) end,
+  }
+
+  local currentNodes = {}
+  map = {
+    reset = function(nodes) currentNodes = nodes or {} end,
+    getMap = function() return { nodes = currentNodes } end,
+    findClosestRoad = function(pos)
+      local bestA, bestB, bestD = nil, nil, math.huge
+      for id, n in pairs(currentNodes) do
+        for nb in pairs(n.links or {}) do
+          local d = math.abs((pos.x or 0) - n.pos.x)
+          if d < bestD then bestD, bestA, bestB = d, id, nb end
+        end
+      end
+      return bestA, bestB, bestD
+    end,
+  }
+
+  gameplay_traffic = {
+    getState = function() return trafficState end,
+    setupTraffic = function()
+      setupAttempts = setupAttempts + 1
+      -- Simulate first attempt failing/returning early while autoParking is still spawning
+      if setupAttempts >= 2 then
+        trafficState = 'on'
+      end
+    end,
+    getTrafficVars = function() return tvars end,
+    setTrafficVars = function(v) for k, val in pairs(v) do tvars[k] = val end end,
+    getTrafficData = function() return tdata end,
+    getTrafficList = function() return { 101, 102, 103 } end,
+    getNumOfTraffic = function() return 3 end,
+    setActiveAmount = function(n) tvars.activeAmount = n end,
+    forceTeleport = function(id)
+      local c = aiCars[id]
+      if c then
+        teleports = teleports + 1
+        c.x = px + 120 + (teleports % 3) * 30
+        c.y = py
+        c.active = true
+        tdata[id].respawnCount = (tdata[id].respawnCount or 0) + 1
+      end
+    end,
+  }
+  gameplay_walk = {}
+  core_multiSpawn = {}
+
+  N.choice = { traffic = true, parked = false, police = false, trafficAmount = 3 }
+  local govMock = { roomFor = function() return true end, requestQuietSpike = function() end, noteFrame = function() end }
+
+  local function sendGraph(serial, cx)
+    local nodes, edges = {}, {}
+    for i = -8, 12 do
+      local id = 'n_' .. tostring(serial) .. '_' .. tostring(i)
+      nodes[id] = { cx + i * 80, 0, 0, 5 }
+    end
+    for i = -8, 11 do
+      edges[#edges + 1] = { 'n_' .. tostring(serial) .. '_' .. tostring(i),
+        'n_' .. tostring(serial) .. '_' .. tostring(i + 1), 0, 1, 1, 20, 1, 5 }
+    end
+    N.onMessage({
+      anchorId = 1, serial = serial,
+      data = { nodes = nodes, edges = edges, rules = { country = 'DE', rightHandDrive = false, turnOnRed = true } },
+    }, 1)
+  end
+
+  -- First navgraph apply: setupTraffic attempt #1 leaves state 'off' -> started must stay false
+  sendGraph(1, 0)
+  N.update(1, { -500, -500, 500, 500 }, govMock)
+  T.check(setupAttempts == 1 and N.status().started == false and trafficState == 'off',
+    'startTraffic does not lock started=true when setupTraffic leaves traffic off')
+
+  -- Simulate 150 seconds (2.5 minutes) of continuous driving with 6 navgraph updates & reclips
+  local serial = 1
+  for step = 1, 150 do
+    simT = simT + 1.0
+    px = px + pvx * 1.0
+    for id, c in pairs(aiCars) do
+      c.x = c.x + c.vx * 1.0
+    end
+    -- Periodically send new navgraph around the player (every ~25 s / ~450 m)
+    if step == 2 or step % 25 == 0 then
+      serial = serial + 1
+      sendGraph(serial, px)
+    end
+    -- Simulate a stale flag trying to disable enableRespawn at t=60s; navgraph must heal it back to true
+    if step == 60 then
+      tvars.enableRespawn = false
+      tdata[102].enableRespawn = false
+    end
+    local box = { px - 512, -512, px + 512, 512 }
+    N.update(1, box, govMock)
+    N.updateTrafficDirector(1.0, { x = px, y = py, z = 0, vx = pvx, vy = pvy }, box)
+  end
+
+  T.check(trafficState == 'on' and N.status().started == true and setupAttempts == 2,
+    '2.5-min drive: traffic recovers on retry and stays active across all navgraph rebuilds')
+  T.check(tvars.enableRespawn == true, '2.5-min drive: global enableRespawn stays true (never disabled)')
+  local activeCount = 0
+  for id, c in pairs(aiCars) do
+    if c.active then activeCount = activeCount + 1 end
+    T.check(tdata[id].enableRespawn == true, '2.5-min drive: vehicle ' .. tostring(id) .. ' enableRespawn stays true')
+  end
+  T.check(activeCount == 3, '2.5-min drive: all 3 AI traffic vehicles remain active (got ' .. tostring(activeCount) .. ')')
+  T.check(teleports >= 3, '2.5-min drive: AI traffic continuously repositioned around player (teleports=' .. tostring(teleports) .. ')')
+
+  os.clock = clock0
+  table.clear = tc0
+  if not log0 then log = nil end
+  for _, k in ipairs(keys) do _G[k] = sg[k] end
   N.reset()
 end
 T.done('test_navgraph')
