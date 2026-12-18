@@ -55,7 +55,7 @@ import revisit
 
 log = logging.getLogger("earthd.blockcache")
 
-FORMAT = 1                  # bump when what a file holds changes without a code change the code key sees
+FORMAT = 2                  # bump when what a file holds changes without a code change the code key sees; 2: coarse-DEM grading/snow invalidation
 SUBDIR = "blocks"
 NATIVE = 269                # earthfast's blockstore kernels
 HEIGHTS_LEVEL = 1           # zstd: 4.90 bytes a sample at 1, 4.85 at 3 (the low mantissa is noise), half the time

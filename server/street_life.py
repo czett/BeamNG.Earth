@@ -53,14 +53,30 @@ POSTER_GRID_COLS = 8
 POSTER_GRID_ROWS = 4
 POSTER_COUNT = POSTER_GRID_COLS * POSTER_GRID_ROWS  # 32
 
+# German-only / DACH-specific poster slots in the 8x4 (32-slot) `bne_posters` atlas:
+# REWE (0), EDEKA (1), ALDI (3), TELEKOM (4), DEUTSCHE BAHN (6), IKEA "NEUES ZUHAUSE" (7),
+# MEDIAMARKT (8), ARAL (10), SPARKASSE (12), HORNBACH (13), OBI (14), STADTTHEATER (16),
+# KUNSTMUSEUM (17), PHILHARMONIE (18), STADTFEST (19), DM (20), ROSSMANN (21), BAUHAUS (22),
+# VOLKSBANK (24), STADTWERKE (25), BÄCKEREI (26), OPEN AIR KINO (27), STADTRADELN (28),
+# KAUFLAND (29), ADAC (30), BOTANISCHER GARTEN (31).
+DACH_ONLY_POSTER_SLOTS: frozenset[int] = frozenset({
+    0, 1, 3, 4, 6, 7, 8, 10, 12, 13, 14,
+    16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 28, 29, 30, 31,
+})
+# International / pan-regional brand slots safe outside DACH:
+# LIDL (2), VODAFONE (5), McDONALD'S (9), SIXT (11), SHELL V-POWER (15), DECATHLON (23).
+INTERNATIONAL_EU_POSTER_SLOTS: tuple[int, ...] = (2, 5, 9, 11, 15, 23)
+INTERNATIONAL_GLOBAL_POSTER_SLOTS: tuple[int, ...] = (5, 9, 11, 15, 23)
+
 # Regional poster slot preferences in the 8x4 (32-slot) `bne_posters` atlas
 REGION_POSTER_SLOTS: dict[str, tuple[int, ...]] = {
-    "temperate_eu":  tuple(range(32)),
-    "balkan_med":    (0, 2, 3, 5, 7, 9, 11, 15, 16, 17, 18, 19, 23, 25, 26, 27, 29, 31),
-    "levant_mena":   (2, 5, 7, 9, 11, 15, 17, 18, 23, 26, 27, 31),
-    "north_america": (2, 5, 7, 9, 11, 15, 17, 18, 23, 27, 31),
-    "east_asia":     (2, 5, 7, 9, 11, 15, 17, 18, 23, 27, 31),
-    "global":        tuple(range(32)),
+    "dach":          tuple(range(32)),
+    "temperate_eu":  INTERNATIONAL_EU_POSTER_SLOTS,
+    "balkan_med":    INTERNATIONAL_EU_POSTER_SLOTS,
+    "levant_mena":   INTERNATIONAL_GLOBAL_POSTER_SLOTS,
+    "north_america": INTERNATIONAL_GLOBAL_POSTER_SLOTS,
+    "east_asia":     INTERNATIONAL_GLOBAL_POSTER_SLOTS,
+    "global":        INTERNATIONAL_GLOBAL_POSTER_SLOTS,
 }
 
 # Vertex colors (RGBA uint8)
@@ -122,8 +138,16 @@ def _pick_poster_slot(
     salt: int = 0,
     used_slots: set[int] | None = None,
 ) -> int:
-    """Pick a spatially well-distributed poster slot that avoids repeating recent/adjacent slots."""
-    pool = REGION_POSTER_SLOTS.get(region_id or "global", REGION_POSTER_SLOTS["global"])
+    """Pick a spatially well-distributed poster slot that avoids repeating recent/adjacent slots.
+
+    Excludes German-only / DACH ad slots whenever `region_id != "dach"`.
+    """
+    rid = (region_id or "global").strip().lower()
+    pool = REGION_POSTER_SLOTS.get(rid, INTERNATIONAL_GLOBAL_POSTER_SLOTS)
+    if rid != "dach":
+        filtered = tuple(s for s in pool if s not in DACH_ONLY_POSTER_SLOTS)
+        if filtered:
+            pool = filtered
     wx, wy = _world_xy_for_key(x, y, frame=frame)
     gx = int(math.floor(wx / 16.0))
     gy = int(math.floor(wy / 16.0))
@@ -131,7 +155,7 @@ def _pick_poster_slot(
     base = _spatial_hash_u32(gx, gy, salt) % n
     if used_slots and len(used_slots) < n:
         # Walk with a coprime stride so adjacent billboards/CLPs never pick the same design
-        stride = 7 if n % 7 != 0 else 5
+        stride = next((s for s in (7, 5, 3, 2, 1) if math.gcd(s, n) == 1), 1)
         for step in range(n):
             cand = pool[(base + step * stride) % n]
             if cand not in used_slots:

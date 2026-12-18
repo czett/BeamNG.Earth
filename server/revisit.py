@@ -893,7 +893,7 @@ def code_key():
         return _code[0]
 
 
-BLD_GEOM_VERSION = 1        # bump when building mesh geometry/UVs change (revisit.key)
+BLD_GEOM_VERSION = 2        # bump when building mesh geometry/UVs change (revisit.key); 2: rooftop_props merge + regional billboards
 ORTHO_ROOF_VERSION = 1      # bump when ortho roof texture/projection changes (revisit.key)
 ATLAS_SCHEMA_VERSION = 1    # bump when DE material/atlas schema changes (revisit.key)
 
@@ -1047,7 +1047,7 @@ GENS_KEPT = 6               # generations kept in the file
 GENS_FILE = "generations.json"
 # (the kinds read so: a geotile's road content, an anchor's skin of it, a geotile's trees, an anchor's sign tile, a
 # block's photo, a terrain block. Not the far field's: nothing builds those behind a session yet)
-READ_FORMAT = {"roadsg": 2, "rskin": 2, "vegg": 1, "signs": 1, "basephoto": 1, "block": 1}
+READ_FORMAT = {"roadsg": 3, "rskin": 3, "vegg": 1, "signs": 1, "basephoto": 2, "block": 2}
 STALE_KINDS = frozenset(READ_FORMAT) - {"block"}
 ALTS_KEPT = 50000
 _alts = {}                  # current key -> [(generation id, that generation's key)] (key() in a stale scope)

@@ -644,6 +644,78 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
         n1 /= np.linalg.norm(n1)
         self.assertLess(float(np.dot(n0, n1)), -0.99, "front/back billboard faces must have opposite outward normals")
 
+    def test_buildings_build_parts_merges_rooftop_props_for_non_dach_regions(self):
+        """Regression test (Sofia 2026-12-18): rooftop_props.build_tile_rooftop_props returns a buildings-format
+        6-tuple `(verts, uvs, tris, tri_mats_ndarray, mats, colors)`. buildings.build_parts must merge it without
+        raising `AttributeError: 'numpy.ndarray' object has no attribute 'get'` for balkan_med/levant_mena/east_asia."""
+        import buildings
+
+        ring = np.array([[0.0, 0.0], [16.0, 0.0], [16.0, 12.0], [0.0, 12.0]], dtype=np.float64)
+        coords_by_pack = {
+            "balkan_med": (42.66252, 23.31710),   # Sofia
+            "levant_mena": (30.0444, 31.2357),    # Cairo
+            "east_asia": (35.6812, 139.7671),     # Tokyo
+        }
+        for pack, (la, lo) in coords_by_pack.items():
+            spec = buildings.plan(
+                ring,
+                {"height": 12.0, "roof_shape": "flat", "brand": "McDonald's", "name": "McDonald's"},
+                lat=la,
+                lon=lo,
+            )
+            self.assertEqual(spec.region_pack, pack)
+            parts = buildings.build_parts([(spec, 0.0, 0.0)], with_lod=True)
+            self.assertTrue(parts, f"build_parts must succeed for region_pack={pack}")
+            verts, uvs, tris, tmats, mats, colors = parts[0][:6]
+            self.assertGreater(len(verts), 0)
+            self.assertGreater(len(tris), 0)
+            self.assertEqual(len(tmats), len(tris))
+            self.assertEqual(len(colors), len(verts))
+            self.assertIn("bne_bld_panel", mats, f"rooftop_props material must be merged for {pack}")
+
+    def test_billboards_exclude_german_only_slots_outside_dach(self):
+        """Regression test (Sofia/Algeria 2026-12-18): German-only posters (REWE, EDEKA, NEUES ZUHAUSE, Sparkasse,
+        Aral, Hornbach, OBI, ADAC, etc.) must NEVER be emitted whenever region_pack != 'dach'."""
+        # German-only slots explicitly banned outside DACH
+        banned_slots = {0, 1, 3, 4, 6, 7, 8, 10, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 28, 29, 30, 31}
+        self.assertTrue(banned_slots.issubset(street_life.DACH_ONLY_POSTER_SLOTS))
+
+        for region in ("balkan_med", "levant_mena", "temperate_eu", "north_america", "east_asia", "global"):
+            pool = set(street_life.REGION_POSTER_SLOTS[region])
+            self.assertTrue(pool, f"region {region} must have international poster slots")
+            self.assertFalse(pool & street_life.DACH_ONLY_POSTER_SLOTS,
+                             f"region {region} leaked DACH-only poster slots: {pool & street_life.DACH_ONLY_POSTER_SLOTS}")
+            # Exercise _pick_poster_slot across many spatial cells
+            used = set()
+            for gx in range(0, 640, 32):
+                for gy in range(0, 640, 64):
+                    slot = street_life._pick_poster_slot(float(gx), float(gy), region, salt=11, used_slots=used)
+                    self.assertNotIn(slot, street_life.DACH_ONLY_POSTER_SLOTS,
+                                     f"_pick_poster_slot returned German-only slot {slot} for {region}")
+                    used.add(slot)
+                    if len(used) >= len(pool):
+                        used.clear()
+
+        # End-to-end build_tile_street_life in Sofia (balkan_med) and Algeria (levant_mena)
+        arterial = [
+            (1, types.SimpleNamespace(cls="primary", kind="paved", width=11.0),
+             np.array([[0.0, 0.0], [160.0, 0.0], [320.0, 0.0], [480.0, 0.0], [640.0, 0.0]], dtype=np.float64)),
+        ]
+        for region in ("balkan_med", "levant_mena"):
+            res = street_life.build_tile_street_life(
+                roads=arterial,
+                bus_stops=[{"xy": (80.0, 9.0), "z": 0.0}],
+                region_id=region,
+            )
+            self.assertIsNotNone(res)
+            for pl in res["placements"]:
+                if pl["poster_slot"] >= 0:
+                    self.assertNotIn(pl["poster_slot"], street_life.DACH_ONLY_POSTER_SLOTS,
+                                     f"{region} placement emitted German-only slot: {pl}")
+
+        # DACH retains full 32-slot atlas access
+        self.assertEqual(len(street_life.REGION_POSTER_SLOTS["dach"]), 32)
+
 
 if __name__ == "__main__":
     unittest.main()

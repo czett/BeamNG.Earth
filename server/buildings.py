@@ -3340,8 +3340,25 @@ def _concat(meshes):
 
 
 def _from_cdae_mesh(mesh):
-    """Convert `(verts, norms, uvs, tris_by_mat, mats, colors)` to buildings' `(verts, uvs, tris, tri_mats, mats, colors)`."""
-    verts, _norms, uvs, tris_by_mat, mats, colors = mesh
+    """Convert either a cdae-dict mesh `(verts, norms, uvs, tris_by_mat, mats, colors)` or an already-packed
+    buildings mesh `(verts, uvs, tris, tri_mats, mats, colors)` (e.g. `rooftop_props.build_tile_rooftop_props`)
+    to buildings' `(verts, uvs, tris, tri_mats, mats, colors)` tuple."""
+    if mesh is None or len(mesh) < 6:
+        return None
+    if not isinstance(mesh[3], dict):
+        verts, uvs, tris, tmats, mats, colors = mesh[:6]
+        t_arr = np.asarray(tris, dtype=np.int32)
+        if len(t_arr) == 0:
+            return None
+        return (
+            np.asarray(verts, dtype=np.float32),
+            np.asarray(uvs, dtype=np.float32),
+            t_arr,
+            np.asarray(tmats, dtype=np.int32),
+            tuple(mats),
+            np.asarray(colors, dtype=np.uint8),
+        )
+    verts, _norms, uvs, tris_by_mat, mats, colors = mesh[:6]
     mats_list = list(mats)
     tris_parts = []
     tmats_parts = []

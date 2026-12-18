@@ -114,6 +114,8 @@ CONT_JOIN_M = 0.5           # m: the heights two pieces of one road meet at, if 
 WELD_ON = os.environ.get("BNE_WELD_CONTINUATIONS", "on") != "off"
 WELD_TAPER_M = 20.0         # m over which two same-road pieces meet at one height (weld_continuations)
 WELD_MAX_STEP_M = 1.0       # m: a bigger step is a real junction / bad data, not a split piece
+CROSS_CELL_WELD_MAX_M = 20.0  # m: max same-rid cell-boundary ramp step welded smoothly in merge_plan_set
+CROSS_CELL_WELD_RUN_M = 48.0  # m: max reach from cell-boundary join (stays strictly within _keys' 60 m pad so single-cell & multi-cell queries agree)
 # Roads side by side agree in height (share_corridors): a fork's branches, a slip road along its motorway or the road it
 # joins, a dual carriageway's halves, a road dipped under a deck and the ramp beside it (GitHub #1043, #1045)
 CORRIDOR_ON = os.environ.get("BNE_SHARE_CORRIDORS", "on") != "off"
@@ -7831,7 +7833,8 @@ class _Planner:
         lat = np.asarray(lat, np.float64)
         lon = np.asarray(lon, np.float64)
         # (the vanilla slopes reach BATTER_R_MAX past a core, not T_MAX: their roads' cells too, BATTER_ON)
-        pad = ((BATTER_R_MAX if BATTER_ON else T_MAX) + 40.0 if reach_m is None else reach_m) / 111320.0
+        t_reach = BATTER_R_MAX if BATTER_ON else (COARSE_T_MAX if COARSE_SMOOTH_ON else T_MAX)
+        pad = (t_reach + 40.0 if reach_m is None else reach_m) / 111320.0
         padlon = pad / max(0.05, dmath.cos(math.radians(float(np.mean(lat)))))
         keys = mapcells.cells_for_points(lat, lon, pad, padlon)
         if len(keys) > SPREAD_CELLS:        # points far apart: only the cells around them
@@ -8978,12 +8981,168 @@ def rail_yield_pieces(xy, z, roads_, half):
     return out
 
 
+_MAJOR_RANKS = frozenset((GRADE_RANK_BUILT + 16, GRADE_RANK_BUILT + 18, 16, 18))
+
+
+def _weld_cross_cell_ramps(plans):
+    """Weld same-road (`rid >= 0`) elevation discontinuities > WELD_MAX_STEP_M created when a raised bridge approach or
+    ramp crosses a z14 cell boundary (one cell ran ramp_envelope, the neighbouring cell did not: Sofia 42.64377, 23.31341).
+    Ramps the lower piece down smoothly at RAMP_GRADE (6 %) and eases any directly connected non-major side roads that
+    touch the raised section. Fast O(N) no-op when no same-rid pair has a step > WELD_MAX_STEP_M."""
+    if not plans:
+        return
+    by_rid = {}
+    for i, p in enumerate(plans):
+        rid = getattr(p, "rid", -1)
+        if rid is not None and rid >= 0 and len(p.xy) >= 2:
+            by_rid.setdefault(int(rid), []).append(i)
+    seeds = []  # (low_idx, low_v, target_z, join_xy)
+    for idxs in by_rid.values():
+        if len(idxs) < 2:
+            continue
+        for a_pos in range(len(idxs)):
+            i = idxs[a_pos]
+            pi = plans[i]
+            abi = getattr(pi, "abut", (False, False))
+            for b_pos in range(a_pos + 1, len(idxs)):
+                j = idxs[b_pos]
+                pj = plans[j]
+                abj = getattr(pj, "abut", (False, False))
+                for ei_flag, ei in ((0, 0), (1, len(pi.xy) - 1)):
+                    if abi[ei_flag]:
+                        continue
+                    qi = pi.xy[ei, :2]
+                    zi = float(pi.z[ei])
+                    for ej_flag, ej in ((0, 0), (1, len(pj.xy) - 1)):
+                        if abj[ej_flag]:
+                            continue
+                        qj = pj.xy[ej, :2]
+                        if dnp.hypot(*(qi - qj)) > CHAIN_JOIN_M:
+                            continue
+                        zj = float(pj.z[ej])
+                        dz = abs(zi - zj)
+                        if WELD_MAX_STEP_M < dz <= CROSS_CELL_WELD_MAX_M:
+                            if zi > zj:
+                                seeds.append((j, ej, zi, qj))
+                            else:
+                                seeds.append((i, ei, zj, qi))
+    if not seeds:
+        return
+    arcs = {}
+    def _arc(idx):
+        a = arcs.get(idx)
+        if a is None:
+            xy = np.asarray(plans[idx].xy, np.float64)[:, :2]
+            a = np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))]
+            arcs[idx] = a
+        return a
+
+    zs = {}
+    join_pts = {}
+    for low_i, low_v, target_z, q_join in seeds:
+        cur = zs.get(low_i)
+        if cur is None:
+            cur = np.asarray(plans[low_i].z, np.float64).copy()
+            zs[low_i] = cur
+        dz = target_z - float(cur[low_v])
+        if dz <= 0.01:
+            continue
+        xy = np.asarray(plans[low_i].xy, np.float64)[:, :2]
+        a = _arc(low_i)
+        s = np.abs(a - a[low_v])
+        eu = dnp.hypot(*(xy - q_join).T)
+        # Fit the ramp inside CROSS_CELL_WELD_RUN_M Euclidean distance from the cell-boundary join so every query
+        # (single-cell chunk or multi-cell batch) that sees the modified segment also loads both cells via _keys().
+        in_pad = eu <= CROSS_CELL_WELD_RUN_M
+        max_s = float(s[in_pad].max()) if in_pad.any() else 0.0
+        run = min(max(WELD_TAPER_M, dz / RAMP_GRADE), max(max_s, WELD_TAPER_M))
+        if max_s > 1e-3:
+            run = min(run, max_s)
+        u = np.clip(s / max(run, 1e-6), 0.0, 1.0)
+        # Smoothstep-blended linear ramp (gentle transition at endpoints, zero cliff, strictly 0 beyond run)
+        # Use 0.5 * (1 - u) + 0.5 * 0.5 * (1 + cos(pi * u)) so max grade stays bounded (~1.28x linear) and C1 at ends
+        w = np.where(in_pad, 0.5 * (1.0 - u) + 0.25 * (1.0 + dnp.cos(math.pi * u)), 0.0)
+        lo_z = np.maximum(cur, cur + dz * w)
+        if (lo_z - cur).max() > 0.01:
+            zs[low_i] = lo_z
+            join_pts[low_i] = q_join
+
+    if not zs:
+        return
+
+    # Ease any non-major, non-abutment plans touching the raised portions of welded ramps so side roads never step off
+    for _round in range(6):
+        changed_any = False
+        raised_ids = list(zs.keys())
+        for r_idx in raised_ids:
+            rp = plans[r_idx]
+            rz = zs[r_idx]
+            r_orig = np.asarray(rp.z, np.float64)
+            r_up = (rz - r_orig) > 0.05
+            if not r_up.any():
+                continue
+            r_xy = np.asarray(rp.xy, np.float64)[r_up, :2]
+            r_z = rz[r_up]
+            q_origin = join_pts.get(r_idx, r_xy[0])
+            pad = float(rp.half) + CHAIN_JOIN_M + 2.0
+            rx0, ry0 = float(r_xy[:, 0].min()) - pad, float(r_xy[:, 1].min()) - pad
+            rx1, ry1 = float(r_xy[:, 0].max()) + pad, float(r_xy[:, 1].max()) + pad
+            for j, pj in enumerate(plans):
+                if j == r_idx or len(pj.xy) < 2:
+                    continue
+                if getattr(pj, "rank", GRADE_RANK_NONE) in _MAJOR_RANKS:
+                    continue
+                bx0, by0, bx1, by1 = pj.bbox
+                if bx1 < rx0 or bx0 > rx1 or by1 < ry0 or by0 > ry1:
+                    continue
+                abj = getattr(pj, "abut", (False, False))
+                cur_j = zs.get(j)
+                if cur_j is None:
+                    cur_j = np.asarray(pj.z, np.float64)
+                pj_orig = np.asarray(pj.z, np.float64)
+                pj_xy = np.asarray(pj.xy, np.float64)[:, :2]
+                updated_j = None
+                for ej_flag, ej in ((0, 0), (1, len(pj.xy) - 1)):
+                    if abj[ej_flag]:
+                        continue
+                    q = pj_xy[ej]
+                    d = dnp.hypot(*(r_xy - q).T)
+                    k = int(np.argmin(d))
+                    if d[k] <= CHAIN_JOIN_M + float(rp.half):
+                        if abs(float(r_orig[r_up][k]) - float(pj_orig[ej])) > RAMP_GORE_FLOOR_DZ_M:
+                            continue
+                        dz_j = float(r_z[k]) - float(cur_j[ej])
+                        if dz_j > BREAK_STEP_M:
+                            if updated_j is None:
+                                updated_j = cur_j.copy()
+                            aj = _arc(j)
+                            sj = np.abs(aj - aj[ej])
+                            euj = dnp.hypot(*(pj_xy - q_origin).T)
+                            in_pad_j = euj <= CROSS_CELL_WELD_RUN_M
+                            max_sj = float(sj[in_pad_j].max()) if in_pad_j.any() else 0.0
+                            run_j = min(max(WELD_TAPER_M, dz_j / RAMP_GRADE), max(max_sj, 1e-3)) if max_sj > 1e-3 else WELD_TAPER_M
+                            uj = np.clip(sj / max(run_j, 1e-6), 0.0, 1.0)
+                            wj = np.where(in_pad_j, 0.5 * (1.0 - uj) + 0.25 * (1.0 + dnp.cos(math.pi * uj)), 0.0)
+                            updated_j = np.maximum(updated_j, updated_j + dz_j * wj)
+                if updated_j is not None and (updated_j - cur_j).max() > 0.01:
+                    zs[j] = updated_j
+                    join_pts[j] = q_origin
+                    changed_any = True
+        if not changed_any:
+            break
+
+    for idx, z_new in zs.items():
+        plans[idx] = _replan(plans[idx], plans[idx].xy, z_new, cut=True)
+
+
 def merge_plan_set(plans):
     """A plan set's merge as _Planner._plan_set makes it, in one Rust call (planset::plan_merge, one reading of the
     plans): weld_continuations (WELD_ON; a failure logged, the plans left as they were), trim_side_mouths
     (TRIM_SIDE_MOUTHS_ON), each with the plans' own ranks, on plans (a plain [Plan], in place); returns PlanPack(plans)."""
     import fast
     fast.require(560, "plan_merge")     # (217: the trimmed plans' banks / widens; 283: the plans' flags, _plan_flags)
+    if WELD_ON and plans:
+        _weld_cross_cell_ramps(plans)
     f64 = np.float64
     xy, off, z = _plan_lines(plans)
     wds = [getattr(p, "widen", None) for p in plans]
@@ -10028,7 +10187,9 @@ BREAK_STEP_M = 0.3          # m: roads meeting this far apart at a node are a br
 BREAK_GRADE = 0.12          # ... and a raised road climbing faster than this (and than before the passes)
 RAMP_GRADE = 0.06            # the steepest a road is left climbing to a raised junction or approach (ramp_envelope)
 RAMP_NODE_M = 1.5           # m: road ends this close are one node
+RAMP_GORE_FLOOR_DZ_M = 1.5  # m: max pre-ramp floor gap to merge an offset gore/slip-road endpoint inside carriageway width
 RAMP_REACH_M = 400.0        # m along the roads from a raised one the envelope goes at most
+RAMP_MAX_REACH_M = 1200.0   # m: extended reach when a hillside ramp is still >= BREAK_STEP_M above ground at RAMP_REACH_M
 
 
 RAMP_FLOOR_NOW = os.environ.get("BNE_RAMP_FLOOR_NOW", "on") != "off"
@@ -10069,77 +10230,157 @@ def ramp_envelope(plans, specs, seeds, held=(), floor=None):
     # plans took over 90 s, the four road processes waiting on its plan lock, 2026-11-10)
     lo = np.array([xy.min(0) if len(xy) else (np.inf, np.inf) for xy in xys], np.float64)
     hi = np.array([xy.max(0) if len(xy) else (-np.inf, -np.inf) for xy in xys], np.float64)
-    reach = RAMP_REACH_M + RAMP_NODE_M + 20.0
-    near = np.zeros(n, bool)
-    for i in seeds:
-        near |= ((lo <= hi[i] + reach) & (hi >= lo[i] - reach)).all(axis=1)
-    cand = np.flatnonzero(near).tolist()
-    arcs = [np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))] if len(xy) >= 2 and near[i] else
-            np.zeros(max(len(xy), 1)) for i, xy in enumerate(xys)]
-    # nodes: clusters of road ends (a grid of RAMP_NODE_M cells, its neighbours looked in); members (plan, arc position,
-    # vertex index)
-    centres, members, grid = [], [], {}
-    for i in cand:
-        if len(xys[i]) < 1:
-            continue
-        for e in (0, 1):
-            q = xys[i][0 if e == 0 else -1]
-            gx, gy = int(math.floor(q[0] / RAMP_NODE_M)), int(math.floor(q[1] / RAMP_NODE_M))
-            found = None
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    for c in grid.get((gx + dx, gy + dy), ()):
-                        if dnp.hypot(*(centres[c] - q)) <= RAMP_NODE_M:
-                            found = c
+
+    def _build_graph(reach_m):
+        reach = reach_m + RAMP_NODE_M + 20.0
+        near = np.zeros(n, bool)
+        for i in seeds:
+            near |= ((lo <= hi[i] + reach) & (hi >= lo[i] - reach)).all(axis=1)
+        cand = np.flatnonzero(near).tolist()
+        arcs_ = [np.r_[0.0, np.cumsum(dnp.hypot(*np.diff(xy, axis=0).T))] if len(xy) >= 2 and near[i] else
+                 np.zeros(max(len(xy), 1)) for i, xy in enumerate(xys)]
+        # nodes: clusters of road ends (a grid of RAMP_NODE_M cells, its neighbours looked in); members (plan, arc position,
+        # vertex index)
+        centres_, members_, grid_ = [], [], {}
+        for i in cand:
+            if len(xys[i]) < 1:
+                continue
+            for e in (0, 1):
+                q = xys[i][0 if e == 0 else -1]
+                gx, gy = int(math.floor(q[0] / RAMP_NODE_M)), int(math.floor(q[1] / RAMP_NODE_M))
+                found = None
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        for c in grid_.get((gx + dx, gy + dy), ()):
+                            if dnp.hypot(*(centres_[c] - q)) <= RAMP_NODE_M:
+                                found = c
+                                break
+                        if found is not None:
                             break
                     if found is not None:
                         break
-                if found is not None:
-                    break
-            m = (i, float(arcs[i][0 if e == 0 else -1]), 0 if e == 0 else len(xys[i]) - 1)
-            if found is None:
-                centres.append(q)
-                members.append([m])
-                grid.setdefault((gx, gy), []).append(len(centres) - 1)
-            else:
-                members[found].append(m)
-    # a node on another road's middle: that road's nearest vertex joins it
-    # (the roads whose box a node is within, all of them at once per node: asked road by road, two small numpy calls a
-    # pair, a city tile's 1,587 plans made 3.6 million of them and this loop was 15 % of the tile, Sydney 2026-11-14)
-    mid = np.array([i for i in cand if len(xys[i]) >= 3], np.int64)
-    mid_half = np.array([float(plans[i][1].half) for i in mid], np.float64)[:, None]
-    mid_lo, mid_hi = lo[mid], hi[mid]
-    for c, ms in zip(centres, members):
-        own = {i for i, _a, _v in ms}
-        inside = ((mid_lo <= (c + RAMP_NODE_M)[None, :] + mid_half).all(axis=1)
-                  & (mid_hi >= (c - RAMP_NODE_M)[None, :] - mid_half).all(axis=1))
-        for i in mid[inside].tolist():
-            if i in own:
-                continue
-            d = dnp.hypot(*(xys[i] - c).T)
-            v = int(np.argmin(d))
-            if 0 < v < len(xys[i]) - 1 and d[v] <= RAMP_NODE_M + float(plans[i][1].half):
-                ms.append((i, float(arcs[i][v]), v))
-    plan_nodes = [[] for _ in range(n)]
-    for k, ms in enumerate(members):
-        for i, a_, v in ms:
-            plan_nodes[i].append((k, a_, v))
-    fixed = {k for k, ms in enumerate(members)
-             if any((specs[i] is not None and _never_raised(specs[i])) or i in held for i, _a, _v in ms)}
-    # (only the roads within RAMP_REACH_M of a raised one, along the network)
-    dist = {i: 0.0 for i in seeds}
-    frontier = list(seeds)
-    while frontier:
-        nxt = []
-        for i in frontier:
-            for k, _a, _v in plan_nodes[i]:
-                for j, _a2, _v2 in members[k]:
-                    if j not in dist and dist[i] <= RAMP_REACH_M:
-                        dist[j] = dist[i] + float(arcs[j][-1])
-                        nxt.append(j)
-        frontier = nxt
-    scope = [i for i in dist if specs[i] is not None and not _never_raised(specs[i]) and i not in held
-             and len(arcs[i]) >= 2]
+                m = (i, float(arcs_[i][0 if e == 0 else -1]), 0 if e == 0 else len(xys[i]) - 1)
+                if found is None:
+                    centres_.append(q)
+                    members_.append([m])
+                    grid_.setdefault((gx, gy), []).append(len(centres_) - 1)
+                else:
+                    members_[found].append(m)
+        # Gore / wide-carriageway endpoint merge: a slip-road or trimmed side-road mouth whose endpoint lies inside
+        # another at-grade road's carriageway (RAMP_NODE_M < d <= max(road_half_a, road_half_b)) at the same pre-ramp
+        # ground level (|dz_floor| <= RAMP_GORE_FLOOR_DZ_M) must share that ramp node, or the boulevard rises into the
+        # sky while the gore 3 m beside it drops off a sheer cliff (Sofia 42.64377, 23.31341).
+        nc = len(centres_)
+        if nc >= 2:
+            c_xy = np.asarray(centres_, np.float64)
+            c_rh = np.array([
+                max((float(getattr(plans[i][1], "road_half", plans[i][1].half))
+                     for i, _a, _v in ms
+                     if specs[i] is not None and TUNNEL_TAG not in str(plans[i][0])),
+                    default=0.0)
+                for ms in members_
+            ], np.float64)
+            c_fl = np.array([
+                float(np.median([
+                    float(floor[i][v]) if floor is not None and len(floor[i]) == len(plans[i][1].z)
+                    else float(plans[i][1].z[v])
+                    for i, _a, v in ms
+                ]))
+                for ms in members_
+            ], np.float64)
+            max_rh = float(c_rh.max()) if nc else 0.0
+            if max_rh > RAMP_NODE_M:
+                cell_sz = max(max_rh, RAMP_NODE_M)
+                g2 = {}
+                for idx_c in range(nc):
+                    if c_rh[idx_c] <= 0.0:
+                        continue
+                    g2.setdefault((int(math.floor(c_xy[idx_c, 0] / cell_sz)),
+                                   int(math.floor(c_xy[idx_c, 1] / cell_sz))), []).append(idx_c)
+                parent = list(range(nc))
+                def _find(u):
+                    while parent[u] != u:
+                        parent[u] = parent[parent[u]]
+                        u = parent[u]
+                    return u
+                for idx_a in range(nc):
+                    if c_rh[idx_a] <= 0.0:
+                        continue
+                    gx = int(math.floor(c_xy[idx_a, 0] / cell_sz))
+                    gy = int(math.floor(c_xy[idx_a, 1] / cell_sz))
+                    for dx in (-1, 0, 1):
+                        for dy in (-1, 0, 1):
+                            for idx_b in g2.get((gx + dx, gy + dy), ()):
+                                if idx_b <= idx_a:
+                                    continue
+                                lim = max(c_rh[idx_a], c_rh[idx_b])
+                                if lim <= RAMP_NODE_M:
+                                    continue
+                                if (dnp.hypot(*(c_xy[idx_a] - c_xy[idx_b])) <= lim
+                                        and abs(c_fl[idx_a] - c_fl[idx_b]) <= RAMP_GORE_FLOOR_DZ_M):
+                                    # Only merge distinct road sets (never collapse a short road onto itself)
+                                    ra, rb = _find(idx_a), _find(idx_b)
+                                    if ra != rb:
+                                        plans_a = {i for i, _a, _v in members_[ra]}
+                                        plans_b = {i for i, _a, _v in members_[rb]}
+                                        if not (plans_a & plans_b):
+                                            parent[rb] = ra
+                if any(parent[u] != u for u in range(nc)):
+                    grouped = {}
+                    for u in range(nc):
+                        r = _find(u)
+                        grouped.setdefault(r, []).append(u)
+                    new_centres, new_members = [], []
+                    for r, us in grouped.items():
+                        new_centres.append(c_xy[us].mean(axis=0))
+                        merged_ms = []
+                        for u in us:
+                            merged_ms.extend(members_[u])
+                        new_members.append(merged_ms)
+                    centres_, members_ = new_centres, new_members
+        # a node on another road's middle: that road's nearest vertex joins it
+        # (the roads whose box a node is within, all of them at once per node: asked road by road, two small numpy calls a
+        # pair, a city tile's 1,587 plans made 3.6 million of them and this loop was 15 % of the tile, Sydney 2026-11-14)
+        mid = np.array([i for i in cand if len(xys[i]) >= 3], np.int64)
+        mid_half = np.array([float(plans[i][1].half) for i in mid], np.float64)[:, None]
+        mid_lo, mid_hi = lo[mid], hi[mid]
+        for c, ms in zip(centres_, members_):
+            own = {i for i, _a, _v in ms}
+            inside = ((mid_lo <= (c + RAMP_NODE_M)[None, :] + mid_half).all(axis=1)
+                      & (mid_hi >= (c - RAMP_NODE_M)[None, :] - mid_half).all(axis=1))
+            for i in mid[inside].tolist():
+                if i in own:
+                    continue
+                d = dnp.hypot(*(xys[i] - c).T)
+                v = int(np.argmin(d))
+                if 0 < v < len(xys[i]) - 1 and d[v] <= RAMP_NODE_M + float(plans[i][1].half):
+                    ms.append((i, float(arcs_[i][v]), v))
+        pnodes = [[] for _ in range(n)]
+        for k, ms in enumerate(members_):
+            for i, a_, v in ms:
+                pnodes[i].append((k, a_, v))
+        fixed_ = {k for k, ms in enumerate(members_)
+                  if any((specs[i] is not None and _never_raised(specs[i])) or i in held for i, _a, _v in ms)}
+        return arcs_, centres_, members_, pnodes, fixed_
+
+    def _collect_scope(arcs_, members_, pnodes, reach_m):
+        dist_ = {i: 0.0 for i in seeds}
+        frontier = list(seeds)
+        while frontier:
+            nxt = []
+            for i in frontier:
+                for k, _a, _v in pnodes[i]:
+                    for j, _a2, _v2 in members_[k]:
+                        if j not in dist_ and dist_[i] <= reach_m:
+                            dist_[j] = dist_[i] + float(arcs_[j][-1])
+                            nxt.append(j)
+            frontier = nxt
+        return dist_, [i for i in dist_ if specs[i] is not None and not _never_raised(specs[i]) and i not in held
+                       and len(arcs_[i]) >= 2]
+
+    cur_reach = RAMP_REACH_M
+    arcs, centres, members, plan_nodes, fixed = _build_graph(cur_reach)
+    dist, scope = _collect_scope(arcs, members, plan_nodes, cur_reach)
     z = {i: np.asarray(plans[i][1].z, np.float64).copy() for i in scope}
     log.debug("grading: ramp envelope: %d plans, %d seeds, %d in scope (rids %s), %d held, %d nodes (%d fixed)", n,
               len(seeds), len(scope), sorted({getattr(plans[i][1], "rid", -1) for i in scope})[:40], len(held),
@@ -10161,63 +10402,92 @@ def ramp_envelope(plans, specs, seeds, held=(), floor=None):
     steep = {i for i in scope if too_steep(i, z[i]).any()}
     if not broken and not steep:
         return
-    fix_h = {}
-    for k in fixed & broken:       # (a fixed node only bounds the roads round it where they break there)
-        hs = [float(np.asarray(plans[i][1].z, np.float64)[v]) for i, _a, v in members[k]
-              if (specs[i] is not None and _never_raised(specs[i])) or i in held]
-        if hs:
-            fix_h[k] = max(hs)
-    if fix_h:                   # (the ceiling from the fixed nodes)
-        up = {i: np.full(len(z[i]), np.inf) for i in scope}
-        for _round in range(12):
+
+    def _solve_envelope():
+        nonlocal broken, steep
+        fix_h = {}
+        for k in fixed & broken:       # (a fixed node only bounds the roads round it where they break there)
+            hs = [float(np.asarray(plans[i][1].z, np.float64)[v]) for i, _a, v in members[k]
+                  if (specs[i] is not None and _never_raised(specs[i])) or i in held]
+            if hs:
+                fix_h[k] = max(hs)
+        if fix_h:                   # (the ceiling from the fixed nodes)
+            up = {i: np.full(len(z[i]), np.inf) for i in scope}
+            for _round in range(12):
+                moved = False
+                node_up = dict(fix_h)
+                for i in scope:
+                    for k, _a, v in plan_nodes[i]:
+                        if k not in fix_h and np.isfinite(up[i][v]):
+                            node_up[k] = min(node_up.get(k, np.inf), float(up[i][v]))
+                for i in scope:
+                    cap = up[i]
+                    for k, a_, _v in plan_nodes[i]:
+                        if k in node_up:
+                            cap = np.minimum(cap, node_up[k] + RAMP_GRADE * np.abs(arcs[i] - a_))
+                    if np.isfinite(cap).any() and (up[i] - cap).max() > 0.01:
+                        up[i] = cap
+                        moved = True
+                if not moved:
+                    break
+            for i in scope:
+                fl = np.asarray(floor[i], np.float64) if floor is not None and len(floor[i]) == len(z[i]) else z[i]
+                z[i] = np.maximum(fl, np.minimum(z[i], up[i]))
+        for _round in range(24):    # (the floor from the broken nodes: no road under its height - RAMP_GRADE x the way)
             moved = False
-            node_up = dict(fix_h)
+            node_h = {}
+            broken = {k for k in range(len(members)) if spread(k) >= BREAK_STEP_M}
             for i in scope:
                 for k, _a, v in plan_nodes[i]:
-                    if k not in fix_h and np.isfinite(up[i][v]):
-                        node_up[k] = min(node_up.get(k, np.inf), float(up[i][v]))
+                    if k not in fixed and k in broken:
+                        node_h[k] = max(node_h.get(k, -np.inf), float(z[i][v]))
             for i in scope:
-                cap = up[i]
+                lo_i = z[i].copy()
                 for k, a_, _v in plan_nodes[i]:
-                    if k in node_up:
-                        cap = np.minimum(cap, node_up[k] + RAMP_GRADE * np.abs(arcs[i] - a_))
-                if np.isfinite(cap).any() and (up[i] - cap).max() > 0.01:
-                    up[i] = cap
+                    if k in node_h:
+                        lo_i = np.maximum(lo_i, node_h[k] - RAMP_GRADE * np.abs(arcs[i] - a_))
+                # (and along a road the passes made too steep: no stretch climbing faster than RAMP_GRADE, its lower side
+                # raised; a raised road's own ramp, capped by the roads beside, fell 15 % over its first 30 m)
+                if i in steep or too_steep(i, lo_i).any():
+                    ds = np.diff(arcs[i])
+                    for q in range(1, len(lo_i)):
+                        lo_i[q] = max(lo_i[q], lo_i[q - 1] - RAMP_GRADE * ds[q - 1])
+                    for q in range(len(lo_i) - 2, -1, -1):
+                        lo_i[q] = max(lo_i[q], lo_i[q + 1] - RAMP_GRADE * ds[q])
+                for k, _a, v in plan_nodes[i]:
+                    if k in fixed:
+                        lo_i[v] = z[i][v]                 # (a fixed node keeps its height)
+                if (lo_i - z[i]).max() > 0.01:
+                    z[i] = lo_i
                     moved = True
             if not moved:
                 break
-        for i in scope:
-            fl = np.asarray(floor[i], np.float64) if floor is not None and len(floor[i]) == len(z[i]) else z[i]
-            z[i] = np.maximum(fl, np.minimum(z[i], up[i]))
-    for _round in range(16):    # (the floor from the broken nodes: no road under its height - RAMP_GRADE x the way)
-        moved = False
-        node_h = {}
-        broken = {k for k in range(len(members)) if spread(k) >= BREAK_STEP_M}
-        for i in scope:
-            for k, _a, v in plan_nodes[i]:
-                if k not in fixed and k in broken:
-                    node_h[k] = max(node_h.get(k, -np.inf), float(z[i][v]))
-        for i in scope:
-            lo = z[i].copy()
-            for k, a_, _v in plan_nodes[i]:
-                if k in node_h:
-                    lo = np.maximum(lo, node_h[k] - RAMP_GRADE * np.abs(arcs[i] - a_))
-            # (and along a road the passes made too steep: no stretch climbing faster than RAMP_GRADE, its lower side
-            # raised; a raised road's own ramp, capped by the roads beside, fell 15 % over its first 30 m)
-            if i in steep or too_steep(i, lo).any():
-                ds = np.diff(arcs[i])
-                for q in range(1, len(lo)):
-                    lo[q] = max(lo[q], lo[q - 1] - RAMP_GRADE * ds[q - 1])
-                for q in range(len(lo) - 2, -1, -1):
-                    lo[q] = max(lo[q], lo[q + 1] - RAMP_GRADE * ds[q])
-            for k, _a, v in plan_nodes[i]:
-                if k in fixed:
-                    lo[v] = z[i][v]                 # (a fixed node keeps its height)
-            if (lo - z[i]).max() > 0.01:
-                z[i] = lo
-                moved = True
-        if not moved:
+
+    _solve_envelope()
+
+    # If any ramp reached the RAMP_REACH_M scope boundary still >= BREAK_STEP_M above an unraised continuing road
+    # (e.g., an overpass descending a hillside where natural slope eats most of RAMP_GRADE: Sofia 42.64709, 23.31471),
+    # extend the scope up to RAMP_MAX_REACH_M so the ramp touches down smoothly instead of truncating into a vertical wall.
+    scope_set = set(scope)
+    boundary_broken = False
+    for i in scope:
+        for k, _a, _v in plan_nodes[i]:
+            if k in fixed or spread(k) < BREAK_STEP_M:
+                continue
+            if any(j not in scope_set and specs[j] is not None and not _never_raised(specs[j]) and j not in held
+                   for j, _a2, _v2 in members[k]):
+                boundary_broken = True
+                break
+        if boundary_broken:
             break
+    if boundary_broken and cur_reach < RAMP_MAX_REACH_M:
+        cur_reach = RAMP_MAX_REACH_M
+        arcs, centres, members, plan_nodes, fixed = _build_graph(cur_reach)
+        dist, scope = _collect_scope(arcs, members, plan_nodes, cur_reach)
+        z = {i: np.asarray(plans[i][1].z, np.float64).copy() for i in scope}
+        broken = {k for k in range(len(members)) if spread(k) >= BREAK_STEP_M}
+        steep = {i for i in scope if too_steep(i, z[i]).any()}
+        _solve_envelope()
     for i in scope:
         p = plans[i][1]
         if getattr(p, "rid", None) == int(os.environ.get("BNE_RAMP_DEBUG_RID", "-9")):

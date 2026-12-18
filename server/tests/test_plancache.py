@@ -2437,5 +2437,25 @@ class LockTest(unittest.TestCase):
         xproc.release(self.lock)
 
 
+class CacheSchemaVersionsTest(unittest.TestCase):
+    """Regression guard (Sofia 2026-12-18): disk cache format versions must be bumped past Etappe 2
+    so pre-fix plans, heightmaps, base photos, building meshes, and road geotiles are invalidated."""
+
+    def test_schema_versions_bumped_past_etappe2(self):
+        import blockcache
+        import earthd
+        import revisit
+
+        self.assertGreaterEqual(plancache.PLANS_FORMAT, 115)
+        self.assertTrue(plancache.plans_format().startswith(f"{plancache.PLANS_FORMAT}."))
+        self.assertGreaterEqual(earthd.BASE_PHOTO_VERSION, 5)
+        self.assertGreaterEqual(revisit.BLD_GEOM_VERSION, 2)
+        self.assertGreaterEqual(revisit.READ_FORMAT["roadsg"], 3)
+        self.assertGreaterEqual(revisit.READ_FORMAT["rskin"], 3)
+        self.assertGreaterEqual(revisit.READ_FORMAT["basephoto"], 2)
+        self.assertGreaterEqual(revisit.READ_FORMAT["block"], 2)
+        self.assertGreaterEqual(blockcache.FORMAT, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

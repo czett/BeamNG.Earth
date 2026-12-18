@@ -2042,3 +2042,87 @@ class CoarseDemDrivabilityTest(unittest.TestCase):
             p = plans[0][1]
             self.assertTrue(p.coarse)
             self.assertGreaterEqual(p.half - p.road_half, 2.5)
+
+
+class SofiaRampContinuityTest(unittest.TestCase):
+    """Regression tests for Sofia 2026-12-18 (42.64709, 23.31471 wall & 42.64377, 23.31341 interchange cliff)."""
+
+    def test_hillside_ramp_envelope_extends_past_400m_no_wall(self):
+        """A 9.4 m bridge lift descending a 4.5 % hillside takes > 400 m to reach ground at RAMP_GRADE=6 %.
+        ramp_envelope must extend past RAMP_REACH_M instead of truncating into a 2.5-4 m vertical wall."""
+        sp = roads.Spec(13.7, "paved", False, "secondary")
+        # Chain of 6 segments along x = 0..700 m descending naturally at 4.5 %, then flat from 550..700 m.
+        def ground_z(x):
+            return np.where(x <= 550.0, 665.0 - 0.045 * x, 665.0 - 0.045 * 550.0)
+
+        segs = [(0, 120), (120, 240), (240, 360), (360, 480), (480, 600), (600, 720)]
+        plans, specs, floor = [], [], []
+        for idx, (x0, x1) in enumerate(segs):
+            xs = np.linspace(float(x0), float(x1), 13)
+            gz = ground_z(xs)
+            z = gz.copy()
+            if idx == 0:
+                # Bridge lift of +9.4 m at x=0, ramping down along segment 0
+                z = np.maximum(gz, (gz[0] + 9.4) - grading.RAMP_GRADE * xs)
+            p = grading.Plan(np.c_[xs, np.zeros_like(xs)], z, 9.85, road_half=6.85, coarse=True)
+            p.rid = 100 + idx
+            plans.append((f"seg_{idx}", p))
+            specs.append(sp)
+            floor.append(gz.copy())
+
+        grading.ramp_envelope(plans, specs, [0], held=(), floor=floor)
+
+        # Every segment join across x = 120, 240, 360, 480, 600 must be continuous (< 0.05 m step)
+        for idx in range(len(plans) - 1):
+            z_end = float(plans[idx][1].z[-1])
+            z_next = float(plans[idx + 1][1].z[0])
+            self.assertLess(abs(z_end - z_next), 0.05,
+                            f"vertical wall of {abs(z_end - z_next):.2f} m at join {idx}->{idx + 1} (x={segs[idx][1]} m)")
+        # And it must smoothly touch down onto natural ground by x=720 m
+        self.assertAlmostEqual(float(plans[-1][1].z[-1]), float(floor[-1][-1]), places=2)
+
+    def test_gore_offset_endpoint_attaches_to_boulevard_ramp_node(self):
+        """A slip-road/gore starting 3.26 m off a wide boulevard centerline (inside road_half=6.85 m, > RAMP_NODE_M=1.5 m)
+        at the same pre-ramp floor height must share the boulevard's ramp node (no 7-8 m cliff at the gore)."""
+        sp = roads.Spec(13.7, "paved", False, "secondary")
+        xs_a = np.linspace(0.0, 100.0, 11)
+        xs_b = np.linspace(100.0, 200.0, 11)
+        # Boulevard raised +7.5 m at x=100 (seed)
+        blvd_a = grading.Plan(np.c_[xs_a, np.zeros_like(xs_a)], np.full(11, 660.3), 9.85, road_half=6.85)
+        blvd_b = grading.Plan(np.c_[xs_b, np.zeros_like(xs_b)], np.full(11, 652.8), 9.85, road_half=6.85)
+        # Gore ramp starting 3.26 m laterally offset from (100, 0), heading off at ground level 652.6 m
+        ys_r = np.linspace(3.26, 203.26, 21)
+        ramp = grading.Plan(np.c_[np.full(21, 100.0), ys_r], np.full(21, 652.6), 9.55, road_half=6.55)
+        plans = [("blvd_a", blvd_a), ("blvd_b", blvd_b), ("ramp", ramp)]
+        floor = [np.full(11, 652.8), np.full(11, 652.8), np.full(21, 652.6)]
+
+        grading.ramp_envelope(plans, [sp, sp, sp], [0], held=(), floor=floor)
+
+        self.assertAlmostEqual(float(plans[2][1].z[0]), float(plans[0][1].z[-1]), delta=0.05,
+                               msg="gore ramp start must match elevated boulevard height (no sheer cliff)")
+        self.assertAlmostEqual(float(plans[2][1].z[-1]), 652.6, delta=0.05,
+                               msg="gore ramp must descend smoothly back to ground level")
+
+    def test_cross_cell_same_rid_ramp_weld_in_merge_plan_set(self):
+        """Two pieces of the same road (same rid) split at a z14 cell boundary with a 7.6 m elevation step
+        must be welded smoothly by merge_plan_set within CROSS_CELL_WELD_RUN_M with zero seam cliff."""
+        xs_e = np.linspace(0.0, 36.0, 10)
+        xs_w = np.linspace(36.0, 236.0, 51)
+        east = grading.Plan(np.c_[xs_e, np.zeros_like(xs_e)], np.full(len(xs_e), 661.0), 9.55, road_half=6.55, coarse=True)
+        west = grading.Plan(np.c_[xs_w, np.zeros_like(xs_w)], np.full(len(xs_w), 653.4), 9.55, road_half=6.55, coarse=True)
+        east.rid = west.rid = 130531471
+        east.rank = west.rank = 112
+        plans = [east, west]
+
+        grading.merge_plan_set(plans)
+
+        self.assertAlmostEqual(float(plans[1].z[0]), float(plans[0].z[-1]), delta=0.02,
+                               msg="same-rid cell boundary step must be welded to 0 m")
+        # Taper must return cleanly to base ground beyond CROSS_CELL_WELD_RUN_M so single-cell queries agree
+        beyond = (plans[1].xy[:, 0] - 36.0) > grading.CROSS_CELL_WELD_RUN_M + 1e-6
+        self.assertTrue(beyond.any())
+        np.testing.assert_allclose(plans[1].z[beyond], 653.4, atol=1e-6)
+        # No sudden 1 m cliff along the welded ramp
+        ds = np.hypot(*np.diff(plans[1].xy, axis=0).T)
+        max_grade = float(np.max(np.abs(np.diff(plans[1].z)) / np.maximum(ds, 1e-6)))
+        self.assertLess(max_grade, 0.25)

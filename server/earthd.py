@@ -497,7 +497,8 @@ def base_ao_vfs(px):
 # float one; within one sRGB step, other bytes), so a kept photo of the float chain is never shown beside new ones
 # 4 (2026-12-04, tq279): one snow spec per photo job (SNOW_LIVE); the older path read the snow again for the render after
 # its key's, and could keep a snowy photo under the dry key (Codex P1 on the weather defaults): those entries never taken
-BASE_PHOTO_VERSION = 4
+# 5 (2026-12-18): dry road snow-clearing (3a810ff55) and coarse-DEM grading updates: invalidate pre-fix base photos on disk
+BASE_PHOTO_VERSION = 5
 # The road paint's compatibility part of a kept base photo's key (tq340, Codex r340dry P2 #3): the ordinary key already
 # changes with the code (code_key: surface.py, paintlist.py, the native module), but the opt-in stale revisit
 # (BNE_STALE_REVISIT=on) looks up an older generation's photo under its code and the SAME other parts, and could show a
