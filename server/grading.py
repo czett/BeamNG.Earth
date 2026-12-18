@@ -1707,6 +1707,308 @@ BANK_SIGMA_M = 12.0         # remove discrete box-window steps in cross slope, n
 # Estonian lidar). Rings are graded level across. BNE_RING_LEVEL=off: banked as before.
 RING_LEVEL_ON = os.environ.get("BNE_RING_LEVEL", "on") != "off"
 
+# Planar roundabout grading (Sofia 42.64215/23.31247 & 42.63064/23.31360): fit each connected
+# junction=roundabout ring to a single tilted plane z(x, y) = a*x + b*y + c (tilt clamped to <= 7%),
+# snap all ring vertices & cross-slopes onto that plane, and C1-blend all incoming/outgoing approach
+# legs into the ring elevation and slope over ROUNDABOUT_LEG_BLEND_M (20 m) without entry humps.
+ROUNDABOUT_PLANE_ON = os.environ.get("BNE_ROUNDABOUT_PLANE", "on").lower() not in ("off", "0", "false")
+ROUNDABOUT_MAX_GRADE = 0.07         # max plane tilt (7.0%)
+ROUNDABOUT_TOUCH_M = 4.0            # m: ring-to-ring and leg-to-ring connection tolerance
+ROUNDABOUT_LEG_BLEND_M = 20.0       # m: C1 cubic Hermite blend length along each approach leg (15-25 m)
+ROUNDABOUT_BANK_BLEND_M = 15.0      # m: smooth fade of leg cross-slope from ring plane back to leg bank
+ROUNDABOUT_DENSIFY_STEP_M = 2.0     # m: max vertex spacing inside leg transition zone
+
+
+def _point_to_polyline_dist(pt, xy):
+    """Minimum Euclidean distance (m) from 2D point pt to polyline xy (k, 2)."""
+    if len(xy) < 2:
+        return float("inf") if len(xy) == 0 else float(math.hypot(pt[0] - xy[0, 0], pt[1] - xy[0, 1]))
+    a = xy[:-1]
+    b = xy[1:]
+    ab = b - a
+    ab2 = ab[:, 0] * ab[:, 0] + ab[:, 1] * ab[:, 1]
+    ap = pt[None, :] - a
+    t = np.where(ab2 > 1e-12, (ap[:, 0] * ab[:, 0] + ap[:, 1] * ab[:, 1]) / np.maximum(ab2, 1e-12), 0.0)
+    t = np.clip(t, 0.0, 1.0)
+    proj = a + t[:, None] * ab
+    return float(np.min(np.hypot(proj[:, 0] - pt[0], proj[:, 1] - pt[1])))
+
+
+def _densify_plan_range(p, s_max_start, s_max_end, step=ROUNDABOUT_DENSIFY_STEP_M):
+    """Ensure vertices within s_max_start of p's start and/or s_max_end of p's end are spaced <= step.
+    Updates p.xy, p.z, p.bank, p.widen, p.cut in place."""
+    xy = np.asarray(p.xy, np.float64)
+    z = np.asarray(p.z, np.float64)
+    n = len(xy)
+    if n < 2:
+        return
+    seg = np.hypot(np.diff(xy[:, 0]), np.diff(xy[:, 1]))
+    cum = np.r_[0.0, np.cumsum(seg)]
+    total = float(cum[-1])
+    if total <= 1e-6:
+        return
+    needs = False
+    for i in range(n - 1):
+        in_start = s_max_start > 0.0 and cum[i] < s_max_start + 1e-6
+        in_end = s_max_end > 0.0 and (total - cum[i + 1]) < s_max_end + 1e-6
+        if (in_start or in_end) and seg[i] > step * 1.25:
+            needs = True
+            break
+    if not needs:
+        return
+    bank = None if p.bank is None else np.asarray(p.bank, np.float64)
+    widen = None if p.widen is None else np.asarray(p.widen, np.float64)
+    cut = None if p.cut is None else np.asarray(p.cut, np.float64)
+    new_xy, new_z = [xy[0]], [z[0]]
+    new_bank = [bank[0]] if bank is not None else None
+    new_widen = [widen[0]] if widen is not None else None
+    new_cut = [] if cut is not None else None
+    for i in range(n - 1):
+        in_start = s_max_start > 0.0 and cum[i] < s_max_start + 1e-6
+        in_end = s_max_end > 0.0 and (total - cum[i + 1]) < s_max_end + 1e-6
+        k = max(1, int(math.ceil(seg[i] / step))) if ((in_start or in_end) and seg[i] > step * 1.25) else 1
+        for u in range(1, k + 1):
+            f = u / float(k)
+            new_xy.append(xy[i] + (xy[i + 1] - xy[i]) * f)
+            new_z.append(z[i] + (z[i + 1] - z[i]) * f)
+            if new_bank is not None:
+                new_bank.append(bank[i] + (bank[i + 1] - bank[i]) * f)
+            if new_widen is not None:
+                new_widen.append(widen[i] + (widen[i + 1] - widen[i]) * f)
+            if new_cut is not None:
+                new_cut.append(cut[i])
+    p.xy = np.asarray(new_xy, np.float64)
+    p.z = np.asarray(new_z, np.float64)
+    if new_bank is not None:
+        p.bank = np.asarray(new_bank, np.float64)
+    if new_widen is not None:
+        p.widen = np.asarray(new_widen, np.float64)
+    if new_cut is not None:
+        p.cut = np.asarray(new_cut, np.float64)
+
+
+def fit_roundabout_planes(plans, rings):
+    """Fit each connected junction=roundabout ring in `plans` to a single tilted plane z(x, y) = a*x + b*y + c
+    with grade <= ROUNDABOUT_MAX_GRADE (7%), snap all ring vertices & cross-slopes onto the plane, and apply a
+    C1 cubic Hermite elevation + smooth cross-slope transition over ROUNDABOUT_LEG_BLEND_M (20 m) on every
+    incoming/outgoing approach leg. Modifies `plans` in place and returns a list of fitted (a, b, c) planes."""
+    ring_idx = [i for i, (p, r) in enumerate(zip(plans, rings)) if r and p is not None and len(p.xy) >= 2]
+    if not ring_idx:
+        return []
+
+    # 1. Group ring plans into connected roundabout components via Union-Find
+    parent = {i: i for i in ring_idx}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(x, y):
+        rx, ry = find(x), find(y)
+        if rx != ry:
+            parent[ry] = rx
+
+    # Precompute bboxes for fast component grouping; also union ground parts split from the same ring feature (p.rid)
+    rid_first = {}
+    for i in ring_idx:
+        rid = getattr(plans[i], "rid", -1)
+        if rid >= 0:
+            if rid in rid_first:
+                union(rid_first[rid], i)
+            else:
+                rid_first[rid] = i
+    r_xy = {i: np.asarray(plans[i].xy, np.float64)[:, :2] for i in ring_idx}
+    r_bb = {i: (float(xy[:, 0].min()), float(xy[:, 1].min()),
+                float(xy[:, 0].max()), float(xy[:, 1].max())) for i, xy in r_xy.items()}
+    for a_pos, i in enumerate(ring_idx):
+        xi0, yi0, xi1, yi1 = r_bb[i]
+        ends_i = (r_xy[i][0], r_xy[i][-1])
+        for j in ring_idx[a_pos + 1:]:
+            xj0, yj0, xj1, yj1 = r_bb[j]
+            if xi1 + ROUNDABOUT_TOUCH_M < xj0 or xj1 + ROUNDABOUT_TOUCH_M < xi0 or \
+               yi1 + ROUNDABOUT_TOUCH_M < yj0 or yj1 + ROUNDABOUT_TOUCH_M < yi0:
+                continue
+            ends_j = (r_xy[j][0], r_xy[j][-1])
+            if (min(_point_to_polyline_dist(e, r_xy[j]) for e in ends_i) <= ROUNDABOUT_TOUCH_M or
+                    min(_point_to_polyline_dist(e, r_xy[i]) for e in ends_j) <= ROUNDABOUT_TOUCH_M):
+                union(i, j)
+
+    comps = {}
+    for i in ring_idx:
+        comps.setdefault(find(i), []).append(i)
+
+    # 2. Fit a clamped least-squares tilted plane z = a*x + b*y + c to each roundabout component
+    fitted = []  # [(a, b, c, member_indices, comp_bbox)]
+    for members in comps.values():
+        xs, ys, zs, ws = [], [], [], []
+        for i in members:
+            xy = r_xy[i]
+            z = np.asarray(plans[i].z, np.float64)
+            seg = np.hypot(np.diff(xy[:, 0]), np.diff(xy[:, 1]))
+            w = np.zeros(len(xy), np.float64)
+            w[:-1] += 0.5 * seg
+            w[1:] += 0.5 * seg
+            w = np.maximum(w, 0.25)
+            xs.append(xy[:, 0])
+            ys.append(xy[:, 1])
+            zs.append(z)
+            ws.append(w)
+        X = np.concatenate(xs)
+        Y = np.concatenate(ys)
+        Z = np.concatenate(zs)
+        W = np.concatenate(ws)
+        if len(X) < 3:
+            continue
+        wsum = float(W.sum())
+        x0 = float((W * X).sum() / wsum)
+        y0 = float((W * Y).sum() / wsum)
+        dx = X - x0
+        dy = Y - y0
+        # Check non-collinearity (2D area spread)
+        cov_xx = float((W * dx * dx).sum() / wsum)
+        cov_yy = float((W * dy * dy).sum() / wsum)
+        cov_xy = float((W * dx * dy).sum() / wsum)
+        det = cov_xx * cov_yy - cov_xy * cov_xy
+        if det < 1.0:
+            # Degenerate / near-collinear single stub: skip planar fit
+            continue
+        sw = np.sqrt(W)
+        A = np.column_stack([dx * sw, dy * sw, sw])
+        coef, _, _, _ = np.linalg.lstsq(A, Z * sw, rcond=None)
+        a, b, c0 = float(coef[0]), float(coef[1]), float(coef[2])
+        grade = math.hypot(a, b)
+        if grade > ROUNDABOUT_MAX_GRADE:
+            sc = ROUNDABOUT_MAX_GRADE / grade
+            a *= sc
+            b *= sc
+            c0 = float((W * (Z - a * dx - b * dy)).sum() / wsum)
+        c = c0 - a * x0 - b * y0
+        # Snap every ring plan in this component onto the exact plane (centerline z + cross-slope bank)
+        for i in members:
+            p = plans[i]
+            xy = np.asarray(p.xy, np.float64)[:, :2]
+            p.z = a * xy[:, 0] + b * xy[:, 1] + c
+            nrm = _normals(xy)
+            p.bank = a * nrm[:, 0] + b * nrm[:, 1]
+        comp_bb = (float(X.min()), float(Y.min()), float(X.max()), float(Y.max()))
+        fitted.append((a, b, c, members, comp_bb))
+
+    if not fitted:
+        return []
+
+    # 3. C1 cubic Hermite blend on every incoming/outgoing approach leg touching a fitted roundabout
+    for idx, (p, is_r) in enumerate(zip(plans, rings)):
+        if is_r or p is None or len(p.xy) < 2:
+            continue
+        xy0 = np.asarray(p.xy, np.float64)[:, :2]
+        hits = [None, None]  # (a, b, c) for start end (0) and finish end (1)
+        for end_k, pt in ((0, xy0[0]), (1, xy0[-1])):
+            if p.abut[end_k]:
+                continue
+            best_d = ROUNDABOUT_TOUCH_M
+            best_plane = None
+            for a, b, c, members, (bx0, by0, bx1, by1) in fitted:
+                if pt[0] < bx0 - ROUNDABOUT_TOUCH_M or pt[0] > bx1 + ROUNDABOUT_TOUCH_M or \
+                   pt[1] < by0 - ROUNDABOUT_TOUCH_M or pt[1] > by1 + ROUNDABOUT_TOUCH_M:
+                    continue
+                for mi in members:
+                    d = _point_to_polyline_dist(pt, r_xy[mi])
+                    if d <= best_d:
+                        best_d = d
+                        best_plane = (a, b, c)
+            hits[end_k] = best_plane
+        if hits[0] is None and hits[1] is None:
+            continue
+
+        seg0 = np.hypot(np.diff(xy0[:, 0]), np.diff(xy0[:, 1]))
+        total_len = float(seg0.sum())
+        if total_len < 1e-3:
+            continue
+        both = hits[0] is not None and hits[1] is not None
+        cap = 0.45 * total_len if both else total_len
+        L0 = min(ROUNDABOUT_LEG_BLEND_M, cap) if hits[0] is not None else 0.0
+        L1 = min(ROUNDABOUT_LEG_BLEND_M, cap) if hits[1] is not None else 0.0
+
+        # Densify inside the active blend zone(s) so the cubic Hermite curve is smoothly represented
+        _densify_plan_range(p, L0, L1, ROUNDABOUT_DENSIFY_STEP_M)
+
+        xy = np.asarray(p.xy, np.float64)[:, :2]
+        z_orig = np.asarray(p.z, np.float64).copy()
+        z_new = z_orig.copy()
+        bank_new = np.zeros(len(xy), np.float64) if p.bank is None else np.asarray(p.bank, np.float64).copy()
+        nrm = _normals(xy)
+        seg = np.hypot(np.diff(xy[:, 0]), np.diff(xy[:, 1]))
+        cum = np.r_[0.0, np.cumsum(seg)]
+        total = float(cum[-1])
+
+        for end_k, L in ((0, L0), (1, L1)):
+            plane = hits[end_k]
+            if plane is None:
+                continue
+            a, b, c = plane
+            # Arc-length distance s from this endpoint (0 at ring junction, increasing outward along leg)
+            s = cum if end_k == 0 else (total - cum)
+            # Outward unit tangent at the junction end
+            if end_k == 0:
+                dv = xy[1] - xy[0]
+                end_pt = xy[0]
+                end_nrm = nrm[0]
+            else:
+                dv = xy[-2] - xy[-1]
+                end_pt = xy[-1]
+                end_nrm = nrm[-1]
+            dlen = math.hypot(float(dv[0]), float(dv[1]))
+            tx, ty = (float(dv[0]) / dlen, float(dv[1]) / dlen) if dlen > 1e-9 else (1.0, 0.0)
+            z0 = a * float(end_pt[0]) + b * float(end_pt[1]) + c
+            m0 = a * tx + b * ty  # exact plane slope along leg outward direction
+
+            if L < 2.0:
+                # Very short stub: snap touching vertex directly onto plane
+                idx_end = 0 if end_k == 0 else -1
+                z_new[idx_end] = z0
+                bank_new[idx_end] = a * float(end_nrm[0]) + b * float(end_nrm[1])
+                continue
+
+            # Evaluate untouched leg elevation zL and slope mL at s = L
+            if end_k == 0:
+                s_asc, z_asc = s, z_orig
+            else:
+                s_asc, z_asc = s[::-1], z_orig[::-1]
+            zL = float(np.interp(L, s_asc, z_asc))
+            ds_probe = min(2.0, max(0.5, 0.1 * L))
+            s_lo = max(0.0, L - ds_probe)
+            s_hi = min(total, L + ds_probe)
+            if s_hi - s_lo > 1e-6:
+                mL = (float(np.interp(s_hi, s_asc, z_asc)) - float(np.interp(s_lo, s_asc, z_asc))) / (s_hi - s_lo)
+            else:
+                mL = m0
+
+            # Cubic Hermite on u = s / L in [0, 1] matching (z0, m0) at s=0 and (zL, mL) at s=L
+            mask = s <= L + 1e-9
+            u = np.clip(s[mask] / L, 0.0, 1.0)
+            u2 = u * u
+            u3 = u2 * u
+            h00 = 2.0 * u3 - 3.0 * u2 + 1.0
+            h10 = u3 - 2.0 * u2 + u
+            h01 = -2.0 * u3 + 3.0 * u2
+            h11 = u3 - u2
+            z_new[mask] = h00 * z0 + h10 * (L * m0) + h01 * zL + h11 * (L * mL)
+
+            # Smooth cross-slope blend from ring plane's cross-slope at s=0 back to leg's own bank over Lb
+            Lb = min(ROUNDABOUT_BANK_BLEND_M, L)
+            bmask = s <= Lb + 1e-9
+            ub = np.clip(s[bmask] / Lb, 0.0, 1.0)
+            w_plane = 1.0 - (ub * ub * (3.0 - 2.0 * ub))
+            b_plane = a * nrm[bmask, 0] + b * nrm[bmask, 1]
+            bank_new[bmask] = w_plane * b_plane + (1.0 - w_plane) * bank_new[bmask]
+
+        p.z = z_new
+        p.bank = bank_new
+
+    return [(a, b, c) for a, b, c, _m, _bb in fitted]
+
 
 DIRT_BANK_M = float(os.environ.get("BNE_DIRT_BANK", "0"))   # cross slope a worn dirt road leans to (m per m); off with
 # the damage (BNE_DIRT_BANK=0.015 as it was)
@@ -3151,14 +3453,15 @@ class _Planner:
                     log.debug("grading: fast deck ends of %s: %s: %s", key, type(e).__name__, e)
             pclip = []
             pparts = []                         # (fid, spec, lon/lat ring) of each plan (roadcorners.grade_rows)
+            prings = []                         # True for each mapped roundabout ring plan (fit_roundabout_planes)
             coarse = (COARSE_SMOOTH_ON or COARSE_EASE_ON) and self._coarse(key)
             through = self._deck_end_simple if roadshape.DECKS else None
-            for fid, part, cl, p in zip(ids, parts, clipped, plan_roads(self.frame, parts, self.elev, abut, ext, pins,
-                                                                         coarse=coarse, obs=self._obs(key),
-                                                                         decks=self._decks_near(key), rings=rings,
-                                                                         landings=landings, part_ids=pids,
-                                                                         ext_ids=ext_ids, bank_through=through,
-                                                                         rough=rough)):
+            for fid, part, cl, is_r, p in zip(ids, parts, clipped, rings, plan_roads(self.frame, parts, self.elev, abut, ext, pins,
+                                                                                     coarse=coarse, obs=self._obs(key),
+                                                                                     decks=self._decks_near(key), rings=rings,
+                                                                                     landings=landings, part_ids=pids,
+                                                                                     ext_ids=ext_ids, bank_through=through,
+                                                                                     rough=rough)):
                 if p is not None:
                     p.rid = road_id(fid)
                     import lanesections
@@ -3175,6 +3478,7 @@ class _Planner:
                     pspecs.append(part[1])
                     pclip.append(cl)
                     pparts.append((fid, part[1], part[0]))
+                    prings.append(bool(is_r))
             bases = [np.array(p.z, np.float64) for _f, p in plans] if GUARD_ON else None
             if NEIGHBOUR_ON and plans and self._coarse(key):
                 try:
@@ -3283,6 +3587,12 @@ class _Planner:
                 except Exception as e:      # the plans as the passes left them rather than no grading
                     _caught(e)
                     log.debug("grading: structure ends of %s: %s: %s", key, type(e).__name__, e)
+            if ROUNDABOUT_PLANE_ON and RING_LEVEL_ON and plans and any(prings):
+                try:            # planar roundabout rings + C1 approach leg transitions (Sofia roundabouts)
+                    fit_roundabout_planes([p for _f, p in plans], prings)
+                except Exception as e:      # the plans as the passes left them rather than no grading
+                    _caught(e)
+                    log.debug("grading: roundabout planes of %s: %s: %s", key, type(e).__name__, e)
             if plans:
                 try:            # a pass road's widened hairpins (roads.HAIRPIN_*): its core wider round each
                     hairpin_cores(plans, pspecs, self.frame)

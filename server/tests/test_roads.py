@@ -2624,6 +2624,48 @@ class HighSpeedStreamingCobbleGuardrailTest(unittest.TestCase):
         self.assertFalse(euguardrails.needs_outer_guardrail(mk("primary", oneway=True, kmh=50)))
         self.assertFalse(euguardrails.needs_outer_guardrail(mk("trunk", oneway=True, walk=1.8)))
 
+    def test_arterials_and_roundabouts_never_get_misplaced_cobblestone(self):
+        # Major arterials stay paved even if a coarse/merged tag says paving_stones or cobblestone
+        for cls in ("motorway", "trunk", "primary", "secondary", "primary_link", "secondary_link"):
+            for surf in ("paving_stones", "cobblestone", "sett"):
+                self.assertEqual(roads.surface_kind(cls, surf), "paved", f"{cls} + {surf}")
+        # Minor / historic streets with explicit cobblestone/sett still get cobble
+        for cls in ("residential", "tertiary", "living_street", "unclassified", "service"):
+            self.assertEqual(roads.surface_kind(cls, "cobblestone"), "cobble")
+            self.assertEqual(roads.surface_kind(cls, "sett"), "cobble")
+        # Cobble has lower draw priority than asphalt (p=21 > 20) so smooth asphalt wins at junctions
+        self.assertGreater(roads.LOOK["cobble"]["p"], roads.LOOK["paved"]["p"])
+
+    def test_cobblestone_strips_clipped_at_asphalt_junctions(self):
+        # A cobblestone residential street crossing a paved secondary arterial must stop at the asphalt carriageway
+        f = features(
+            [[(-200, 0), (200, 0)], [(0, -150), (0, 150)]],
+            ["secondary", "residential"],
+            surfaces=[(0, "asphalt"), (1, "cobblestone")],
+        )
+        chunks = roads.build_tile(FRAME, 0, 0, [f], flat, lambda la, lo: np.ones(np.shape(la), bool))
+        cob = [c for c in chunks if c["m"] == "bne_cobblestone_pbr"]
+        self.assertTrue(cob, "cobblestone side street still emits strips outside the arterial")
+        # No cobblestone strip vertex may lie inside the secondary arterial's centerline band (|y| < 2.0 m)
+        for c in cob:
+            pts = np.asarray(c["n"], float)
+            self.assertTrue(np.all(np.abs(pts[:, 1]) > 2.0),
+                            f"cobblestone strip bled into asphalt arterial: min |y|={np.min(np.abs(pts[:, 1])):.2f}")
+
+    def test_cobblestone_pbr_dds_has_full_mipmaps(self):
+        import struct
+        base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                            "mod", "beamng_earth", "levels", "beamng_earth", "art", "shapes", "beamngEarth", "eu_surfaces")
+        for fn, expected_dxgi in (("bne_cobble_pbr_b.dds", 99), ("bne_cobble_pbr_n.dds", 83), ("bne_cobble_pbr_r.dds", 80)):
+            data = open(os.path.join(base, fn), "rb").read(148)
+            _sz, _fl, h, w, _p, _d, mips = struct.unpack_from("<7I", data, 4)
+            fourcc = data[84:88]
+            dxgi = struct.unpack_from("<I", data, 128)[0]
+            self.assertEqual((w, h), (512, 512), fn)
+            self.assertGreaterEqual(mips, 8, f"{fn} must have full mipmap chain to prevent Moire shimmering")
+            self.assertEqual(fourcc, b"DX10", fn)
+            self.assertEqual(dxgi, expected_dxgi, fn)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -136,8 +136,9 @@ BUILT = {"paved", "cobble"}
 # surface kind -> DecalRoad look (stock materials, loaded by the mod from the official levels)
 LOOK = {
     "paved": {"m": "road_asphalt_2lane", "tl": 11.0, "p": 20},
-    # Crisp PBR cobblestone material with ~3.0 m world-space UV tiling
-    "cobble": {"m": "bne_cobblestone_pbr", "tl": 3.0, "p": 20, "strip": 3.0},
+    # Crisp PBR cobblestone material with ~3.0 m world-space UV tiling; lower priority (p=21) than asphalt (p=20)
+    # so smooth asphalt always renders cleanly over cobblestone at junctions.
+    "cobble": {"m": "bne_cobblestone_pbr", "tl": 3.0, "p": 21, "strip": 3.0},
     "gravel": {"m": "m_dirt_road", "tl": 88.0, "p": 21},
     "dirt": {"m": "m_dirt_road", "tl": 88.0, "p": 21},
 }
@@ -2542,6 +2543,13 @@ def surface_token(surface):
     return _surface_rules().token(surface)
 
 
+ARTERIAL_NO_COBBLE = frozenset({
+    "motorway", "motorway_link", "trunk", "trunk_link",
+    "primary", "primary_link", "secondary", "secondary_link", "raceway",
+})
+EXPLICIT_COBBLE_SURFACES = frozenset({"cobblestone", "unhewn_cobblestone", "sett"})
+
+
 def surface_kind(cls, surface):
     """'paved', 'cobble', 'gravel' or 'dirt' from the class and the surface rule value (None if unknown).
 
@@ -2551,8 +2559,12 @@ def surface_kind(cls, surface):
     as gravel tracks (2026-10-22). Interlocking pavers have their own names in the map. A value not understood at
     all is the class's own surface, not dirt: an unknown tag must not turn a residential street into a track.
     Generic "unpaved" on a road cars use is a gravel road far more often than a dirt track (the mapped unpaved roads
-    of Ontario, Finland and Estonia, 2026-11-03); a track stays dirt. (earthfast roadnet::surfaces::SurfaceRules.kind)"""
-    return _surface_rules().kind(cls, surface)
+    of Ontario, Finland and Estonia, 2026-11-03); a track stays dirt. Major arterials (ARTERIAL_NO_COBBLE) stay
+    'paved' rather than 'cobble'. (earthfast roadnet::surfaces::SurfaceRules.kind)"""
+    kind = _surface_rules().kind(cls, surface)
+    if kind == "cobble" and str(cls or "").lower() in ARTERIAL_NO_COBBLE:
+        return "paved"
+    return kind
 
 
 _SURFACE_RULES = None
@@ -4140,6 +4152,20 @@ def _road_specs(feats, urban_fn, left_hand, towns=None):
                                  lambda: sorted(regional_unpaved(feats)), uf, _spec_prm(), european, bool(left_hand),
                                  _width_table() if WIDTH_MODEL_ON else None)
     out = _specs_of(d, inp, _marking_states(feats))
+    # Prevent cobblestone/sett from leaking onto major arterials or unmarked/asphalt roundabout rings
+    osm_surf_col = osm_surface_column(feats)
+    for i, sp in enumerate(out):
+        if sp is None or sp.kind != "cobble":
+            continue
+        cls_l = str(sp.cls or "").lower()
+        downgrade = cls_l in ARTERIAL_NO_COBBLE
+        if not downgrade and is_ring(feats, i):
+            osm_tok = surface_token(osm_surf_col[i]) if (osm_surf_col is not None and i < len(osm_surf_col)) else None
+            if osm_tok not in EXPLICIT_COBBLE_SURFACES:
+                downgrade = True
+        if downgrade:
+            new_surf = "asphalt" if surface_token(sp.surf) in (COBBLE | COBBLE_ALIASES) else sp.surf
+            out[i] = sp._replace(kind="paved", surf=new_surf)
     if towns is not None:
         towns[:] = d["towns"].tolist()
     import germanroads          # (Germany's surveyed widths, lanes and surfaces where the map has none)
@@ -5128,6 +5154,20 @@ def _bridge_specs(feats, want="bridge", ground_fallback=None):
     d = _road_rules().bridge_specs(inp["geo"], inp["cols"], inp["built"], has, gmed, gdir, _flow_fn(feats, inp),
                                    _spec_prm())
     out = _specs_of(d, inp, _marking_states(feats))
+    # Prevent cobblestone/sett from leaking onto major arterials or unmarked/asphalt roundabout rings
+    osm_surf_col = osm_surface_column(feats)
+    for i, sp in enumerate(out):
+        if sp is None or sp.kind != "cobble":
+            continue
+        cls_l = str(sp.cls or "").lower()
+        downgrade = cls_l in ARTERIAL_NO_COBBLE
+        if not downgrade and is_ring(feats, i):
+            osm_tok = surface_token(osm_surf_col[i]) if (osm_surf_col is not None and i < len(osm_surf_col)) else None
+            if osm_tok not in EXPLICIT_COBBLE_SURFACES:
+                downgrade = True
+        if downgrade:
+            new_surf = "asphalt" if surface_token(sp.surf) in (COBBLE | COBBLE_ALIASES) else sp.surf
+            out[i] = sp._replace(kind="paved", surf=new_surf)
     import germanroads          # (Germany's surveyed widths on decks and in tunnels too: a 6.5 m Kreisstraße's
     return germanroads.adjust_specs(feats, out)     # bridge stayed at its class's 8 m, stepping at both ends)
 
@@ -8451,12 +8491,12 @@ STRIP_PAVED_STEP_M = 1.0    # m between the strip's points tested against the pa
 STRIP_PAVED_MARGIN_M = 0.3  # m past a paved road's half width its asphalt reaches (surface.PHOTO_ROAD_EDGE_M and some)
 
 
-def _built_segments(roads):
-    """(a (m, 2), b (m, 2), half widths (m,)) of the paved and cobbled carriageways among roads ((fid, spec, centreline,
-    lon)), or None when there are none (strip_runs). Pure."""
+def _built_segments(roads, kinds=BUILT):
+    """(a (m, 2), b (m, 2), half widths (m,)) of the carriageways among roads ((fid, spec, centreline,
+    lon)) whose spec.kind is in kinds (default BUILT), or None when there are none (strip_runs). Pure."""
     a, b, hw = [], [], []
     for _fid, spec, pts, _lon in roads:
-        if spec is None or spec.kind not in BUILT:
+        if spec is None or spec.kind not in kinds:
             continue
         xy = np.asarray(pts, np.float64)[:, :2]
         if len(xy) < 2:
@@ -16284,6 +16324,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
     rough = (lambda sp: terrain_paint and terrain_surface(sp) is not None)     # noqa: E731
     strip_ends = _strip_open_ends(roads, rings, seen, near, rough) if DIRT_STRIPS else {}
     paved_segs = _built_segments(roads) if DIRT_STRIPS else None
+    asphalt_segs = _built_segments(roads, kinds=("paved",)) if any(
+        sp is not None and sp.kind == "cobble" for _fid, sp, _pts, _lon in roads
+    ) else None
     import roadsurf3
     v3_on = v3 is not None and roadsurf3.ON
     if v3_on:
@@ -16319,15 +16362,20 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             lanes = [((k + 0.5) * sw - spec.width / 2, sw) for k in range(n)]
         for off, lw in lanes:
             line = pts if off == 0.0 else offset_polyline(pts, off)
-            for piece in clip_polyline(line, *box):
-                for c in split(densify(simplify(piece))):
-                    if len(c) >= 2:
-                        ch = _chunk(look, lw, c)
-                        ch.update(surf_meta)
-                        if v3_on and spec.cls in roadsurf3.V3_CLASSES and spec.kind == "paved":
-                            # Retain the strip in its original order until its replacement succeeds.
-                            ch["_v3_fallback"] = True
-                        chunks.append(ch)
+            # Clip cobblestone strips against asphalt carriageways/roundabouts so rough stone never bleeds into smooth asphalt
+            runs = [run for run, _cuts, _soff, _slen in strip_runs(line, asphalt_segs)] if (
+                spec.kind == "cobble" and asphalt_segs is not None
+            ) else [line]
+            for run in runs:
+                for piece in clip_polyline(run, *box):
+                    for c in split(densify(simplify(piece))):
+                        if len(c) >= 2:
+                            ch = _chunk(look, lw, c)
+                            ch.update(surf_meta)
+                            if v3_on and spec.cls in roadsurf3.V3_CLASSES and spec.kind == "paved":
+                                # Retain the strip in its original order until its replacement succeeds.
+                                ch["_v3_fallback"] = True
+                            chunks.append(ch)
     decks_near = []                             # (retaining_walls: none under a bridge)
     traffic_decks = []                          # genuine bridge geometry only, never the tunnel vaults below
     deck_walk = {}                              # the bridges that carry sidewalks (deck_walks)

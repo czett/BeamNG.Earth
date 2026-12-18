@@ -2126,3 +2126,77 @@ class SofiaRampContinuityTest(unittest.TestCase):
         ds = np.hypot(*np.diff(plans[1].xy, axis=0).T)
         max_grade = float(np.max(np.abs(np.diff(plans[1].z)) / np.maximum(ds, 1e-6)))
         self.assertLess(max_grade, 0.25)
+
+    def test_fit_roundabout_planes_sloped_ring_and_c1_leg_transition(self):
+        """A sloped junction=roundabout ring (with noisy humps and 10% terrain grade) must be snapped to a single
+        smooth tilted plane clamped to <= 7% grade (0 m residual), and incoming/outgoing legs must C1-blend cleanly
+        into the plane elevation and slope over ~20 m without entry humps or exit dips."""
+        R = 22.0
+        # Build a 4-segment roundabout ring on a 10% N-S slope with +-0.45 m humps
+        ring_plans = []
+        for q in range(4):
+            ang = np.linspace(q * np.pi / 2.0, (q + 1) * np.pi / 2.0, 12)
+            xy = np.c_[R * np.cos(ang), R * np.sin(ang)]
+            hump = 0.45 * np.sin(3.0 * ang)
+            z = 740.0 + 0.10 * xy[:, 1] + 0.02 * xy[:, 0] + hump
+            ring_plans.append(grading.Plan(xy, z, 6.0, road_half=4.5))
+
+        # Two approach legs meeting the ring at (R, 0) and (0, R) with a 0.6 m entry hump / mismatch
+        x_east = np.linspace(R, R + 60.0, 16)
+        leg_east = grading.Plan(np.c_[x_east, np.zeros_like(x_east)],
+                                740.6 + 0.02 * x_east, 5.0, road_half=3.5)
+        y_north = np.linspace(R, R + 60.0, 16)
+        leg_north = grading.Plan(np.c_[np.zeros_like(y_north), y_north],
+                                 739.5 + 0.12 * y_north, 5.0, road_half=3.5)
+
+        plans = ring_plans + [leg_east, leg_north]
+        rings = [True, True, True, True, False, False]
+
+        fitted = grading.fit_roundabout_planes(plans, rings)
+        self.assertEqual(len(fitted), 1, "all 4 connected ring segments fit one single plane")
+        a, b, c = fitted[0]
+        grade = math.hypot(a, b)
+        self.assertLessEqual(grade, grading.ROUNDABOUT_MAX_GRADE + 1e-9, "plane tilt clamped to <= 7%")
+        self.assertGreater(grade, 0.065, "sloped roundabout retains clamped tilt rather than flattening to 0")
+
+        # Every ring vertex lies on z = a*x + b*y + c to machine precision (<= 0.02 m) and carries exact plane cross-slope
+        for rp in ring_plans:
+            pred = a * rp.xy[:, 0] + b * rp.xy[:, 1] + c
+            self.assertLess(float(np.max(np.abs(rp.z - pred))), 1e-6)
+            self.assertIsNotNone(rp.bank)
+            nrm = grading._normals(rp.xy)
+            np.testing.assert_allclose(rp.bank, a * nrm[:, 0] + b * nrm[:, 1], atol=1e-6)
+
+        # Each approach leg matches ring plane height (C0) and tangent slope (C1) at the mouth, and rejoins untouched leg beyond 20 m
+        for leg, (tx, ty) in ((leg_east, (1.0, 0.0)), (leg_north, (0.0, 1.0))):
+            z_plane_0 = a * float(leg.xy[0, 0]) + b * float(leg.xy[0, 1]) + c
+            self.assertAlmostEqual(float(leg.z[0]), z_plane_0, delta=1e-6)
+            ds0 = float(math.hypot(leg.xy[1, 0] - leg.xy[0, 0], leg.xy[1, 1] - leg.xy[0, 1]))
+            dz0 = float(leg.z[1] - leg.z[0]) / ds0
+            plane_slope = a * tx + b * ty
+            # Second-order one-sided derivative at s=0 matches the exact plane slope (C1 continuity)
+            ds1 = float(math.hypot(leg.xy[2, 0] - leg.xy[1, 0], leg.xy[2, 1] - leg.xy[1, 1]))
+            dz1 = float(leg.z[2] - leg.z[1]) / ds1
+            slope_at_0 = dz0 - (dz1 - dz0) * (ds0 / (ds0 + ds1))
+            self.assertAlmostEqual(slope_at_0, plane_slope, delta=0.005,
+                                   msg="C1 tangent continuity at roundabout mouth (no entry hump)")
+            self.assertAlmostEqual(dz0, plane_slope, delta=0.025)
+            # Smooth consecutive step slopes inside blend zone (no crease)
+            ds = np.hypot(*np.diff(leg.xy, axis=0).T)
+            slopes = np.diff(leg.z) / np.maximum(ds, 1e-6)
+            self.assertLess(float(np.max(np.abs(np.diff(slopes)))), 0.04)
+
+    def test_fit_roundabout_planes_unions_split_same_rid_halves(self):
+        """Two ground halves of an interchange roundabout split by bridges (sharing p.rid) fit one shared plane."""
+        ang_n = np.linspace(0.2, np.pi - 0.2, 10)
+        ang_s = np.linspace(np.pi + 0.2, 2.0 * np.pi - 0.2, 10)
+        north = grading.Plan(np.c_[35.0 * np.cos(ang_n), 35.0 * np.sin(ang_n)],
+                             670.0 + 0.02 * (35.0 * np.sin(ang_n)) + 0.3 * np.cos(2 * ang_n), 7.0)
+        south = grading.Plan(np.c_[35.0 * np.cos(ang_s), 35.0 * np.sin(ang_s)],
+                             670.0 + 0.02 * (35.0 * np.sin(ang_s)) - 0.3 * np.cos(2 * ang_s), 7.0)
+        north.rid = south.rid = 999001
+        fitted = grading.fit_roundabout_planes([north, south], [True, True])
+        self.assertEqual(len(fitted), 1, "split halves with same rid share one plane")
+        a, b, c = fitted[0]
+        for p in (north, south):
+            np.testing.assert_allclose(p.z, a * p.xy[:, 0] + b * p.xy[:, 1] + c, atol=1e-6)
