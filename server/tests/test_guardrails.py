@@ -766,6 +766,73 @@ class BridgeCurbTest(unittest.TestCase):
         self.assertAlmostEqual(curb[0][:, 2].max() - 20.0, roadmesh.BRIDGE_CURB_H, delta=1e-6)
 
 
+class CutWallGuardrailSuppressionTest(unittest.TestCase):
+    """Etappe 2: Guardrail segments against rising hillside cut walls (ground_z > road_z + 0.45 m at ~1.0-1.5 m
+    outside the guardrail line) are suppressed, while flat/embankment sides keep their guardrails."""
+
+    SOFIA_FRAME = geodesy.EnuFrame(42.68186, 23.34625)
+
+    def test_euguardrails_suppressed_on_rising_cut_wall_side_only(self):
+        import euguardrails
+        import roads as roadsmod
+
+        spec = roadsmod.Spec(8.0, "paved", False, "primary", oneway=False, kmh=80.0)
+        xs = np.linspace(-40.0, 40.0, 17)
+        line = np.column_stack([xs, np.zeros_like(xs), np.full_like(xs, 10.0)])
+        box = (-50.0, -50.0, 50.0, 50.0)
+
+        # +Y side rises steeply (+1.2 m above road_z at the outer probe), -Y side drops off (embankment)
+        def cut_and_fill_elev(la, lo):
+            _e, n, _ = self.SOFIA_FRAME.geodetic_to_enu(np.asarray(la), np.asarray(lo), 0.0)
+            n = np.asarray(n, np.float64)
+            z = np.where(n > 4.5, 10.0 + 0.9 * (n - 4.5), np.where(n < -4.5, 10.0 - 0.5 * (-4.5 - n), 10.0))
+            return self.SOFIA_FRAME.enu_to_geodetic(np.zeros_like(n), n, z)[2]
+
+        with unittest.mock.patch.dict(os.environ, {"BNE_EU_ROAD_DETAILS": "on"}), \
+             unittest.mock.patch.object(euguardrails, "country_at", return_value="BG"):
+            rows = euguardrails.extend(self.SOFIA_FRAME, [("sofia_yavorov", spec, line)], box,
+                                       cut_and_fill_elev, mapped=[], decks=())
+        self.assertTrue(rows, "embankment side (-Y) must still emit guardrails")
+        ys = [r[2] for r in rows]
+        self.assertTrue(all(y < 0.0 for y in ys), f"rising cut-wall side (+Y) must be suppressed, got ys={ys}")
+
+    def test_mapped_guardrails_suppressed_against_rising_cut_wall(self):
+        import roads as roadsmod
+
+        # Road along y=0 (width 8 m, half=4 m); two mapped guardrails at y=+4.5 (cut wall) and y=-4.5 (flat)
+        road_line = np.array([[-40.0, 0.0, 10.0], [40.0, 0.0, 10.0]])
+        road_spec = roadsmod.Spec(8.0, "paved", False, "primary", oneway=False)
+        cut_rail = self.SOFIA_FRAME.enu_to_geodetic(np.array([-30.0, 30.0]), np.array([4.5, 4.5]), np.zeros(2))
+        flat_rail = self.SOFIA_FRAME.enu_to_geodetic(np.array([-30.0, 30.0]), np.array([-4.5, -4.5]), np.zeros(2))
+        lonlat = np.vstack([np.column_stack([cut_rail[1], cut_rail[0]]),
+                            np.column_stack([flat_rail[1], flat_rail[0]])])
+        feats = mapgeom.Features(
+            layer="infrastructure",
+            ids=np.array(["cut-rail", "flat-rail"]),
+            kind=np.array([mapgeom.LINE, mapgeom.LINE], np.uint8),
+            part_off=np.array([0, 1, 2], np.int64),
+            ring_off=np.array([0, 1, 2], np.int64),
+            coord_off=np.array([0, 2, 4], np.int64),
+            lonlat=lonlat,
+            attrs={"subtype": np.array(["barrier", "barrier"]),
+                   "class": np.array(["guard_rail", "guard_rail"])},
+        )
+
+        # +Y rises +0.8 m above road_z at 1.25 m outside the guardrail (y=5.75); -Y is flat
+        def elev(la, lo):
+            _e, n, _ = self.SOFIA_FRAME.geodetic_to_enu(np.asarray(la), np.asarray(lo), 0.0)
+            n = np.asarray(n, np.float64)
+            z = np.where(n > 5.0, 10.0 + 1.2 * (n - 5.0), 10.0)
+            return self.SOFIA_FRAME.enu_to_geodetic(np.zeros_like(n), n, z)[2]
+
+        rows = guardrails._mapped_forest_rows(
+            self.SOFIA_FRAME, lambda _k: feats, (-40.0, -40.0, 40.0, 40.0), elev,
+            roads=[("sofia_road", road_spec, road_line)],
+        )
+        self.assertTrue(rows, "flat side (-Y) mapped guardrail must remain")
+        ys = [r[2] for r in rows]
+        self.assertTrue(all(y < 0.0 for y in ys), f"mapped rail against rising cut wall must be suppressed, got ys={ys}")
+
 
 if __name__ == "__main__":
     unittest.main()

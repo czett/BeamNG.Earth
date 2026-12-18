@@ -203,6 +203,70 @@ def preset_message(name, lat, lon, prev_bin=-1, raw=None, prev_banks=None):
     return msg
 
 
+# Condition code -> lane snow share (eighths, matching native/earthfast/src/snow.rs::road_share):
+# dry/damp/wet/salt_wet/frost/black_ice/ice/wet_ice (0..7) all keep 0/8 snow on paved asphalt.
+_COND_ROAD_SHARE = {8: 3, 9: 5, 10: 8, 11: 6, 12: 5}
+
+
+def road_shares_from_look(look):
+    """The 15 (zone, class) road snow shares (eighths: lanes P0..P4, tracks P0..P4, edges P0..P4) from snowroad_look."""
+    if not look or not look.get("shares"):
+        return None
+    shares = look["shares"]
+    return tuple(int(shares[c][z]) for z in range(3) for c in range(5))
+
+
+def road_shares_from_raw(raw):
+    """The 15 (zone, class) road snow shares from message()'s raw dict (0/8 when roads are dry/wet/bare)."""
+    if not raw:
+        return None
+    got = road_shares_from_look(raw.get("look"))
+    if got is not None:
+        return got
+    conds = raw.get("conds")
+    if conds and len(conds) >= 5:
+        lanes = tuple(_COND_ROAD_SHARE.get(int(c), 0) for c in conds[:5])
+        return lanes * 3
+    return None
+
+
+def road_shares_from_rows(roads_rows, g_depth=0, g_cover=8, age_h=24, crust=False, t_air=0, regime=2):
+    """The 15 (zone, class) road snow shares computed by snowroad_look from kernel road rows (P0..P4 + bridges).
+    Dry, damp, wet, salted, frost, and bare-ice roads return 0/8 (visibly dark asphalt with crisp markings)."""
+    if not roads_rows:
+        return (0,) * 15
+    rows = [[int(v) for v in r] for r in roads_rows]
+    if len(rows) < 10:
+        rows = (rows + rows[:5])[:10]
+    try:
+        fast.require(640, "snowroad_look")
+        look = fast._ef.snowroad_look(rows, int(g_depth), int(g_cover), int(age_h), bool(crust),
+                                      int(t_air), int(regime), [-1] * 5)
+        got = road_shares_from_look(look)
+        if got is not None:
+            return got
+    except Exception:
+        pass
+    lanes = tuple(_COND_ROAD_SHARE.get(int(r[0]), 0) for r in rows[:5])
+    return lanes * 3
+
+
+def road_shares_for_forcing(recs, upto, z_site, z_cell, lat, lon):
+    """Compute the 15 (zone, class) road snow shares for a forcing cell at (lat, lon, z_site)."""
+    if recs is None or len(recs) == 0:
+        return (0,) * 15
+    try:
+        fast.require(NATIVE, "snow state")
+        regime = regime_at(lat, lon)
+        lat_e2 = int(round(float(lat) * 100))
+        g, roads, _bands, _lake = fast._ef.snow_state(
+            np.ascontiguousarray(recs, np.int32), int(upto), int(z_site), int(z_cell),
+            lat_e2, 0, 0, False, int(regime), -1)
+        return road_shares_from_rows(roads, g[0], g[9], g[5], bool(g[6]), g[10], regime)
+    except Exception:
+        return (0,) * 15
+
+
 def w2_table(raw, prev_bins):
     """(rows, road shares, new bins) of W2's snowcover.Table from message()'s raw parts: up to 8 rows (z m, cover 0..8,
     depth bin 0..6, age 0..3) lowest first, the bins with 15 % hysteresis from prev_bins; road = the eighths of the
@@ -338,6 +402,7 @@ class Service:
         self.bins = [-1] * 8
         self.bank_bins = [-1] * 5    # W3's bank bins (hysteresis)
         self.road_snow = None        # W3: the road skins' winter part (snowroad.wear_snow; Server.wear_arg)
+        self.road_shares = None      # live 15-slot (zone, class) road snow shares at player's site (dry -> all 0)
         self.ice = -1
         # the local road state's dev-only synthetic field (roadstate.FIELD, BNE_RS_FIELD with BNE_ROAD_STATE=local):
         # this place's forcing from it, at the ground of the forcing cell's centre
@@ -365,13 +430,40 @@ class Service:
             # snow only where its forcing put it)
             self.cover.set_provider(self.provider, climate=self.mode in PRESETS)
 
+    def _field_with_road_shares(self, fld, shares, site):
+        """Overlay the live site's road snow shares onto cells around site (e.g., dry valley streets at 4 degC
+        stay dark asphalt even when a mountain peak in the same 0.25-deg forcing cell carries snow)."""
+        if fld is None or shares is None or site is None or fld.uniform is not None or not fld.cells:
+            return fld
+        res = fld.res
+        nlon = int(round(360.0 / res)) if res > 0 else 1440
+        sci = int(math.floor((float(site[1]) + 180.0) / res)) % nlon
+        scj = int(math.floor((90.0 - float(site[0])) / res))
+        near = {((sci + di) % nlon, scj + dj) for di in (-1, 0, 1) for dj in (-1, 0, 1)}
+        changed = False
+        cells = {}
+        for k, t in fld.cells.items():
+            kw = (k[0] % nlon, k[1])
+            if kw in near and tuple(t.road) != shares:
+                cells[k] = t._replace(road=shares)
+                changed = True
+            else:
+                cells[k] = t
+        if not changed:
+            return fld
+        out = type(fld)(res, cells=cells) if type(fld) is not self.cover.Field else self.cover.Field(res, cells=cells)
+        return out
+
     def provider(self, south, west, north, east):
         """snowcover's provider: the last table as a uniform Field (None while there is none or no cover in it); with
-        the snow field (local weather S1), its cells' tables."""
+        the snow field (local weather S1), its cells' tables (with the live site's road shares overlaid locally)."""
         if self.field is not None:
             if self.pack is not None and self.pack.hour() is None:
                 return None
-            return self.field.provider(south, west, north, east)
+            fld = self.field.provider(south, west, north, east)
+            with self.lock:
+                shares, site = self.road_shares, self.site
+            return self._field_with_road_shares(fld, shares, site)
         return self.field_of(self.table)
 
     def field_of(self, t):
@@ -404,12 +496,21 @@ class Service:
         server re-renders what is shown (Server.snow_changed) and every connection gets {"type": "snow"}."""
         if raw is not None and raw.get("look") is not None:
             Service._commit_roads(self, conn, raw["look"])
+        live_shares = road_shares_from_raw(raw)
         if self.pack is not None and self.cover is not None and raw is not None:
             g = raw["ground"]
             view = {"mode": "real", "cover": int(g[9]), "depth": int(g[8])}
             with self.lock:
                 changed = self.view != view
+                old_shares, old_site = self.road_shares, self.site
                 self.view, self.site = view, raw["site"][:2]
+                if live_shares is not None:
+                    self.road_shares = live_shares
+            if (live_shares is not None and live_shares != old_shares and self.field is not None
+                    and hasattr(conn.s, "snow_changed")):
+                fld = self.field.provider(-90.0, -180.0, 90.0, 180.0)
+                conn.s.snow_changed(fields=(self._field_with_road_shares(fld, old_shares, old_site),
+                                            self._field_with_road_shares(fld, live_shares, self.site)))
             if changed:
                 for c in list(getattr(conn.s, "connections", ()) or ()):
                     c.send({"type": "snow", "snow": dict(view)})
@@ -424,11 +525,19 @@ class Service:
             g = raw["ground"]
             view = {"mode": "real", "cover": int(g[9]), "depth": int(g[8])}
             old, old_view = self.table, self.view
+            old_shares, old_site = self.road_shares, self.site
             changed = (rows, road, self.ice) != old
             self.table, self.view = (rows, road, self.ice), view
+            if live_shares is not None:
+                self.road_shares = live_shares
             site = raw.get("site")
             if site is not None:
                 self.site = (float(site[0]), float(site[1]))
+        if (live_shares is not None and live_shares != old_shares and self.field is not None
+                and hasattr(conn.s, "snow_changed")):
+            fld = self.field.provider(-90.0, -180.0, 90.0, 180.0)
+            conn.s.snow_changed(fields=(self._field_with_road_shares(fld, old_shares, old_site),
+                                        self._field_with_road_shares(fld, live_shares, self.site)))
         if changed:
             self.table_changes += 1
             drawn = _drawn(old) != _drawn(self.table)
@@ -463,7 +572,7 @@ class Service:
             old = self.table
             roads = self.road_snow is not None
             self.table, self.view, self.site = None, None, None
-            self.bins, self.ice, self.bank_bins, self.road_snow = [-1] * 8, -1, [-1] * 5, None
+            self.bins, self.ice, self.bank_bins, self.road_snow, self.road_shares = [-1] * 8, -1, [-1] * 5, None, None
             self.places_left += 1
         log.info("snow: a new place at %.3f, %.3f (the last place's table %s): dropped until this one's state is in",
                  lat, lon, "had snow" if had else "had none")

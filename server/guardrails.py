@@ -22,6 +22,8 @@ import mapgeom
 log = logging.getLogger("earthd.guardrails")
 
 BBOX_PAD_M = 2.0
+CUT_WALL_PROBE_M = 1.25         # m outward from guardrail line to probe rising cut-hillside wall
+CUT_WALL_RISE_M = 0.45          # m adjacent terrain rise above carriageway that suppresses guardrail segment
 
 
 # The Forest groups of the rows (trees.lua's CATALOG): Italy's rail, its caps and the reverse-facing three; the stock
@@ -1126,7 +1128,7 @@ def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bri
                             distance_limit=OUTER_PARAPET_DUPLICATE_M, outer_only=True)
                     placements.append({"group": group, "a": source_a, "b": source_b, "rank": rank,
                                        "reverse": reverse, "two_sided": two_sided, "hint": deck_hint,
-                                       "mode": mode, "join": shifts, "match": parapet_xy_match})
+                                       "mode": mode, "join": shifts, "match": parapet_xy_match, "road": road})
 
     # Build rails only for parapet runs supported by at least two mapped modules (about 5.8 m
     # of mapped guardrail). This filters out incidental crossings and bridges with no mapped rail data.
@@ -1183,6 +1185,18 @@ def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bri
             for _, _, _, axis in pl["join"]:
                 sample_points.append(axis)
                 sample_deck_hints.append(None)
+        elif pl["mode"] == "ground" and pl.get("road") is not None and not pl["road"]["median"]:
+            rd = pl["road"]
+            v = pl["p"] - rd["origin"]
+            along = float(dnp.dot(v, rd["unit"]))
+            road_xy = rd["origin"] + along * rd["unit"]
+            delta = pl["p"] - road_xy
+            d_lat = float(dnp.hypot(delta[0], delta[1]))
+            if d_lat > LANE_CENTER_M:
+                pl["cut_at"] = len(sample_points)
+                outer_xy = pl["p"] + (delta / d_lat) * CUT_WALL_PROBE_M
+                sample_points.extend((road_xy, outer_xy))
+                sample_deck_hints.extend((False, False))
     heights, ground_z, deck_z = _surface_info(frame, np.asarray(sample_points, np.float64), elev, decks,
                                               deck_preference=sample_deck_hints)
     lsegs = _deck_level_segments(decks)
@@ -1228,6 +1242,13 @@ def _mapped_forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bri
                 _overlaps_bridge_parapet(pl["a"], pl["b"], parapet_segments, level=z,
                                          distance_limit=OUTER_PARAPET_DUPLICATE_M, outer_only=True)):
             continue
+        if mode == "ground" and "cut_at" in pl:
+            ca = pl["cut_at"]
+            road_z = float(ground_z[ca])
+            outer_z = float(ground_z[ca + 1])
+            if math.isfinite(road_z) and ((math.isfinite(outer_z) and outer_z > road_z + CUT_WALL_RISE_M)
+                                          or (math.isfinite(z) and z > road_z + CUT_WALL_RISE_M)):
+                continue
         p, a, b = pl["p"], pl["ma"], pl["mb"]
         forward = np.array([float(b[0] - a[0]), float(b[1] - a[1]), zb - za], np.float64)
         length = float(dnp.norm(forward))

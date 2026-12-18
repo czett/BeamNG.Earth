@@ -13537,7 +13537,7 @@ def slope_rocks(frame, roads, elev, exact, decks=(), owner=None):
         if spec.kind not in BUILT or len(pts) < 2:
             continue
         width = spec.width if spec.mountain else max(spec.width, carriageway(spec.cls, spec.kind, True, None, spec.oneway))
-        core = width / 2 + grading.shoulder(spec)
+        core = width / 2 + grading.shoulder(spec, coarse=is_coarse)
         keep = max(core + grading.BATTER_L0_M + ROCK_GAP_M, core + 0.5 + WALL_THICK_MAX_M + ROCK_WALL_GAP_M)
         line = np.asarray(pts[:, :2], np.float64)
         strips[(fid, len(strips))] = (line, keep)        # (a road's parts each)
@@ -13629,6 +13629,20 @@ def hairpin_extra(frame, spec, xy):
     return None if ws is None else (ws - spec.width) / 2
 
 
+def _is_coarse_elev(elev, frame, x, y):
+    """True when `elev` (a DEM / GradedDem sampler or bound method) reports coarse non-LiDAR DEM at ENU (x, y)."""
+    owner = getattr(elev, "__self__", elev)
+    for obj in (owner, getattr(owner, "dem", None), getattr(getattr(owner, "grader", None), "dem", None)):
+        fn = getattr(obj, "coarse_at", None)
+        if fn is not None:
+            try:
+                la, lo, _ = frame.enu_to_geodetic(float(x), float(y), 0.0)
+                return bool(fn(float(la), float(lo)))
+            except Exception:
+                return False
+    return False
+
+
 def retaining_walls(frame, roads, elev, exact, decks=()):
     """Stone retaining walls along the ground roads cut deeper than grading.WALL_CUT_M into the ground (the grading
     leaves the ground at its natural height right behind them): [dict(base (k, 2) the wall's face line, top (k,),
@@ -13641,6 +13655,7 @@ def retaining_walls(frame, roads, elev, exact, decks=()):
     import grading
     import roadmesh
     x0, y0, x1, y1 = exact
+    is_coarse = _is_coarse_elev(elev, frame, 0.5 * (x0 + x1), 0.5 * (y0 + y1))
     pts_all, info = [], []
     centres = []                # (the road's own ground along it, read with the probes below)
     for fid, spec, pts, _ in roads:
@@ -13659,7 +13674,7 @@ def retaining_walls(frame, roads, elev, exact, decks=()):
         d /= np.maximum(dnp.hypot(*d.T), 1e-9)[:, None]
         nl = np.stack([-d[:, 1], d[:, 0]], axis=1)
         width = spec.width if spec.mountain else max(spec.width, carriageway(spec.cls, spec.kind, True, None, spec.oneway))
-        core = width / 2 + grading.shoulder(spec)
+        core = width / 2 + grading.shoulder(spec, coarse=is_coarse)
         # (the grading's sharp cuttings end the core sooner; its flat strip behind a wall reaches past the core)
         steps = np.arange(width / 2 + 0.5, core + grading.WALL_FLAT_M + 1.51, 1.0)
         for side in (1.0, -1.0):

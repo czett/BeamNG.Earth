@@ -504,5 +504,76 @@ class LayersTest(unittest.TestCase):
                         self.assertEqual(k, 0, "D2: not deep, the land layers stay")
 
 
+class DryRoadSnowPreservationTest(unittest.TestCase):
+    """Etappe 2: Dry roads (e.g. Sofia 'Dry road, 4 degC' under winter snow cover on surrounding hills/verges)
+    must remain visibly dark asphalt with crisp lane markings while off-road terrain stays snowy."""
+
+    SOFIA = (42.67802, 23.34233)
+
+    def test_dry_road_stays_dark_asphalt_while_offroad_terrain_is_snowy(self):
+        import snow as snowmod
+        import snowfield
+
+        # Build a warm/dry 4 degC hourly forcing (dry road) alongside a snow-covered S1 cell table
+        # (e.g., Sofia city at 580 m dry while Vitosha / surrounding verges hold snow cover in the cell).
+        n_hours = 24
+        recs = np.full((n_hours, snowmod.NF), snowmod.MISSING, np.int32)
+        recs[:, snowmod.F["F_T2M"]] = 400       # +4.0 degC
+        recs[:, snowmod.F["F_TD"]] = -100       # -1.0 degC
+        recs[:, snowmod.F["F_TW"]] = 150        # +1.5 degC
+        recs[:, snowmod.F["F_PRECIP"]] = 0
+        recs[:, snowmod.F["F_SNOWWE"]] = 0
+        recs[:, snowmod.F["F_WIND"]] = 20
+        recs[:, snowmod.F["F_SW"]] = 150
+        recs[:, snowmod.F["F_TSURF"]] = 350     # +3.5 degC
+        recs[:, snowmod.F["F_ZFREEZE"]] = 1400
+        recs[:, snowmod.F["F_DEPTH"]] = 0
+        recs[:, snowmod.F["F_RH"]] = 65
+        recs[:, snowmod.F["F_CLOUD"]] = 30
+        recs[:, snowmod.F["F_HOUR"]] = np.arange(n_hours) % 24
+        recs[:, snowmod.F["F_MONTH"]] = 12
+
+        shares = snowmod.road_shares_for_forcing(recs, n_hours - 1, 580, 580, *self.SOFIA)
+        self.assertEqual(shares, snowcover.DRY_ROADS, "4 degC dry forcing must produce 0/8 road snow shares")
+
+        # Verify snowcover.apply keeps dark asphalt on paved road pixels (P0/P1/P2) while whitening off-road ground
+        frame = geodesy.EnuFrame(*self.SOFIA)
+        px = 64
+        rgb = np.zeros((px, px, 3), np.uint8)
+        rgb[:, :] = (70, 95, 60)                # off-road grass / verge
+        rgb[:, 24:40] = (55, 55, 58)            # dark paved carriageway
+        road_mask = np.zeros((px, px), np.uint8)
+        road_mask[:, 24:40] = 2                 # slot 2 = P1 (primary/secondary) lanes
+        U = np.full((17, 17), 580.0, np.float64)
+
+        # S1 table with heavy ground snow cover (8/8, D4) + dry road shares
+        s1_table = snowcover.Table(((500, 8, 4, 8, 4, 0), (1500, 8, 5, 8, 5, 0)), shares, 0)
+        with winter("real") as sc:
+            sc.set_provider(lambda s, w, n, e: sc.Field(0.25, uniform=s1_table))
+            sp = sc.spec_for_square(frame, -32.0, -32.0, 64.0)
+            out = sc.apply(sp, rgb, frame, -32.0, -32.0, 64.0, U, -32.0, -32.0, 4.0, road=road_mask)
+
+        asphalt_out = out[:, 24:40]
+        offroad_out = out[:, :16]
+        np.testing.assert_array_equal(asphalt_out, rgb[:, 24:40],
+                                      "dry paved carriageway must stay dark asphalt (zero snow tint)")
+        self.assertGreater(float(offroad_out.mean()), 190.0,
+                           "off-road terrain/verges must still receive winter snow cover")
+
+        # Verify snow.Service.provider overlays live dry road shares even when a field cell still carried NO_ROAD
+        ci, cj = snowfield.cell_of(*self.SOFIA)
+        raw_field = snowcover.Field(0.25, cells={(ci, cj): snowcover.Table(s1_table.rows, snowcover.NO_ROAD, 0)})
+        stub_field = SimpleNamespace(provider=lambda *a: raw_field)
+        svc = snowmod.Service(mode="real", winter=True, cover=snowcover, field=stub_field)
+        raw = {}
+        snowmod.message(recs, n_hours - 1, 0, self.SOFIA[0], self.SOFIA[1], 580, 580, 2, raw=raw)
+        raw["site"] = (self.SOFIA[0], self.SOFIA[1], 580)
+        conn = SimpleNamespace(s=SimpleNamespace(connections=[], snow_changed=lambda **kw: None))
+        svc.commit(conn, raw)
+        served = svc.provider(42.5, 23.0, 42.9, 23.6)
+        self.assertEqual(served.cells[(ci, cj)].road, snowcover.DRY_ROADS,
+                         "live dry site road state must override NO_ROAD on local snowfield cells")
+
+
 if __name__ == "__main__":
     unittest.main()

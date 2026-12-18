@@ -82,6 +82,7 @@ def _plans_meta(plans):
              "bank": getattr(p, "bank", None) is not None, "steep": bool(getattr(p, "steep", False)),
              "open_tunnel": bool(getattr(p, "open_tunnel", False)),
              **({"surface_width": True} if getattr(p, "surface_width", False) else {}),
+             **({"coarse": True} if getattr(p, "coarse", False) else {}),
              "widen": getattr(p, "widen", None) is not None}
             for fid, p in plans]
 
@@ -103,7 +104,8 @@ def _plans_from(meta, f, pre=""):
     widens = iter(_split(f, pre + "w") if pre + "w_n" in f.files else [])
     plans = []
     for m, xy, z in zip(meta, xys, zs):
-        pl = Plan(xy, z, m["half"], tuple(m["abut"]), next(cuts) if m["cut"] else None, m["road_half"])
+        pl = Plan(xy, z, m["half"], tuple(m["abut"]), next(cuts) if m["cut"] else None, m["road_half"],
+                  coarse=bool(m.get("coarse", False)))
         pl.rid, pl.max_wall = m["rid"], m["max_wall"]
         pl.rank = int(m.get("rank", -1))
         pl.steep = bool(m.get("steep", False))
@@ -743,7 +745,8 @@ class PlanCache:
             lists = {g: (_split(f, g) if g + "_n" in f else []) for g in ("p", "z", "c", "b", "w", "k")}
             plans, cuts, banks, widens = [], iter(lists["c"]), iter(lists["b"]), iter(lists["w"])
             for m, xy, z in zip(meta["plans"], lists["p"], lists["z"]):
-                pl = Plan(xy, z, m["half"], tuple(m["abut"]), next(cuts) if m["cut"] else None, m["road_half"])
+                pl = Plan(xy, z, m["half"], tuple(m["abut"]), next(cuts) if m["cut"] else None, m["road_half"],
+                  coarse=bool(m.get("coarse", False)))
                 pl.rid, pl.max_wall = m["rid"], m["max_wall"]
                 pl.rank = int(m.get("rank", -1))
                 pl.steep = bool(m.get("steep", False))

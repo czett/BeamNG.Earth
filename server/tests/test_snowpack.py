@@ -252,7 +252,8 @@ class ReaderTest(unittest.TestCase):
         server = SimpleNamespace(snow_changed=lambda **kw: invalidations.append(kw["cells"]))
         svc._publish(server, svc.field, svc.field.anchor(lat, lon))
         field = svc.provider(-90, -180, 90, 180)
-        expected = {cell: snowcover.Table(tuple(map(tuple, shard.look(*cell, 20))), snowcover.NO_ROAD)
+        expected = {cell: snowcover.Table(tuple(map(tuple, shard.look(*cell, 20))),
+                                          snowfield.PackField._pack_road_shares(shard, cell, 20))
                     for cell in shard.cells() if shard.look(*cell, 20) is not None}
         self.assertEqual(field.cells, expected)
         self.assertEqual(invalidations, [sorted(expected)])

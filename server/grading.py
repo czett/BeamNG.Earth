@@ -358,6 +358,23 @@ COARSE_MAX_STEP_M = 6.0
 COARSE_MAX_SLOPE = 0.25
 COARSE_SIGMA_M = 8.0
 COARSE_SIDE_M = 12.0        # m: plan_roads' side samples on coarse elevation (the median of three)
+# Coarse-DEM (non-LiDAR 30 m SRTM/Copernicus, dem.coarse_at) longitudinal smoothing, grade-change clamping,
+# guaranteed >= 2.5 m flat shoulder clearing, and smooth <= 45 deg lateral cut/fill slopes (no single-texel cliffs).
+COARSE_SMOOTH_ON = os.environ.get("BNE_COARSE_SMOOTH", "on").strip().lower() not in ("off", "0", "false")
+COARSE_MEDIAN_M = 36.0
+COARSE_CLASS_SIGMA_M = {"motorway": 50.0, "trunk": 50.0, "primary": 45.0, "secondary": 42.0,
+                        "tertiary": 38.0, "unclassified": 35.0, "residential": 35.0,
+                        "living_street": 35.0, "service": 35.0}
+COARSE_LINK_SIGMA_M = 35.0
+COARSE_DEFAULT_SIGMA_M = 38.0
+COARSE_MAX_DGRADE_PER_M = {"motorway": 0.0015, "trunk": 0.0015, "primary": 0.0020, "secondary": 0.0020,
+                           "tertiary": 0.0030, "unclassified": 0.0030, "residential": 0.0030,
+                           "living_street": 0.0040, "service": 0.0040}
+COARSE_MAX_DGRADE_DEFAULT = 0.0030
+COARSE_SHOULDER_MIN_M = 2.5     # m: minimum flat shoulder clearance outside carriageway on coarse DEM
+COARSE_SLOPE_RUN = 2.0          # 1:2 (26.6 deg <= 45 deg) lateral cut/fill slope on coarse DEM
+COARSE_T_MIN = 6.0              # m: minimum smooth lateral blend outside the flat shoulder
+COARSE_T_MAX = 20.0             # m: wide smooth lateral taper so cuts up to ~10 m stay <= 45 deg
 # Neighbouring roads coupled (the user, 2026-10-29: "the current model sinks or lifts roads too much, where perhaps the
 # roads need to be on a similar level"): two at-grade roads side by side are each sampled and smoothed on their own, and
 # the coarse model's error does not cancel between them: a frontage road 18 m beside a primary ended up 2-3x as far above
@@ -942,9 +959,9 @@ class Plan:
     """One road's grading: vertices (n, 2) in the frame's ENU metres, their target heights, core half width; abut: does
     it lead onto a bridge at its (first, last) vertex (grade_points)."""
     __slots__ = ("xy", "z", "half", "bbox", "abut", "cut", "road_half", "rid", "rank", "max_wall", "bank", "steep",
-                 "widen", "open_tunnel", "surface_width")
+                 "widen", "open_tunnel", "surface_width", "coarse")
 
-    def __init__(self, xy, z, half, abut=(False, False), cut=None, road_half=None):
+    def __init__(self, xy, z, half, abut=(False, False), cut=None, road_half=None, coarse=False):
         self.xy, self.z, self.half, self.abut = xy, z, float(half), (bool(abut[0]), bool(abut[1]))
         # (n - 1, 6) per segment, NaN where none: a cutting's wall offset from the centre line, its top's height and
         # the top's offset, on the left, then the right (_add_cuts)
@@ -957,8 +974,9 @@ class Plan:
         self.steep = False              # a mountain pass road's: steep sides (STEEP_RUN, roads._mountain_roads)
         self.open_tunnel = False        # a tunnel part's open section: a lower road crossing it eases onto it (_plan_flags)
         self.surface_width = False       # width sampled on a welded pavement outline
+        self.coarse = bool(coarse)      # coarse 30 m DEM plan: wide smooth lateral slopes, no vertical wall snap
         self.widen = None               # (n,) m its core and carriageway are wider each side there (hairpin_cores) or None
-        pad = half + T_MAX
+        pad = half + (COARSE_T_MAX if self.coarse else T_MAX)
         self.bbox = (xy[:, 0].min() - pad, xy[:, 1].min() - pad, xy[:, 0].max() + pad, xy[:, 1].max() + pad)
 
 
@@ -1211,7 +1229,7 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
         # (road roughness, PR #639 by subformatdnb: off unless BNE_BUMPS > 0; cached plans keep whatever they were
         # planned with, so a change takes effect on places planned after it)
         out.append(bumps.apply(frame, p, spec, ab) if bumps.SCALE > 0 else p)
-    if SHARP_ON and cuts:           # (cuts False: the profile alone, Grader._stronger_z)
+    if SHARP_ON and cuts and not (coarse and COARSE_SMOOTH_ON):  # (cuts False: profile alone; coarse: no 30m DEM fake walls)
         _add_cuts(frame, [p if p is not None and sp.kind in roadsmod.BUILT else None
                           for p, (_ll, sp) in zip(out, parts)], elev)
     return out
@@ -1333,11 +1351,13 @@ def _point_along(line, d):
     return np.array([float(line[-1][0]), float(line[-1][1])])
 
 
-def profile_median(spec):
+def profile_median(spec, coarse=False):
     """m: the median window of a road's profile before profile_sigma's smoothing: MEDIAN_M (a dirt road's DIRT_MEDIAN_M);
-    with FOLLOW_ON FOLLOW_MEDIAN_M below trunk roads, the roads profile_sigma follows the land on."""
+    with FOLLOW_ON FOLLOW_MEDIAN_M below trunk roads (lidar only); on coarse DEM COARSE_MEDIAN_M for built roads."""
     if spec.kind not in roadsmod.BUILT:
         return DIRT_MEDIAN_M
+    if coarse and COARSE_SMOOTH_ON:
+        return max(MEDIAN_M, COARSE_MEDIAN_M)
     if FOLLOW_ON and spec.cls not in ("motorway", "trunk"):
         return min(MEDIAN_M, FOLLOW_MEDIAN_M)
     return MEDIAN_M
@@ -1356,11 +1376,89 @@ def profile_sigma(spec, coarse=False):
             return max(SIGMA_M, CLASS_SIGMA_M.get(spec.cls, SIGMA_M))
         return DIRT_SIGMA_MINOR_M        # a track keeps more of the ground's own shape
     link = getattr(spec, "link", False)
+    if coarse and COARSE_SMOOTH_ON:
+        cls = (spec.cls or "").removesuffix("_link")
+        cs = COARSE_LINK_SIGMA_M if link else COARSE_CLASS_SIGMA_M.get(cls, COARSE_DEFAULT_SIGMA_M)
+        base = max(SIGMA_M, SIGMA_MAJOR_M) if (spec.cls in MAJOR_CLASSES and not link) else \
+            (max(SIGMA_M, CLASS_SIGMA_M.get(spec.cls, SIGMA_M)) if not link else SIGMA_M)
+        return max(base, cs)
     if FOLLOW_ON and spec.cls not in ("motorway", "trunk"):
         return FOLLOW_LINK_SIGMA_M if link else FOLLOW_CLASS_SIGMA_M.get(spec.cls, FOLLOW_CLASS_SIGMA_M["service"])
     if spec.cls in MAJOR_CLASSES and not link:
         return max(SIGMA_M, SIGMA_MAJOR_M)
     return max(SIGMA_M, CLASS_SIGMA_M.get(spec.cls, SIGMA_M)) if not link else SIGMA_M
+
+
+def max_dgrade_per_m(spec):
+    """Strict longitudinal vertical-curvature ceiling |dgrade/ds| (1/m) on coarse DEM for spec."""
+    cls = (getattr(spec, "cls", None) or "").removesuffix("_link")
+    if getattr(spec, "link", False):
+        return max(COARSE_MAX_DGRADE_PER_M.get(cls, COARSE_MAX_DGRADE_DEFAULT), 0.0035)
+    return COARSE_MAX_DGRADE_PER_M.get(cls, COARSE_MAX_DGRADE_DEFAULT)
+
+
+def clamp_grade_change(z, step, max_dgrade_per_m, max_iters=256):
+    """Clamp longitudinal vertical curvature |d²z/ds²| <= max_dgrade_per_m (1/m) on a profile sampled every `step` m,
+    preserving endpoints z[0] and z[-1] exactly (bridge abutments and junction nodes stay fixed). Already-smooth
+    profiles are returned unchanged. Pure."""
+    out = np.asarray(z, np.float64).copy()
+    n = len(out)
+    step = float(step)
+    cap = float(max_dgrade_per_m)
+    if n < 3 or step <= 0.0 or cap <= 0.0 or not np.isfinite(out).all():
+        return out
+    lim = cap * step * step
+    d2 = out[2:] - 2.0 * out[1:-1] + out[:-2]
+    if float(np.max(np.abs(d2))) <= lim + 1e-12:
+        return out
+    half_lim = 0.5 * lim
+    # Local red-black projection spreads sharp 1-2 m ledges into minimal local S-curves without tilting flat ends.
+    for _ in range(max_iters):
+        worst = 0.0
+        for start in (1, 2):
+            if start >= n - 1:
+                continue
+            mid = 0.5 * (out[start - 1:n - 2:2] + out[start + 1:n:2])
+            cur = out[start:n - 1:2]
+            diff = cur - mid
+            over = float(np.max(np.abs(diff))) - half_lim if len(diff) else 0.0
+            if over > worst:
+                worst = over
+            if over > 1e-12:
+                out[start:n - 1:2] = mid + np.clip(diff, -half_lim, half_lim)
+        if worst <= 1e-9:
+            break
+    # Final O(n) symmetric Lipschitz pass on edge grades + linear closure guarantees exact bound everywhere while
+    # keeping z[0] and z[-1] exact (a linear tilt adds a constant to every grade and zero to grade differences).
+    d2 = out[2:] - 2.0 * out[1:-1] + out[:-2]
+    if float(np.max(np.abs(d2))) > lim + 1e-9:
+        g = np.diff(out) / step
+        dg = cap * step
+        g_fwd = g.copy()
+        for i in range(1, len(g_fwd)):
+            lo, hi = g_fwd[i - 1] - dg, g_fwd[i - 1] + dg
+            if g_fwd[i] < lo:
+                g_fwd[i] = lo
+            elif g_fwd[i] > hi:
+                g_fwd[i] = hi
+        g_bwd = g.copy()
+        for i in range(len(g_bwd) - 2, -1, -1):
+            lo, hi = g_bwd[i + 1] - dg, g_bwd[i + 1] + dg
+            if g_bwd[i] < lo:
+                g_bwd[i] = lo
+            elif g_bwd[i] > hi:
+                g_bwd[i] = hi
+        g_avg = 0.5 * (g_fwd + g_bwd)
+        z0, z1 = float(out[0]), float(out[-1])
+        rebuilt = np.empty(n, np.float64)
+        rebuilt[0] = z0
+        rebuilt[1:] = z0 + np.cumsum(g_avg) * step
+        residual = z1 - float(rebuilt[-1])
+        if residual != 0.0:
+            rebuilt += residual * (np.arange(n, dtype=np.float64) / (n - 1))
+        rebuilt[0], rebuilt[-1] = z0, z1
+        out = rebuilt
+    return out
 
 
 # strength of a minor dirt road's damage (1: as below). Off by default: its 3-4 cm potholes every ~5 m across the
@@ -1513,8 +1611,10 @@ def _plan(xy, z, spec, abut=(False, False), ext=(0, 0), step=PROFILE_STEP, bank_
     between the samples. bank_xy: the matching extended geometry, trimmed after the curvature/runoff pass. banked
     False: level across (a roundabout's ring)."""
     built = spec.kind in roadsmod.BUILT
-    zs = smooth_profile(median_profile(z, step, profile_median(spec)), step,
+    zs = smooth_profile(median_profile(z, step, profile_median(spec, coarse)), step,
                         profile_sigma(spec, coarse))[ext[0]:len(z) - ext[1]]
+    if coarse and COARSE_SMOOTH_ON and built and len(zs) >= 3:
+        zs = clamp_grade_change(zs, step, max_dgrade_per_m(spec))
     bumps = dirt_bumps(xy, spec, len(z), ext, step, rough)
     if bumps is not None:                       # (not smoothed again: a pothole's edge is sharp, that is the point)
         damage = bumps[ext[0]:len(z) - ext[1]].copy()
@@ -1564,7 +1664,8 @@ def _plan(xy, z, spec, abut=(False, False), ext=(0, 0), step=PROFILE_STEP, bank_
     if spec.median:             # a divided road's carriageway: never over the other one
         width = max(spec.width, roadsmod.dual_cap(spec.median, width))
         paint = max(spec.width, roadsmod.dual_cap(spec.median, paint))
-    plan = Plan(xy[keep], zs[keep], width / 2 + shoulder(spec), abut, road_half=paint / 2)
+    plan = Plan(xy[keep], zs[keep], width / 2 + shoulder(spec, coarse=coarse), abut, road_half=paint / 2,
+                coarse=bool(coarse and COARSE_SMOOTH_ON and built))
     plan.rank = grade_rank(spec)
     plan.max_wall = wall_max_h(spec)
     plan.steep = bool(getattr(spec, "mountain", False))
@@ -1749,7 +1850,8 @@ def _plan_ranks(ps, specs):
 def _replan(p, xy, z, abut=None, cut=False):
     """A new Plan of p's road on line xy / heights z (abut: its ends' abutments, p's by default; cut: p's cuttings
     kept, else none), p's other attributes carried over."""
-    q = Plan(xy, z, p.half, p.abut if abut is None else abut, p.cut if cut else None, p.road_half)
+    q = Plan(xy, z, p.half, p.abut if abut is None else abut, p.cut if cut else None, p.road_half,
+             coarse=bool(getattr(p, "coarse", False)))
     q.rid, q.max_wall, q.bank = p.rid, p.max_wall, getattr(p, "bank", None)
     q.rank = getattr(p, "rank", GRADE_RANK_NONE)
     q.steep = bool(getattr(p, "steep", False))
@@ -2351,31 +2453,32 @@ def set_widen(p, widen):
     """Plan p's widen (hairpin_cores; None: none), its box grown to reach as far."""
     p.widen = widen
     if widen is not None and len(widen):
-        pad = p.half + float(np.max(widen)) + T_MAX
+        pad = p.half + float(np.max(widen)) + (COARSE_T_MAX if getattr(p, "coarse", False) else T_MAX)
         xy = np.asarray(p.xy)
         p.bbox = (xy[:, 0].min() - pad, xy[:, 1].min() - pad, xy[:, 0].max() + pad, xy[:, 1].max() + pad)
 
 
-def shoulder(spec):
+def shoulder(spec, coarse=False):
     """Metres of flat ground beyond the carriageway edge, on each side."""
     if spec.kind not in roadsmod.BUILT:
         return 0.0
+    min_sh = COARSE_SHOULDER_MIN_M if (coarse and COARSE_SMOOTH_ON) else 0.0
     if getattr(spec, "mountain", False):        # (a pass road between its wall and its parapet: roads._mountain_roads)
-        return MOUNTAIN_SHOULDER_M
+        return max(MOUNTAIN_SHOULDER_M, min_sh)
     street = getattr(spec, "street", None)
     if street is not None:
         attached = [w.width + SIDEWALK_MARGIN_M for _, w in street.walks() if w.setback == 0.]
         if attached:
-            return max(attached)
+            return max(max(attached), min_sh)
         if spec.urban:
-            return SHOULDER_M
+            return max(SHOULDER_M, min_sh)
         # (a rural lane's street context with no sidewalk: its own small verge below)
     if not spec.urban and spec.cls in RURAL_MINOR_CLASSES:
-        return RURAL_MINOR_SHOULDER_M
+        return max(RURAL_MINOR_SHOULDER_M, min_sh)
     if spec.cls in roadsmod.SIDEWALK_CLASSES or (spec.cls == "trunk" and (not spec.oneway
                                                                           or roadsmod._arterial(spec))):
-        return spec.walk + SIDEWALK_MARGIN_M
-    return SHOULDER_M
+        return max(spec.walk + SIDEWALK_MARGIN_M, min_sh)
+    return max(SHOULDER_M, min_sh)
 
 
 def _twin_trimmed(secs):
@@ -3046,7 +3149,7 @@ class _Planner:
                     log.debug("grading: fast deck ends of %s: %s: %s", key, type(e).__name__, e)
             pclip = []
             pparts = []                         # (fid, spec, lon/lat ring) of each plan (roadcorners.grade_rows)
-            coarse = COARSE_EASE_ON and self._coarse(key)
+            coarse = (COARSE_SMOOTH_ON or COARSE_EASE_ON) and self._coarse(key)
             through = self._deck_end_simple if roadshape.DECKS else None
             for fid, part, cl, p in zip(ids, parts, clipped, plan_roads(self.frame, parts, self.elev, abut, ext, pins,
                                                                          coarse=coarse, obs=self._obs(key),
@@ -3318,9 +3421,10 @@ class _Planner:
                 e, n, _ = self.frame.geodetic_to_enu(allr[:, 1], allr[:, 0], 0.0)
                 en = np.stack([np.asarray(e, np.float64), np.asarray(n, np.float64)], axis=1)
                 k0 = 0
+                cell_coarse = (COARSE_SMOOTH_ON or COARSE_EASE_ON) and self._coarse(key)
                 for i, ring, gj in rows:
-                    out.append((en[k0:k0 + len(ring)], profile_sigma(specs[i]), road_id(str(feats.ids[i])), ring,
-                                specs[i], str(feats.ids[i]), gj))
+                    out.append((en[k0:k0 + len(ring)], profile_sigma(specs[i], cell_coarse), road_id(str(feats.ids[i])),
+                                ring, specs[i], str(feats.ids[i]), gj))
                     k0 += len(ring)
         with self.lock:
             if len(memo) > 64:
@@ -3348,7 +3452,7 @@ class _Planner:
         for (lonlat, spec), fid in zip(parts, ids):
             xy = axy[k0:k0 + len(lonlat)]
             k0 += len(lonlat)
-            sg = profile_sigma(spec)
+            sg = profile_sigma(spec, (COARSE_SMOOTH_ON or COARSE_EASE_ON) and self._coarse_ll(lonlat))
             for end in (0, 1):
                 line = xy if end == 0 else xy[::-1]          # from this end inward
                 p = _point_along(line, CHAIN_LOOK_M)
@@ -3414,13 +3518,16 @@ class _Planner:
         fast.require(70, "road pins")
         f64 = np.float64
         q_node, q_cell, q_who = [], [], []
+        cell_coarse = ((COARSE_SMOOTH_ON or COARSE_EASE_ON) and self._coarse(cell)) if hasattr(cell, "bounds") else None
         for j, ((lonlat, spec), fid) in enumerate(zip(parts, ids)):
+            part_coarse = cell_coarse if cell_coarse is not None else (
+                (COARSE_SMOOTH_ON or COARSE_EASE_ON) and self._coarse_ll(lonlat))
             for end in (0, 1):
                 if ext is not None and ext[j][end] is not None:
                     continue
                 ll = lonlat[-1] if end else lonlat[0]
                 q_node.append((float(ll[1]), float(ll[0])))         # (lat, lon: converted below, all at once)
-                q_who.append((j, end, profile_sigma(spec), road_id(fid)))
+                q_who.append((j, end, profile_sigma(spec, part_coarse), road_id(fid)))
         if q_node:
             qa = np.asarray(q_node, f64)
             q_cell = mapcells.cells_of(qa[:, 0], qa[:, 1])
@@ -3513,17 +3620,18 @@ class _Planner:
     def _strong_args(self, cell, part):
         """plan_roads' coarse / obs / decks for a _stronger_z plan of lon/lat part: the cell being planned's, as its own
         plans' (_make_cell_roads), or without a cell the part's own (its middle's cell)."""
+        use_coarse = COARSE_SMOOTH_ON or COARSE_EASE_ON
         if hasattr(cell, "bounds"):
-            return {"coarse": COARSE_EASE_ON and self._coarse(cell), "obs": self._obs(cell),
+            return {"coarse": use_coarse and self._coarse(cell), "obs": self._obs(cell),
                     "decks": self._decks_near(cell)}
-        return {"coarse": COARSE_EASE_ON and self._coarse_ll(part), "obs": self._obs(None, part),
+        return {"coarse": use_coarse and self._coarse_ll(part), "obs": self._obs(None, part),
                 "decks": self._decks_ll(part)}
 
     def _strong_ctx(self, part):
         """_strong_args' context of a part without a cell: its coarse elevation (and so its measured heights, _obs) and
         its middle's cell (its decks, _decks_ll). Parts of one context are planned in one call."""
         mid = np.asarray(part, np.float64)[len(part) // 2] if len(part) else None
-        return (bool(COARSE_EASE_ON and self._coarse_ll(part)),
+        return (bool((COARSE_SMOOTH_ON or COARSE_EASE_ON) and self._coarse_ll(part)),
                 None if mid is None else str(mapcells.cell_of(float(mid[1]), float(mid[0]))))
 
     @staticmethod
@@ -3938,7 +4046,8 @@ class _Planner:
                 if a is not None:
                     add = a if add is None else np.maximum(add, a)
             if add is not None:
-                np_ = Plan(p.xy, p.z + add, p.half, p.abut, p.cut, p.road_half)
+                np_ = Plan(p.xy, p.z + add, p.half, p.abut, p.cut, p.road_half,
+                           coarse=bool(getattr(p, "coarse", False)))
                 np_.rid, np_.max_wall, np_.bank = p.rid, p.max_wall, getattr(p, "bank", None)
                 np_.rank = getattr(p, "rank", GRADE_RANK_NONE)
                 np_.steep = getattr(p, "steep", False)
@@ -3997,7 +4106,8 @@ class _Planner:
                 if a is not None:
                     add = a if add is None else np.maximum(add, a)
             if add is not None:
-                np_ = Plan(p.xy, p.z + add, p.half, p.abut, p.cut, p.road_half)
+                np_ = Plan(p.xy, p.z + add, p.half, p.abut, p.cut, p.road_half,
+                           coarse=bool(getattr(p, "coarse", False)))
                 np_.rid, np_.max_wall, np_.bank = p.rid, p.max_wall, getattr(p, "bank", None)
                 np_.rank = getattr(p, "rank", GRADE_RANK_NONE)
                 np_.steep = getattr(p, "steep", False)
@@ -4548,7 +4658,8 @@ class _Planner:
                 z1 = np.where(np.isfinite(low_t), np.maximum(z1, np.minimum(z0, low_t)), z1)
             if UNDER_SEA_ON:                    # (every point: a dip's flat and ramps, a joined road's share)
                 z1 = np.where(z0 >= UNDER_POLDER_M, np.maximum(z1, np.minimum(z0, floor)), z1)
-            np_ = Plan(p.xy, z1, p.half, p.abut, p.cut, p.road_half)
+            np_ = Plan(p.xy, z1, p.half, p.abut, p.cut, p.road_half,
+                       coarse=bool(getattr(p, "coarse", False)))
             np_.rid, np_.max_wall, np_.bank = p.rid, p.max_wall, getattr(p, "bank", None)
             # (a road dipped under a deck crosses the roads there, it does not join them: no grade rank, the plain blend
             # (grade_rank's side ease pulled Perth's Tonkin Highway out of its dip toward the road over it, a 3.4 m step
@@ -5123,7 +5234,8 @@ class _Planner:
             z = self._cw_z_at(xy, xy, str(fid).split(":")[0])
             if z is None:
                 continue
-            np_ = Plan(p.xy, z, p.half, p.abut, p.cut, p.road_half)
+            np_ = Plan(p.xy, z, p.half, p.abut, p.cut, p.road_half,
+                       coarse=bool(getattr(p, "coarse", False)))
             np_.rid, np_.max_wall, np_.bank = p.rid, p.max_wall, getattr(p, "bank", None)
             np_.rank = getattr(p, "rank", GRADE_RANK_NONE)
             np_.steep = getattr(p, "steep", False)
@@ -5170,7 +5282,8 @@ class _Planner:
                 out = out + ((prof - z) if prof is not None else d) * w
                 pins.append((float(xy[end][0]), float(xy[end][1]), float(z[end]) + d))
             if np.abs(out - z).max() > 1e-6:
-                np_ = Plan(p.xy, out, p.half, p.abut, p.cut, p.road_half)
+                np_ = Plan(p.xy, out, p.half, p.abut, p.cut, p.road_half,
+                           coarse=bool(getattr(p, "coarse", False)))
                 np_.rid, np_.max_wall, np_.bank = p.rid, p.max_wall, getattr(p, "bank", None)
                 np_.rank = getattr(p, "rank", GRADE_RANK_NONE)
                 np_.steep = getattr(p, "steep", False)
@@ -5199,7 +5312,8 @@ class _Planner:
                     out = out + d * t * t * (3.0 - 2.0 * t)
                 out = self._hold_mouth(out, a)
             if np.abs(out - z).max() > 1e-6:
-                np_ = Plan(p.xy, out, p.half, p.abut, p.cut, p.road_half)
+                np_ = Plan(p.xy, out, p.half, p.abut, p.cut, p.road_half,
+                           coarse=bool(getattr(p, "coarse", False)))
                 np_.rid, np_.max_wall, np_.bank = p.rid, p.max_wall, getattr(p, "bank", None)
                 np_.rank = getattr(p, "rank", GRADE_RANK_NONE)
                 np_.steep = getattr(p, "steep", False)
@@ -6812,7 +6926,8 @@ class _Planner:
                     continue
                 out = out + add
             if np.abs(out - z).max() > 1e-6:
-                np_ = Plan(p.xy, out, p.half, p.abut, p.cut, p.road_half)
+                np_ = Plan(p.xy, out, p.half, p.abut, p.cut, p.road_half,
+                           coarse=bool(getattr(p, "coarse", False)))
                 np_.rid, np_.max_wall, np_.bank = p.rid, p.max_wall, getattr(p, "bank", None)
                 np_.rank = getattr(p, "rank", GRADE_RANK_NONE)
                 np_.steep = getattr(p, "steep", False)
@@ -8365,7 +8480,8 @@ class _Planner:
 def mapped_plan(p, fn):
     """Plan p with its vertices through fn (xy (n, 2) -> (n, 2): geotiles.world_xy_map); heights, widths, cuttings and
     banking as they are (geodetic, or along / across the road)."""
-    q = Plan(fn(p.xy), p.z, p.half, p.abut, p.cut, p.road_half)
+    q = Plan(fn(p.xy), p.z, p.half, p.abut, p.cut, p.road_half,
+             coarse=bool(getattr(p, "coarse", False)))
     q.rid, q.max_wall, q.bank = p.rid, p.max_wall, getattr(p, "bank", None)
     q.rank = getattr(p, "rank", GRADE_RANK_NONE)
     q.steep = getattr(p, "steep", False)
@@ -8717,7 +8833,8 @@ def trim_plan(p, box):
             pw = np.r_[pw[i] + (pw[i + 1] - pw[i]) * t0, pw[i + 1:j + 1], pw[j] + (pw[j + 1] - pw[j]) * t1]
         if dnp.hypot(*(pxy[-1] - pxy[0])) > 1e-6 or len(pxy) > 2:
             q = Plan(pxy, pz, p.half, (p.abut[0] and i == 0 and t0 == 0.0, p.abut[1] and j == n - 1 and t1 == 1.0),
-                     None if p.cut is None else np.asarray(p.cut)[i:j + 1].copy(), p.road_half)
+                     None if p.cut is None else np.asarray(p.cut)[i:j + 1].copy(), p.road_half,
+                     coarse=bool(getattr(p, "coarse", False)))
             q.rid = getattr(p, "rid", -1)
             q.max_wall = getattr(p, "max_wall", WALL_MAX_H_M)
             q.rank = getattr(p, "rank", GRADE_RANK_NONE)
@@ -8871,6 +8988,7 @@ def merge_plan_set(plans):
     xy, off, z = _plan_lines(plans)
     wds = [getattr(p, "widen", None) for p in plans]
     rids = [getattr(p, "rid", -1) for p in plans]
+    is_coarse = any(getattr(p, "coarse", False) for p in plans)
     got = fast._ef.plan_merge(
         xy, off, z, *_per_plan([getattr(p, "bank", None) for p in plans]), *_per_plan(wds),
         np.array([p.half for p in plans], f64), np.array([getattr(p, "road_half", p.half) for p in plans], f64),
@@ -8881,7 +8999,8 @@ def merge_plan_set(plans):
         np.array([float(np.max(w)) if w is not None and len(w) else 0.0 for w in wds], f64), bool(WELD_ON),
         bool(TRIM_SIDE_MOUTHS_ON), float(CHAIN_JOIN_M), float(WELD_MAX_STEP_M), float(WELD_TAPER_M),
         float(JUNCTION_REACH_M), float(TRIM_RAMP_M), float(DUPE_XY_M), -dmath.cos(math.radians(CONT_TURN_DEG)),
-        float(CONT_JOIN_M), -dmath.cos(math.radians(LINK_TURN_DEG)), float(ABUT_NEAR_M), float(T_MAX),
+        float(CONT_JOIN_M), -dmath.cos(math.radians(LINK_TURN_DEG)), float(ABUT_NEAR_M),
+        float(COARSE_T_MAX if is_coarse else T_MAX),
         int(LEG_RID_SHIFT), float(roadsmod.MOUNTAIN_SPAN_M), float(roadsmod.MOUNTAIN_TURN_DEG))
     if got["weld_err"] is not None:
         log.debug("grading: welded plan set: %s", got["weld_err"])
@@ -8899,6 +9018,7 @@ def merge_plan_set(plans):
         plans[i] = q
     pack = PlanPack.__new__(PlanPack)
     pack.__dict__.update(got["pack"])
+    pack.coarse = is_coarse
     return pack
 
 
@@ -8963,6 +9083,7 @@ class PlanPack:
         f64 = np.float64
         xy, off, z = _plan_lines(plans)
         rids = [getattr(p, "rid", -1) for p in plans]
+        is_coarse = any(getattr(p, "coarse", False) for p in plans)
         got = fast._ef.plan_pack(
             xy, off, z, *_per_plan([getattr(p, "bank", None) for p in plans]),
             *_per_plan([getattr(p, "widen", None) for p in plans]), np.array([p.half for p in plans], f64),
@@ -8973,9 +9094,10 @@ class PlanPack:
             _plan_flags(plans), np.array([p.bbox for p in plans], f64).reshape(-1, 4),
             *_per_plan([getattr(p, "cut", None) for p in plans], 6), float(DUPE_XY_M),
             -dmath.cos(math.radians(CONT_TURN_DEG)), float(CONT_JOIN_M), -dmath.cos(math.radians(LINK_TURN_DEG)),
-            float(ABUT_NEAR_M), float(T_MAX), int(LEG_RID_SHIFT), float(roadsmod.MOUNTAIN_SPAN_M),
-            float(roadsmod.MOUNTAIN_TURN_DEG))
+            float(ABUT_NEAR_M), float(COARSE_T_MAX if is_coarse else T_MAX), int(LEG_RID_SHIFT),
+            float(roadsmod.MOUNTAIN_SPAN_M), float(roadsmod.MOUNTAIN_TURN_DEG))
         self.__dict__.update(got)
+        self.coarse = is_coarse
 
     def seg_keep(self, x0, y0, x1, y1):
         """(segments,) uint8: 1 for the segments of the plans whose boxes meet (x0, y0, x1, y1) (near's, without
@@ -9227,6 +9349,13 @@ def _grade_points_today(px, py, base, pack, lift, out, box=None):
     import fast
     f64 = np.float64
     x0, y0, x1, y1 = (px.min(), py.min(), px.max(), py.max()) if box is None else box
+    is_coarse = bool(getattr(pack, "coarse", False)) and COARSE_SMOOTH_ON
+    slope_run = float(COARSE_SLOPE_RUN if is_coarse else SLOPE_RUN)
+    t_min = float(COARSE_T_MIN if is_coarse else T_MIN)
+    t_max = float(COARSE_T_MAX if is_coarse else T_MAX)
+    # On coarse DEM disable the 0.8 m vertical wall snap (wall_ahead=0 -> ahead < wall_ahead is always false) while
+    # keeping WALL_CUT_M intact for multi-level overpass/interchange vertical separation (apart / rank_height_fade).
+    wall_ahead = 0.0 if is_coarse else float(WALL_AHEAD_M)
     if GRADE_BINNED_ON:
         keep = pack.seg_keep(x0, y0, x1, y1)
         if keep is None:
@@ -9235,9 +9364,9 @@ def _grade_points_today(px, py, base, pack, lift, out, box=None):
         return fast._ef.grade_points_binned(
             np.ascontiguousarray(px, f64), np.ascontiguousarray(py, f64), np.ascontiguousarray(base, f64), pack.a,
             pack.b, pack.za, pack.zb, pack.h, pack.rh, pack.rid, pack.rk, pack.ab, pack.cut, pack.ba, pack.bb, pack.st,
-            pack.lk, float(EXTRAP_M), float(lift), float(SLOPE_RUN), float(T_MIN), float(T_MAX), float(STEEP_RUN),
+            pack.lk, float(EXTRAP_M), float(lift), slope_run, t_min, t_max, float(STEEP_RUN),
             float(STEEP_T_MIN), float(BLEND_R), float(BUCKET), float(WALL_CUT_M), float(WALL_T_M), float(WALL_FLAT_M),
-            float(WALL_AHEAD_M), bool(SEP_ON), float(SEP_FROM_M), float(SEP_FULL_M), float(CORE_FADE_M),
+            wall_ahead, bool(SEP_ON), float(SEP_FROM_M), float(SEP_FULL_M), float(CORE_FADE_M),
             float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(RANK_SIDE_FADE_M),
             float(RANK_HEIGHT_FADE_M), float(ABUT_UNDER_GRADE), np.ascontiguousarray(pack.abd, f64), keep,
             float(GRADE_BIN_M), getattr(pack, "width_delta", None))
@@ -9255,9 +9384,9 @@ def _grade_points_today(px, py, base, pack, lift, out, box=None):
                                              # a lower road over a higher one's core, easing onto it: 181)
     return fast._ef.grade_points(np.ascontiguousarray(px, f64), np.ascontiguousarray(py, f64),
                                  np.ascontiguousarray(base, f64), A, B, ZA, ZB, H, RH, RID, RK, AB, CUT, BA, BB, ST, LK,
-                                 float(EXTRAP_M), float(lift), float(SLOPE_RUN), float(T_MIN), float(T_MAX), float(STEEP_RUN),
+                                 float(EXTRAP_M), float(lift), slope_run, t_min, t_max, float(STEEP_RUN),
                                  float(STEEP_T_MIN), float(BLEND_R), float(BUCKET),
-                                 float(WALL_CUT_M), float(WALL_T_M), float(WALL_FLAT_M), float(WALL_AHEAD_M),
+                                 float(WALL_CUT_M), float(WALL_T_M), float(WALL_FLAT_M), wall_ahead,
                                  bool(SEP_ON), float(SEP_FROM_M), float(SEP_FULL_M), float(CORE_FADE_M),
                                  float(SIDE_FADE_M), float(SHARP_STEP_M), float(YIELD_RAMP_M), float(RANK_SIDE_FADE_M),
                                  float(RANK_HEIGHT_FADE_M), float(ABUT_UNDER_GRADE),
@@ -10095,7 +10224,8 @@ def ramp_envelope(plans, specs, seeds, held=(), floor=None):
             log.debug("grading: ramp envelope rid %s: %s -> %s, nodes %s", p.rid, np.round(np.asarray(p.z), 2).tolist(),
                       np.round(z[i], 2).tolist(), [(k, round(a_, 1), v, k in fixed) for k, a_, v in plan_nodes[i]])
         if np.abs(z[i] - np.asarray(p.z, np.float64)).max() > 0.01:
-            np_ = Plan(p.xy, z[i], p.half, p.abut, p.cut, p.road_half)
+            np_ = Plan(p.xy, z[i], p.half, p.abut, p.cut, p.road_half,
+                       coarse=bool(getattr(p, "coarse", False)))
             np_.rid, np_.max_wall, np_.bank = p.rid, p.max_wall, getattr(p, "bank", None)
             np_.rank = getattr(p, "rank", GRADE_RANK_NONE)
             np_.steep = getattr(p, "steep", False)

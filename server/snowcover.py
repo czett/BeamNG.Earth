@@ -51,6 +51,7 @@ FIELD_PAD_CELLS = 1     # cells past the square a spec holds (the texels near it
 # canals) and the sea stay open whatever it says.
 Table = namedtuple("Table", "rows road ice", defaults=(0,))
 NO_ROAD = (8, 8, 8, 8, 8)
+DRY_ROADS = (0,) * 15           # cleared / dry paved carriageways: zero snow across lanes, tracks, and edges
 # The photos' paved surfaces (surface.road_mask: carriageways, lots, pads) as one plow class until W3 tells them apart
 # (W3: the road graph's classes P0..P4): P2's share of the cover. Main and residential streets are plowed within hours
 # of a storm in most snowy places (Minneapolis in January, Mapillary 2026-01-21: bare wet streets, white yards).

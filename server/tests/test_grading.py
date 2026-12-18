@@ -1116,8 +1116,12 @@ class MajorRoadTest(unittest.TestCase):
         self.assertEqual(grading.profile_sigma(spec), max(grading.SIGMA_M, grading.CLASS_SIGMA_M["unclassified"]))
         self.assertEqual(grading.profile_sigma(roads.Spec(3.5, "dirt", False, "track")), grading.DIRT_SIGMA_MINOR_M)
         self.assertEqual(grading.profile_sigma(spec, coarse=True), grading.DIRT_SIGMA_COARSE_M)
-        self.assertEqual(grading.profile_sigma(roads.Spec(7.0, "paved", False, "unclassified"), coarse=True),
-                         grading.profile_sigma(roads.Spec(7.0, "paved", False, "unclassified")), "paved: unchanged")
+        self.assertGreaterEqual(grading.profile_sigma(roads.Spec(7.0, "paved", False, "unclassified"), coarse=True),
+                                35.0, "paved on coarse DEM gets wider longitudinal smoothing")
+        with unittest.mock.patch.object(grading, "COARSE_SMOOTH_ON", False):
+            self.assertEqual(grading.profile_sigma(roads.Spec(7.0, "paved", False, "unclassified"), coarse=True),
+                             grading.profile_sigma(roads.Spec(7.0, "paved", False, "unclassified")),
+                             "paved unchanged when BNE_COARSE_SMOOTH=off")
 
         def noisy(la, lo):
             x = np.asarray(FRAME.geodetic_to_enu(la, lo, 0.0)[0], np.float64)
@@ -1557,7 +1561,8 @@ class CoarseUnderpassTest(unittest.TestCase):
         lidar = heights(False)
         self.assertLess(float(lidar[0]), float(z[0]) - 1.0, "lidar: the deck's whole clearance")
         self.assertLess(float(lidar[5]), 9.5, "lidar: the dip spreads along the side streets")
-        with unittest.mock.patch.object(grading, "UNDER_RUN_ON", False):
+        with unittest.mock.patch.object(grading, "UNDER_RUN_ON", False), \
+             unittest.mock.patch.object(grading, "COARSE_SMOOTH_ON", False):
             off = heights(True)
         np.testing.assert_allclose(off, lidar, atol=1e-9, err_msg="BNE_UNDERPASS_RUN=off: as before")
 
@@ -1933,3 +1938,107 @@ class ApproachPlansTest(unittest.TestCase):
         for q in beds:
             self.assertGreater(float(np.abs(q.xy[:, 1]).min()), 7.0)         # (none of it on the carriageway)
         self.assertIs([q for f, q in out if f == grading.RAIL_TAG + "b"][0], far)
+
+
+class CoarseDemDrivabilityTest(unittest.TestCase):
+    """Etappe 2: Non-LiDAR / coarse 30 m DEM drivability (Sofia / Algeria):
+    1. Wider longitudinal centerline Z smoothing (~35-55 m) + strict max_dgrade_per_m clamping, preserving endpoints.
+    2. Guaranteed flat carriageway + >= 2.5 m shoulder clearing and smooth <= 45 deg lateral cut/fill slopes."""
+
+    SOFIA_FRAME = geodesy.EnuFrame(42.67802, 23.34233)
+
+    def test_coarse_dem_longitudinal_smoothing_and_grade_clamping(self):
+        spec = roads.Spec(10.0, "paved", False, "primary")
+        self.assertGreaterEqual(grading.profile_sigma(spec, coarse=True), 35.0)
+        self.assertLessEqual(grading.profile_sigma(spec, coarse=True), 55.0)
+        with unittest.mock.patch.object(grading, "FOLLOW_ON", True):
+            self.assertGreaterEqual(grading.profile_sigma(spec, coarse=True), 35.0,
+                                    "coarse DEM smoothing must not shrink under FOLLOW_ON")
+
+        # Direct clamp_grade_change test on a 2 m abrupt ledge: endpoints preserved, curvature strictly clamped
+        xs = np.arange(0.0, 200.1, 2.0)
+        step_profile = np.where(xs >= 100.0, 560.0 + 2.0, 560.0)
+        cap = grading.max_dgrade_per_m(spec)
+        clamped = grading.clamp_grade_change(step_profile, 2.0, cap)
+        self.assertEqual(float(clamped[0]), float(step_profile[0]), "start node/abutment height preserved")
+        self.assertEqual(float(clamped[-1]), float(step_profile[-1]), "end node/abutment height preserved")
+        dgrade = np.abs(np.diff(clamped, 2)) / (2.0 * 2.0)
+        self.assertLessEqual(float(dgrade.max()), cap + 1e-9, "vertical curvature clamped everywhere")
+
+        # Noisy 30 m DEM with abrupt 1.8 m ledges + 30 m oscillation along road centerline
+        def noisy_dem(la, lo):
+            e, _n, _ = self.SOFIA_FRAME.geodetic_to_enu(np.asarray(la), np.asarray(lo), 0.0)
+            e = np.asarray(e, np.float64)
+            ledge = np.where(e > 0.0, 1.8, 0.0)
+            return 560.0 + 0.015 * e + ledge + 1.4 * np.sin(e / 12.0)
+
+        ex = np.arange(-220.0, 220.1, 2.0)
+        la, lo, _ = self.SOFIA_FRAME.enu_to_geodetic(ex, np.zeros_like(ex), 0.0)
+        part = [(np.c_[lo, la], spec)]
+        coarse_plan = grading.plan_roads(self.SOFIA_FRAME, part, noisy_dem, coarse=True)[0]
+        self.assertTrue(coarse_plan.coarse)
+        self.assertIsNone(coarse_plan.cut, "coarse DEM must not synthesize fake sharp-cut walls")
+        step_m = float(np.median(np.hypot(*np.diff(coarse_plan.xy, axis=0).T)))
+        max_curv = float(np.max(np.abs(np.diff(coarse_plan.z, 2)) / (step_m * step_m)))
+        self.assertLessEqual(max_curv, cap + 5e-4, "planned coarse centerline obeys max_dgrade_per_m")
+        max_step = float(np.max(np.abs(np.diff(coarse_plan.z))))
+        self.assertLess(max_step, 0.35, "no sudden vertical ledge/launch ramp on noisy 30 m DEM")
+
+    def test_flat_carriageway_shoulder_clearing_and_smooth_lateral_cut_slope(self):
+        # All built road classes on coarse DEM get >= 2.5 m flat shoulder clearance
+        for cls, urban, mtn in (("motorway", False, False), ("trunk", False, False), ("primary", False, False),
+                                ("secondary", False, False), ("residential", False, False), ("tertiary", True, True)):
+            sp = roads.Spec(8.0, "paved", urban, cls, mountain=mtn)
+            self.assertGreaterEqual(grading.shoulder(sp, coarse=True), 2.5,
+                                    f"coarse shoulder for {cls} (urban={urban}, mtn={mtn}) must be >= 2.5 m")
+
+        # Hillside cut beside a secondary arterial (Sofia 42.67802, 23.34233): jagged cliff rising 5 m on +Y side
+        spec = roads.Spec(8.0, "paved", False, "secondary")
+        ex = np.arange(-120.0, 120.1, 4.0)
+        la, lo, _ = self.SOFIA_FRAME.enu_to_geodetic(ex, np.zeros_like(ex), 0.0)
+
+        def hillside_dem(lat, lon):
+            _e, n, _ = self.SOFIA_FRAME.geodetic_to_enu(np.asarray(lat), np.asarray(lon), 0.0)
+            n = np.asarray(n, np.float64)
+            # Steep noisy hillside rising immediately from y=2 m (would encroach onto the 4 m half-width road)
+            spike = np.where(n > 2.0, np.minimum(5.0, 1.5 * (n - 2.0)), 0.0)
+            return 560.0 + spike
+
+        plan = grading.plan_roads(self.SOFIA_FRAME, [(np.c_[lo, la], spec)], hillside_dem, coarse=True)[0]
+        self.assertGreaterEqual(plan.half, plan.road_half + 2.5, "flat core covers carriageway + >= 2.5 m shoulder")
+
+        ys = np.arange(-25.0, 35.01, 0.5)
+        xs = np.zeros_like(ys)
+        qla, qlo, _ = self.SOFIA_FRAME.enu_to_geodetic(xs, ys, 0.0)
+        base = hillside_dem(qla, qlo)
+        graded = grading.grade_points(xs, ys, base, [plan])
+        road_z = float(np.interp(0.0, plan.xy[:, 0], plan.z))
+
+        # Full carriageway + >= 2.5 m lateral shoulder on both sides stays flat (zero encroaching spikes)
+        clear = np.abs(ys) <= plan.road_half + 2.5 - 1e-6
+        self.assertTrue(clear.any())
+        self.assertLess(float(np.max(np.abs(graded[clear] - road_z))), 0.02,
+                        "zero terrain spikes encroaching onto carriageway or >= 2.5 m shoulder")
+
+        # Outside the shoulder, cut slope tapers smoothly at <= 45 deg (|dz/dy| <= 1.0)
+        cut_zone = (ys >= plan.half) & (ys <= plan.half + 22.0)
+        slopes = np.abs(np.diff(graded[cut_zone]) / np.diff(ys[cut_zone]))
+        self.assertLessEqual(float(slopes.max()), 1.0 + 1e-3,
+                             f"lateral cut slope must stay <= 45 deg (got max {slopes.max():.3f})")
+
+    def test_coarse_dem_auto_detected_by_grader_without_coarse_ease_flag(self):
+        f = features([[(-200, 0), (200, 0)]], ["secondary"])
+
+        def bumpy(la, lo):
+            e, _n, _ = FRAME.geodetic_to_enu(np.asarray(la), np.asarray(lo), 0.0)
+            e = np.asarray(e, np.float64)
+            return 560.0 + np.where(e > 0.0, 1.5, 0.0)
+
+        with unittest.mock.patch.object(grading, "COARSE_EASE_ON", False):
+            g = grading.Grader(FRAME, FakeMD(f), bumpy)
+            g.dem = types.SimpleNamespace(coarse_at=lambda la, lo: True)
+            plans = g._cell_plans(mapcells.cell_of(LAT, LON))
+            self.assertTrue(plans)
+            p = plans[0][1]
+            self.assertTrue(p.coarse)
+            self.assertGreaterEqual(p.half - p.road_half, 2.5)

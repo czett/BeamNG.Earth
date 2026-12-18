@@ -561,7 +561,12 @@ class SnowField:
                                                            today, k0, before, k0, cell.states, clear=clear,
                                                            k0_clear=k0)
             look = tuple(tuple(int(v) for v in (r[0], r[1], r[2], r[3], r[4], r[6])) for r in rows)
-            new = snowcover.Table(look, snowcover.NO_ROAD, 0) if any(r[1] > 0 or r[3] > 0 for r in look) else None
+            if any(r[1] > 0 or r[3] > 0 for r in look):
+                lat_c, lon_c = cell.point
+                road = snowmod.road_shares_for_forcing(recs, upto, int(z_cell), int(z_cell), lat_c, lon_c)
+                new = snowcover.Table(look, road, 0)
+            else:
+                new = None
             out[cell.key] = (new, states, int(z_cell), rows, now)
 
     def _ring_key(self, ring, lat, lon):
@@ -749,6 +754,20 @@ class PackField:
         self.snapshot = (None, {}, None)
         self.refreshed = {}
 
+    @staticmethod
+    def _pack_road_shares(shard, cell, hour):
+        """Real 15-slot (zone, class) road snow shares for a pack cell at its reference elevation (0/8 when dry)."""
+        import snow as snowmod
+        from snowpack import native_call
+
+        info = native_call(shard.info, *cell)
+        if info is None or info[4] <= 0:
+            return (0,) * 15
+        z_cell, _zmin, _zmax, k_lo, n_rows, regime = info[:6]
+        row_idx = max(0, min(int(n_rows) - 1, (int(z_cell) // 150) - int(k_lo)))
+        roads_rows = native_call(shard.roads, *cell, row_idx, hour)
+        return snowmod.road_shares_from_rows(roads_rows, regime=int(regime))
+
     def _read(self, key, hour, kind):
         import snowcover
         from snowpack import NativePanic, native_call
@@ -763,7 +782,8 @@ class PackField:
             for cell in native_call(shard.cells):
                 rows = native_call(shard.look, *cell, hour)
                 if rows is not None:
-                    tables[cell] = snowcover.Table(tuple(map(tuple, rows)), snowcover.NO_ROAD)
+                    road = self._pack_road_shares(shard, cell, hour)
+                    tables[cell] = snowcover.Table(tuple(map(tuple, rows)), road)
         except NativePanic as e:
             self.pack.fail_shard(key, e)
             return {}

@@ -112,6 +112,8 @@ HIGH_SPEED_ARTERIAL_CLASSES = ("primary", "secondary", "primary_link", "secondar
 EMBANKMENT_DROP_M = 1.8         # m drop-off beside carriageway that warrants an outer W-beam guardrail
 EMBANKMENT_SLOPE_MIN = 0.33     # ~1:3 slope drop-off beside carriageway
 EMBANKMENT_PROBE_M = 4.0        # m outward from guardrail line to probe embankment slope
+CUT_WALL_PROBE_M = 1.25         # m outward from guardrail line to probe rising cut-hillside wall
+CUT_WALL_RISE_M = 0.45          # m adjacent terrain rise above carriageway that suppresses guardrail segment
 BRIDGE_APPROACH_M = 24.0        # m approach lead before/after a bridge deck endpoint
 
 
@@ -367,9 +369,9 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
                     if not needs_outer_guardrail(spec, bridge_approach=is_approach):
                         needs_emb = True
                 cand_idx = len(candidates)
-                candidates.append((str(fid), spec, side, country, q, t, before[ii], after[ii], needs_emb))
+                p = pts[ii]
+                candidates.append((str(fid), spec, side, country, q, t, before[ii], after[ii], needs_emb, p, n))
                 if needs_emb:
-                    p = pts[ii]
                     pending_emb.append((cand_idx, p[:2] + n * off, p[:2] + n * (off + EMBANKMENT_PROBE_M), spec))
 
     # Batch 1: single vectorized elev() for all embankment probes across the tile
@@ -392,15 +394,30 @@ def extend(frame,roads,box,elev,mapped,decks=(),*,context=None):
         except Exception:
             pass
 
-    # Batch 2: single vectorized elev() for all surviving emitted guardrail posts
+    # Batch 2: single vectorized elev() for all surviving guardrail posts, road centerline Z, and outward cut-wall probes
     surviving = [candidates[i] for i, ok in enumerate(keep_mask) if ok]
     if surviving:
+        n_surv = len(surviving)
         sq = np.asarray([c[4] for c in surviving], np.float64)
-        la, lo, _ = frame.enu_to_geodetic(sq[:, 0], sq[:, 1], sq[:, 2])
+        sp = np.asarray([c[9] for c in surviving], np.float64)
+        sn = np.asarray([c[10] for c in surviving], np.float64)
+        outer_xy = sq[:, :2] + sn * CUT_WALL_PROBE_M
+        all_x = np.concatenate([sq[:, 0], sp[:, 0], outer_xy[:, 0]])
+        all_y = np.concatenate([sq[:, 1], sp[:, 1], outer_xy[:, 1]])
+        all_z = np.zeros(n_surv * 3, np.float64)
+        la, lo, _ = frame.enu_to_geodetic(all_x, all_y, all_z)
         h = np.asarray(elev(la, lo), np.float64).reshape(-1)
-        qz_all = np.asarray(frame.geodetic_to_enu(la, lo, h)[2], np.float64).reshape(-1)
+        z_all = np.asarray(frame.geodetic_to_enu(la, lo, h)[2], np.float64).reshape(-1)
+        qz_all = z_all[:n_surv]
+        road_z_all = z_all[n_surv:2 * n_surv]
+        outer_z_all = z_all[2 * n_surv:]
         span_groups = {}
-        for (fid_s, _spec, side, country, q, t, a, b, _ne), qz in zip(surviving, qz_all):
+        for (fid_s, _spec, side, country, q, t, a, b, _ne, _p, _n), qz, road_z, outer_z in zip(
+                surviving, qz_all, road_z_all, outer_z_all):
+            # Suppress guardrail segments against rising hillside cut walls (ground_z > road_z + CUT_WALL_RISE_M).
+            if math.isfinite(road_z) and ((math.isfinite(outer_z) and outer_z > road_z + CUT_WALL_RISE_M)
+                                          or (math.isfinite(qz) and qz > road_z + CUT_WALL_RISE_M)):
+                continue
             forward=np.r_[t[:2],(b[2]-a[2])/3.];forward/=max(dnp.norm(forward),1e-9)
             # The model's smooth side is -local Y; face it toward the road.
             if side<0:forward=-forward
