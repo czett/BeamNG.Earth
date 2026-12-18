@@ -27,6 +27,65 @@ import furniture
 POSTER_MATERIAL = "bne_posters"
 STRUCT_MATERIAL = "bne_bld_panel"
 
+POSTER_REGIONS: tuple[str, ...] = (
+    "de", "at_ch", "bg", "eu_west", "uk_ie",
+    "mena", "central_asia", "na", "latam", "east_asia",
+)
+
+COUNTRY_TO_POSTER_REGION: dict[str, str] = {
+    "DE": "de",
+    "AT": "at_ch", "CH": "at_ch", "LI": "at_ch",
+    "BG": "bg", "MK": "bg", "RS": "bg",
+    "FR": "eu_west", "ES": "eu_west", "IT": "eu_west", "NL": "eu_west",
+    "BE": "eu_west", "LU": "eu_west", "PL": "eu_west", "PT": "eu_west",
+    "CZ": "eu_west", "SK": "eu_west", "HU": "eu_west", "RO": "eu_west",
+    "GR": "eu_west", "SE": "eu_west", "NO": "eu_west", "DK": "eu_west",
+    "FI": "eu_west", "HR": "eu_west", "SI": "eu_west", "EE": "eu_west",
+    "LV": "eu_west", "LT": "eu_west", "CY": "eu_west", "MT": "eu_west",
+    "GB": "uk_ie", "UK": "uk_ie", "IE": "uk_ie",
+    "DZ": "mena", "MA": "mena", "TN": "mena", "LY": "mena", "EG": "mena",
+    "PS": "mena", "IL": "mena", "JO": "mena", "LB": "mena", "SY": "mena",
+    "IQ": "mena", "SA": "mena", "AE": "mena", "QA": "mena", "KW": "mena",
+    "OM": "mena", "BH": "mena", "YE": "mena",
+    "KZ": "central_asia", "UZ": "central_asia", "KG": "central_asia",
+    "TJ": "central_asia", "TM": "central_asia", "RU": "central_asia",
+    "UA": "central_asia", "BY": "central_asia", "AM": "central_asia",
+    "GE": "central_asia", "AZ": "central_asia",
+    "US": "na", "CA": "na",
+    "MX": "latam", "BR": "latam", "AR": "latam", "CL": "latam",
+    "CO": "latam", "PE": "latam", "EC": "latam", "UY": "latam",
+    "PY": "latam", "BO": "latam", "VE": "latam", "CR": "latam", "PA": "latam",
+    "JP": "east_asia", "KR": "east_asia", "TW": "east_asia",
+    "HK": "east_asia", "CN": "east_asia", "SG": "east_asia",
+}
+
+_PACK_TO_POSTER_REGION: dict[str, str] = {
+    "dach": "de",
+    "balkan_med": "bg",
+    "levant_mena": "mena",
+    "north_america": "na",
+    "east_asia": "east_asia",
+    "temperate_eu": "eu_west",
+    "global": "eu_west",
+    "global_default": "eu_west",
+}
+
+
+def poster_region_for(country_code: str | None = None, region_id: str | None = None) -> str:
+    """Resolve the regional poster atlas key (`de`, `at_ch`, `bg`, ...) from ISO country code or region_id."""
+    cc = (country_code or "").strip().upper()
+    if cc in COUNTRY_TO_POSTER_REGION:
+        return COUNTRY_TO_POSTER_REGION[cc]
+    rid = (region_id or "global").strip().lower()
+    if rid in POSTER_REGIONS:
+        return rid
+    return _PACK_TO_POSTER_REGION.get(rid, "eu_west")
+
+
+def poster_material_for(country_code: str | None = None, region_id: str | None = None) -> str:
+    """Return the pooled regional poster material name `bne_posters_<region>`."""
+    return f"bne_posters_{poster_region_for(country_code=country_code, region_id=region_id)}"
+
 MIN_ROAD_CLEAR_M = 0.55
 SHELTER_CLEAR_M = 0.65
 BILLBOARD_CLEAR_M = 2.50
@@ -49,34 +108,22 @@ URBAN_CLP_CLASSES = frozenset({
 BILLBOARD_MIN_SPACING_M = 320.0
 BILLBOARD_GRID_M = 320.0
 CLP_MIN_SPACING_M = 80.0
-POSTER_GRID_COLS = 8
-POSTER_GRID_ROWS = 4
-POSTER_COUNT = POSTER_GRID_COLS * POSTER_GRID_ROWS  # 32
+POSTER_LANDSCAPE_COLS = 4
+POSTER_LANDSCAPE_ROWS = 6
+POSTER_LANDSCAPE_COUNT = POSTER_LANDSCAPE_COLS * POSTER_LANDSCAPE_ROWS  # 24 (slots 0..23)
+POSTER_PORTRAIT_COLS = 8
+POSTER_PORTRAIT_COUNT = POSTER_PORTRAIT_COLS  # 8 (slots 24..31)
+POSTER_COUNT = POSTER_LANDSCAPE_COUNT + POSTER_PORTRAIT_COUNT  # 32
 
-# German-only / DACH-specific poster slots in the 8x4 (32-slot) `bne_posters` atlas:
-# REWE (0), EDEKA (1), ALDI (3), TELEKOM (4), DEUTSCHE BAHN (6), IKEA "NEUES ZUHAUSE" (7),
-# MEDIAMARKT (8), ARAL (10), SPARKASSE (12), HORNBACH (13), OBI (14), STADTTHEATER (16),
-# KUNSTMUSEUM (17), PHILHARMONIE (18), STADTFEST (19), DM (20), ROSSMANN (21), BAUHAUS (22),
-# VOLKSBANK (24), STADTWERKE (25), BÄCKEREI (26), OPEN AIR KINO (27), STADTRADELN (28),
-# KAUFLAND (29), ADAC (30), BOTANISCHER GARTEN (31).
-DACH_ONLY_POSTER_SLOTS: frozenset[int] = frozenset({
-    0, 1, 3, 4, 6, 7, 8, 10, 12, 13, 14,
-    16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 28, 29, 30, 31,
-})
-# International / pan-regional brand slots safe outside DACH:
-# LIDL (2), VODAFONE (5), McDONALD'S (9), SIXT (11), SHELL V-POWER (15), DECATHLON (23).
-INTERNATIONAL_EU_POSTER_SLOTS: tuple[int, ...] = (2, 5, 9, 11, 15, 23)
-INTERNATIONAL_GLOBAL_POSTER_SLOTS: tuple[int, ...] = (5, 9, 11, 15, 23)
+LANDSCAPE_POSTER_SLOTS: tuple[int, ...] = tuple(range(POSTER_LANDSCAPE_COUNT))
+PORTRAIT_POSTER_SLOTS: tuple[int, ...] = tuple(range(POSTER_LANDSCAPE_COUNT, POSTER_COUNT))
 
-# Regional poster slot preferences in the 8x4 (32-slot) `bne_posters` atlas
+# Legacy alias retained for compatibility
+DACH_ONLY_POSTER_SLOTS: frozenset[int] = frozenset()
 REGION_POSTER_SLOTS: dict[str, tuple[int, ...]] = {
-    "dach":          tuple(range(32)),
-    "temperate_eu":  INTERNATIONAL_EU_POSTER_SLOTS,
-    "balkan_med":    INTERNATIONAL_EU_POSTER_SLOTS,
-    "levant_mena":   INTERNATIONAL_GLOBAL_POSTER_SLOTS,
-    "north_america": INTERNATIONAL_GLOBAL_POSTER_SLOTS,
-    "east_asia":     INTERNATIONAL_GLOBAL_POSTER_SLOTS,
-    "global":        INTERNATIONAL_GLOBAL_POSTER_SLOTS,
+    r: tuple(range(POSTER_COUNT)) for r in (
+        "dach", "temperate_eu", "balkan_med", "levant_mena", "north_america", "east_asia", "global", *POSTER_REGIONS
+    )
 }
 
 # Vertex colors (RGBA uint8)
@@ -94,17 +141,29 @@ COL_WHITE = np.array([255, 255, 255, 255], dtype=np.uint8)
 
 
 def poster_uv_rect(slot: int) -> tuple[float, float, float, float]:
-    """Return `(u0, v0, u1, v1)` for poster `slot` (0..31) in the 8x4 (4096x2048) atlas."""
+    """Return `(u0, v0, u1, v1)` for poster `slot` (0..31) in the 2048x2048 regional atlas.
+
+    - Slots `0..23`: 4 cols x 6 rows of 512x256 landscape 18/1 billboards in top 75% (`v in [0.0, 0.75]`).
+    - Slots `24..31`: 8 cols x 1 row of 256x512 portrait City-Light posters in bottom 25% (`v in [0.75, 1.0]`).
+    """
     s = int(slot) % POSTER_COUNT
-    col, row = s % POSTER_GRID_COLS, s // POSTER_GRID_COLS
-    inset_u = 10.0 / 4096.0
-    inset_v = 10.0 / 2048.0
-    du = 1.0 / POSTER_GRID_COLS
-    dv = 1.0 / POSTER_GRID_ROWS
-    u0 = col * du + inset_u
-    v0 = row * dv + inset_v
-    u1 = (col + 1) * du - inset_u
-    v1 = (row + 1) * dv - inset_v
+    inset = 4.0 / 2048.0
+    if s < POSTER_LANDSCAPE_COUNT:
+        col = s % POSTER_LANDSCAPE_COLS
+        row = s // POSTER_LANDSCAPE_COLS
+        du = 1.0 / POSTER_LANDSCAPE_COLS
+        dv = 0.75 / POSTER_LANDSCAPE_ROWS
+        u0 = col * du + inset
+        v0 = row * dv + inset
+        u1 = (col + 1) * du - inset
+        v1 = (row + 1) * dv - inset
+        return (u0, v0, u1, v1)
+    pidx = s - POSTER_LANDSCAPE_COUNT
+    du = 1.0 / POSTER_PORTRAIT_COLS
+    u0 = pidx * du + inset
+    v0 = 0.75 + inset
+    u1 = (pidx + 1) * du - inset
+    v1 = 1.0 - inset
     return (u0, v0, u1, v1)
 
 
@@ -137,17 +196,14 @@ def _pick_poster_slot(
     frame=None,
     salt: int = 0,
     used_slots: set[int] | None = None,
+    kind: str = "landscape",
 ) -> int:
     """Pick a spatially well-distributed poster slot that avoids repeating recent/adjacent slots.
 
-    Excludes German-only / DACH ad slots whenever `region_id != "dach"`.
+    Routes `kind="landscape"` (18/1 billboards) exclusively to slots `0..23` and
+    `kind="portrait"` (CLPs & bus shelters) exclusively to slots `24..31`.
     """
-    rid = (region_id or "global").strip().lower()
-    pool = REGION_POSTER_SLOTS.get(rid, INTERNATIONAL_GLOBAL_POSTER_SLOTS)
-    if rid != "dach":
-        filtered = tuple(s for s in pool if s not in DACH_ONLY_POSTER_SLOTS)
-        if filtered:
-            pool = filtered
+    pool = PORTRAIT_POSTER_SLOTS if kind == "portrait" else LANDSCAPE_POSTER_SLOTS
     wx, wy = _world_xy_for_key(x, y, frame=frame)
     gx = int(math.floor(wx / 16.0))
     gy = int(math.floor(wy / 16.0))
@@ -313,13 +369,14 @@ def _footprint_inside_any_building(
 
 
 class _BatchBuilder:
-    __slots__ = ("sv", "suv", "st", "sc", "soff", "pv", "puv", "pt", "pc", "poff")
+    __slots__ = ("sv", "suv", "st", "sc", "soff", "pv", "puv", "pt", "pc", "poff", "poster_material")
 
-    def __init__(self):
+    def __init__(self, poster_material: str = POSTER_MATERIAL):
         self.sv, self.suv, self.st, self.sc = [], [], [], []
         self.soff = 0
         self.pv, self.puv, self.pt, self.pc = [], [], [], []
         self.poff = 0
+        self.poster_material = poster_material
 
     def add_struct(self, tpl, cx: float, cy: float, cz: float, tx: float, ty: float, nx: float, ny: float):
         v, uv, t, c = tpl
@@ -395,8 +452,8 @@ class _BatchBuilder:
             all_v.append(pv)
             all_uv.append(puv)
             all_c.append(pc)
-            tris_by_mat[POSTER_MATERIAL] = pt
-            mats.append(POSTER_MATERIAL)
+            tris_by_mat[self.poster_material] = pt
+            mats.append(self.poster_material)
 
         verts = np.ascontiguousarray(np.vstack(all_v), dtype=np.float32)
         uvs = np.ascontiguousarray(np.vstack(all_uv), dtype=np.float32)
@@ -424,6 +481,7 @@ def build_tile_street_life(
     buildings_list: list[dict] | None = None,
     ground_fn=None,
     region_id: str = "global",
+    country_code: str | None = None,
     max_billboards: int = 2,
     max_shelters: int = 12,
     max_clps: int = 4,
@@ -438,6 +496,7 @@ def build_tile_street_life(
       - `mesh`: `(verts, norms, uvs, tris_by_mat, mats, colors)`
       - `placements`: list of placed item dicts (`kind`, `x`, `y`, `z`, `edge_clear_m`, `poster_slot`)
       - `counts`: `{billboards, clps, shelters, cafes}`
+      - `poster_material`: resolved regional poster material name (`bne_posters_<region>`)
     """
     cdata = furniture.prepare_carriageway_clearance(roads) if roads else None
     gfn = ground_fn if callable(ground_fn) else (lambda x, y: 0.0)
@@ -451,7 +510,8 @@ def build_tile_street_life(
                 float(ring[:, 0].max()), float(ring[:, 1].max()),
             ))
 
-    bb = _BatchBuilder()
+    poster_mat = poster_material_for(country_code=country_code, region_id=region_id)
+    bb = _BatchBuilder(poster_material=poster_mat)
     placements: list[dict] = []
     occupied_xy: list[tuple[float, float, float]] = []  # (x, y, radius)
     used_poster_slots: set[int] = set()
@@ -499,9 +559,9 @@ def build_tile_street_life(
         road_z = float(gfn(road_qx, road_qy)) if has_gfn else cz
         if not (math.isfinite(cz) and math.isfinite(road_z)) or abs(cz - road_z) > MAX_ROAD_GROUND_DZ_M:
             continue
-        slot = _pick_poster_slot(cx, cy, region_id, frame=frame, salt=1, used_slots=used_poster_slots)
+        slot = _pick_poster_slot(cx, cy, region_id, frame=frame, salt=1, used_slots=used_poster_slots, kind="portrait")
         used_poster_slots.add(slot)
-        back_slot = _pick_poster_slot(cx, cy, region_id, frame=frame, salt=2, used_slots=used_poster_slots)
+        back_slot = _pick_poster_slot(cx, cy, region_id, frame=frame, salt=2, used_slots=used_poster_slots, kind="portrait")
         bb.add_struct(_SHELTER_STRUCT, cx, cy, cz, tx, ty, nx, ny)
         # Integrated illuminated CLP on the right end of shelter (both faces)
         clp_x = cx + tx * 1.55 + nx * 0.02
@@ -531,9 +591,9 @@ def build_tile_street_life(
                 else:
                     ecl, v_road_z = 99.0, vz
                 if math.isfinite(vz) and math.isfinite(v_road_z) and abs(vz - v_road_z) <= MAX_ROAD_GROUND_DZ_M:
-                    vslot = _pick_poster_slot(vx, vy, region_id, frame=frame, salt=3, used_slots=used_poster_slots)
+                    vslot = _pick_poster_slot(vx, vy, region_id, frame=frame, salt=3, used_slots=used_poster_slots, kind="portrait")
                     used_poster_slots.add(vslot)
-                    vslot_back = _pick_poster_slot(vx, vy, region_id, frame=frame, salt=4, used_slots=used_poster_slots)
+                    vslot_back = _pick_poster_slot(vx, vy, region_id, frame=frame, salt=4, used_slots=used_poster_slots, kind="portrait")
                     bb.add_struct(_CLP_STRUCT, vx, vy, vz, tx, ty, nx, ny)
                     bb.add_poster_quad(vx - nx * 0.11, vy - ny * 0.11, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
                     bb.add_poster_quad(vx + nx * 0.11, vy + ny * 0.11, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, vslot_back)
@@ -563,9 +623,9 @@ def build_tile_street_life(
         road_z = float(gfn(road_qx, road_qy)) if has_gfn else vz
         if not (math.isfinite(vz) and math.isfinite(road_z)) or abs(vz - road_z) > MAX_ROAD_GROUND_DZ_M:
             continue
-        vslot = _pick_poster_slot(px, py, region_id, frame=frame, salt=5, used_slots=used_poster_slots)
+        vslot = _pick_poster_slot(px, py, region_id, frame=frame, salt=5, used_slots=used_poster_slots, kind="portrait")
         used_poster_slots.add(vslot)
-        vslot_back = _pick_poster_slot(px, py, region_id, frame=frame, salt=6, used_slots=used_poster_slots)
+        vslot_back = _pick_poster_slot(px, py, region_id, frame=frame, salt=6, used_slots=used_poster_slots, kind="portrait")
         bb.add_struct(_CLP_STRUCT, px, py, vz, tx, ty, nx, ny)
         bb.add_poster_quad(px - nx * 0.11, py - ny * 0.11, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
         bb.add_poster_quad(px + nx * 0.11, py + ny * 0.11, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, vslot_back)
@@ -615,9 +675,9 @@ def build_tile_street_life(
                     road_z = float(gfn(px0, py0)) if has_gfn else vz
                     if not (math.isfinite(vz) and math.isfinite(road_z)) or abs(vz - road_z) > MAX_ROAD_GROUND_DZ_M:
                         continue
-                    vslot = _pick_poster_slot(vx, vy, region_id, frame=frame, salt=7, used_slots=used_poster_slots)
+                    vslot = _pick_poster_slot(vx, vy, region_id, frame=frame, salt=7, used_slots=used_poster_slots, kind="portrait")
                     used_poster_slots.add(vslot)
-                    vslot_back = _pick_poster_slot(vx, vy, region_id, frame=frame, salt=8, used_slots=used_poster_slots)
+                    vslot_back = _pick_poster_slot(vx, vy, region_id, frame=frame, salt=8, used_slots=used_poster_slots, kind="portrait")
                     bb.add_struct(_CLP_STRUCT, vx, vy, vz, tx, ty, nx, ny)
                     bb.add_poster_quad(vx - nx * 0.11, vy - ny * 0.11, vz + 0.48, tx, ty, -nx, -ny, 1.20, 1.78, vslot)
                     bb.add_poster_quad(vx + nx * 0.11, vy + ny * 0.11, vz + 0.48, -tx, -ty, nx, ny, 1.20, 1.78, vslot_back)
@@ -727,9 +787,9 @@ def build_tile_street_life(
                     continue
                 if (bz - min(g_c, g_l, g_r)) > MAX_BILLBOARD_LEG_SLOPE_M:
                     continue
-                slot = _pick_poster_slot(bx, by, region_id, frame=frame, salt=11, used_slots=used_poster_slots)
+                slot = _pick_poster_slot(bx, by, region_id, frame=frame, salt=11, used_slots=used_poster_slots, kind="landscape")
                 used_poster_slots.add(slot)
-                back_slot = _pick_poster_slot(bx, by, region_id, frame=frame, salt=13, used_slots=used_poster_slots)
+                back_slot = _pick_poster_slot(bx, by, region_id, frame=frame, salt=13, used_slots=used_poster_slots, kind="landscape")
                 bb.add_struct(_BILLBOARD_STRUCT, bx, by, bz, btx, bty, bnx, bny)
                 # Double-sided illuminated poster faces (3.60 m x 2.50 m) separated by 0.26 m (>= 0.22 m housing depth)
                 poster_z0 = bz + BILLBOARD_POSTER_Z0
@@ -796,4 +856,5 @@ def build_tile_street_life(
         "mesh": mesh,
         "placements": placements,
         "counts": counts,
+        "poster_material": poster_mat,
     }

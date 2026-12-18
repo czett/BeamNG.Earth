@@ -1,0 +1,2704 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>DE Street Billboards &amp; City-Lights (2048x2048)</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 2048px;
+    height: 2048px;
+    overflow: hidden;
+    background: #111;
+    font-family: 'Inter', 'Noto Sans', 'Liberation Sans', 'DejaVu Sans', sans-serif;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  #landscape-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 512px);
+    grid-template-rows: repeat(6, 256px);
+    width: 2048px;
+    height: 1536px;
+  }
+
+  #portrait-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 256px);
+    grid-template-rows: 512px;
+    width: 2048px;
+    height: 512px;
+  }
+
+  .ad-landscape {
+    width: 512px;
+    height: 256px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .ad-portrait {
+    width: 256px;
+    height: 512px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .nowrap, .price {
+    white-space: nowrap;
+    line-height: 1.25 !important;
+  }
+
+  /* L01: REWE */
+  .de-rewe {
+    background: #cc071e;
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-rewe .top {
+    background: #ffd500;
+    color: #111;
+    height: 38px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 900;
+    font-size: 14px;
+    letter-spacing: 0.5px;
+    line-height: 1.1;
+  }
+  .de-rewe .logo {
+    background: #cc071e;
+    color: #fff;
+    padding: 3px 12px;
+    font-size: 17px;
+    font-weight: 900;
+    letter-spacing: 1.5px;
+  }
+  .de-rewe .main {
+    flex: 1;
+    padding: 14px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .de-rewe .copy h2 {
+    margin: 0 0 6px 0;
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+    text-transform: uppercase;
+  }
+  .de-rewe .copy p {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.2;
+    color: #ffe8ea;
+  }
+  .de-rewe .burst {
+    width: 154px;
+    height: 154px;
+    background: #ffd500;
+    color: #cc071e;
+    border-radius: 50%;
+    border: 5px solid #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    transform: rotate(-5deg);
+    box-shadow: 0 4px 0 rgba(0,0,0,0.25);
+  }
+  .de-rewe .burst .tag {
+    font-size: 12px;
+    font-weight: 900;
+    color: #111;
+    line-height: 1.1;
+  }
+  .de-rewe .burst .price {
+    font-size: 38px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-rewe .foot {
+    background: #8f0414;
+    padding: 5px 16px;
+    font-size: 11px;
+    line-height: 1.15;
+    display: flex;
+    justify-content: space-between;
+    color: #ffd9dc;
+  }
+
+  /* L02: LIDL */
+  .de-lidl {
+    background: #0050aa;
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #fff000;
+  }
+  .de-lidl .hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 18px 6px;
+  }
+  .de-lidl .lidl-mark {
+    background: #fff000;
+    color: #0050aa;
+    border: 3px solid #e60a14;
+    border-radius: 50%;
+    width: 56px;
+    height: 56px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 900;
+    font-size: 18px;
+    line-height: 1.1;
+  }
+  .de-lidl .badge {
+    background: #e60a14;
+    color: #fff000;
+    padding: 6px 14px;
+    font-size: 16px;
+    font-weight: 900;
+    letter-spacing: 0.6px;
+    line-height: 1.1;
+    transform: skewX(-8deg);
+  }
+  .de-lidl .mid {
+    padding: 4px 18px 14px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+  .de-lidl .mid h2 {
+    margin: 0 0 6px 0;
+    font-size: 27px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-lidl .mid p {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.25;
+    color: #dceaff;
+  }
+  .de-lidl .price-box {
+    background: #fff000;
+    color: #111;
+    padding: 10px 16px;
+    border-radius: 6px;
+    text-align: center;
+    border: 3px solid #e60a14;
+  }
+  .de-lidl .price-box .old {
+    font-size: 12px;
+    text-decoration: line-through;
+    color: #555;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+  .de-lidl .price-box .price {
+    font-size: 36px;
+    font-weight: 900;
+    color: #e60a14;
+    line-height: 1.1;
+  }
+
+  /* L03: ALDI SÜD */
+  .de-aldi {
+    background: #f4f7fb;
+    color: #00205b;
+    display: flex;
+    position: relative;
+  }
+  .de-aldi .stripe {
+    width: 18px;
+    background: linear-gradient(180deg, #00205b 0%, #00a9e0 55%, #ff6a00 55%, #ffd100 100%);
+  }
+  .de-aldi .content {
+    flex: 1;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-aldi .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-aldi .brand {
+    font-size: 20px;
+    font-weight: 900;
+    letter-spacing: 0.5px;
+    color: #00205b;
+    line-height: 1.1;
+  }
+  .de-aldi .pill {
+    background: #ff6a00;
+    color: #fff;
+    padding: 4px 12px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-aldi .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .de-aldi h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-aldi p {
+    margin: 0;
+    font-size: 14px;
+    color: #364a6e;
+    line-height: 1.25;
+  }
+  .de-aldi .price-tag {
+    background: #00205b;
+    color: #ffd100;
+    padding: 12px 18px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .de-aldi .price-tag .price {
+    font-size: 38px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-aldi .price-tag .unit {
+    font-size: 11px;
+    color: #fff;
+    line-height: 1.15;
+  }
+  .de-aldi .foot {
+    font-size: 11px;
+    color: #5a6b88;
+    line-height: 1.15;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* L04: TELEKOM */
+  .de-telekom {
+    background: #e20074;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-telekom .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-telekom .t-logo {
+    font-size: 28px;
+    font-weight: 900;
+    letter-spacing: 3px;
+    line-height: 1.1;
+  }
+  .de-telekom .domain {
+    font-size: 13px;
+    font-weight: 700;
+    background: rgba(255,255,255,0.18);
+    padding: 4px 10px;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .de-telekom .center {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-telekom h2 {
+    margin: 0 0 6px 0;
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-telekom .sub {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.25;
+    color: #ffd6eb;
+  }
+  .de-telekom .offer {
+    background: #fff;
+    color: #111;
+    padding: 12px 18px;
+    border-radius: 8px;
+    text-align: right;
+  }
+  .de-telekom .offer .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    color: #e20074;
+    line-height: 1.1;
+  }
+  .de-telekom .offer .price {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-telekom .offer .mtl {
+    font-size: 11px;
+    color: #555;
+    line-height: 1.1;
+  }
+  .de-telekom .foot {
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.15;
+    display: flex;
+    justify-content: space-between;
+    border-top: 1px solid rgba(255,255,255,0.3);
+    padding-top: 8px;
+  }
+
+  /* L05: VODAFONE */
+  .de-vodafone {
+    background: #141414;
+    color: #fff;
+    display: flex;
+  }
+  .de-vodafone .left {
+    width: 170px;
+    background: #e60000;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-vodafone .left .brand {
+    font-size: 20px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-vodafone .right {
+    flex: 1;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-vodafone h2 {
+    margin: 0 0 6px 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-vodafone p {
+    margin: 0;
+    font-size: 13px;
+    color: #ccc;
+    line-height: 1.25;
+  }
+  .de-vodafone .bottom {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+  }
+  .de-vodafone .price {
+    font-size: 32px;
+    font-weight: 900;
+    color: #e60000;
+    background: #fff;
+    padding: 6px 14px;
+    border-radius: 6px;
+    line-height: 1.1;
+  }
+  .de-vodafone .cta {
+    font-size: 12px;
+    color: #ddd;
+    text-align: right;
+    line-height: 1.25;
+  }
+
+  /* L06: O2 */
+  .de-o2 {
+    background: linear-gradient(135deg, #0019a5 0%, #0066cc 60%, #00b4ff 100%);
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-o2 .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-o2 .logo {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-o2 .chip {
+    border: 2px solid #fff;
+    padding: 3px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .de-o2 .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-o2 h2 {
+    margin: 0 0 6px 0;
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-o2 p {
+    margin: 0;
+    font-size: 14px;
+    color: #d6f0ff;
+    line-height: 1.2;
+  }
+  .de-o2 .price-pill {
+    background: #fff;
+    color: #0019a5;
+    padding: 10px 18px;
+    border-radius: 12px;
+    text-align: center;
+  }
+  .de-o2 .price-pill .price {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-o2 .price-pill .sub {
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+  .de-o2 .foot {
+    font-size: 12px;
+    color: #e2f5ff;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L07: HORNBACH */
+  .de-hornbach {
+    background: #ff6600;
+    color: #111;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 8px solid #111;
+  }
+  .de-hornbach .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-hornbach .brand {
+    background: #111;
+    color: #ff6600;
+    padding: 5px 14px;
+    font-size: 20px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    line-height: 1.1;
+  }
+  .de-hornbach .slogan {
+    font-size: 13px;
+    font-weight: 900;
+    text-transform: uppercase;
+    line-height: 1.1;
+  }
+  .de-hornbach .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-hornbach h2 {
+    margin: 0 0 6px 0;
+    font-size: 27px;
+    font-weight: 900;
+    line-height: 1.2;
+  }
+  .de-hornbach p {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .de-hornbach .price-box {
+    background: #111;
+    color: #fff;
+    padding: 12px 18px;
+    text-align: center;
+  }
+  .de-hornbach .price-box .price {
+    font-size: 32px;
+    font-weight: 900;
+    color: #ff6600;
+    line-height: 1.1;
+  }
+  .de-hornbach .foot {
+    font-size: 12px;
+    font-weight: 800;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L08: OBI */
+  .de-obi {
+    background: #f5f5f5;
+    color: #222;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-left: 14px solid #ff6200;
+  }
+  .de-obi .left {
+    width: 295px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    height: 100%;
+  }
+  .de-obi .brand {
+    display: inline-block;
+    background: #ff6200;
+    color: #fff;
+    font-weight: 900;
+    font-size: 22px;
+    padding: 4px 14px;
+    width: fit-content;
+    line-height: 1.1;
+  }
+  .de-obi h2 {
+    margin: 0 0 6px 0;
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-obi p {
+    margin: 0;
+    font-size: 13px;
+    color: #555;
+    line-height: 1.25;
+  }
+  .de-obi .right {
+    width: 165px;
+    height: 100%;
+    background: #fff;
+    border: 2px solid #e0e0e0;
+    border-radius: 8px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .de-obi .price {
+    background: #ff6200;
+    color: #fff;
+    font-size: 26px;
+    font-weight: 900;
+    padding: 5px 14px;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+
+  /* L09: MediaMarkt */
+  .de-mediamarkt {
+    background: #df0000;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-mediamarkt .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-mediamarkt .brand {
+    font-size: 22px;
+    font-weight: 900;
+    letter-spacing: 0.5px;
+    background: #fff;
+    color: #df0000;
+    padding: 4px 12px;
+    line-height: 1.1;
+  }
+  .de-mediamarkt .tag {
+    font-size: 13px;
+    font-weight: 900;
+    background: #111;
+    padding: 5px 10px;
+    line-height: 1.1;
+  }
+  .de-mediamarkt .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-mediamarkt h2 {
+    margin: 0 0 6px 0;
+    font-size: 27px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-mediamarkt p {
+    margin: 0;
+    font-size: 13px;
+    color: #ffe0e0;
+    line-height: 1.25;
+  }
+  .de-mediamarkt .price-pill {
+    background: #111;
+    color: #fff;
+    padding: 12px 16px;
+    border: 3px solid #fff;
+    text-align: center;
+  }
+  .de-mediamarkt .price-pill .price {
+    font-size: 30px;
+    font-weight: 900;
+    color: #ffd500;
+    line-height: 1.1;
+  }
+  .de-mediamarkt .foot {
+    font-size: 11px;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L10: Reifen-Müller Dortmund (Gritty Local) */
+  .de-reifen {
+    background: #ffd000;
+    color: #111;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 6px solid #111;
+  }
+  .de-reifen .hazard {
+    height: 22px;
+    background: repeating-linear-gradient(-45deg, #111, #111 14px, #ffd000 14px, #ffd000 28px);
+  }
+  .de-reifen .body {
+    flex: 1;
+    padding: 10px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-reifen h2 {
+    margin: 0 0 4px 0;
+    font-size: 27px;
+    font-weight: 900;
+    line-height: 1.1;
+    text-transform: uppercase;
+  }
+  .de-reifen .sub {
+    font-size: 14px;
+    font-weight: 800;
+    line-height: 1.2;
+  }
+  .de-reifen .tel {
+    margin-top: 8px;
+    background: #111;
+    color: #ffd000;
+    display: inline-block;
+    padding: 5px 12px;
+    font-size: 17px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-reifen .price-box {
+    background: #c81010;
+    color: #fff;
+    padding: 12px 16px;
+    border: 3px solid #111;
+    text-align: center;
+    transform: rotate(3deg);
+  }
+  .de-reifen .price-box .ab {
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .de-reifen .price-box .price {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-reifen .foot {
+    background: #111;
+    color: #fff;
+    padding: 5px 14px;
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L11: Kfz-Meisterbetrieb Kowalski */
+  .de-kfz {
+    background: #232830;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 8px solid #d62828;
+  }
+  .de-kfz .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-kfz .name {
+    font-size: 18px;
+    font-weight: 900;
+    color: #fcbf49;
+    line-height: 1.1;
+  }
+  .de-kfz .badge {
+    background: #d62828;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-kfz .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-kfz h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-kfz p {
+    margin: 0;
+    font-size: 13px;
+    color: #cbd5e1;
+    line-height: 1.25;
+  }
+  .de-kfz .price-box {
+    background: #fff;
+    color: #111;
+    padding: 10px 14px;
+    border-left: 6px solid #d62828;
+    text-align: center;
+  }
+  .de-kfz .price-box .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .de-kfz .price-box .price {
+    font-size: 28px;
+    font-weight: 900;
+    color: #d62828;
+    line-height: 1.1;
+  }
+  .de-kfz .foot {
+    font-size: 13px;
+    font-weight: 800;
+    color: #fcbf49;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L12: Fahrschule Adler */
+  .de-fahrschule {
+    background: #004e92;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #ff3b30;
+  }
+  .de-fahrschule .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-fahrschule .brand {
+    font-size: 20px;
+    font-weight: 900;
+    background: #fff;
+    color: #004e92;
+    padding: 4px 12px;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .de-fahrschule .l-sign {
+    background: #ff3b30;
+    color: #fff;
+    font-weight: 900;
+    padding: 4px 10px;
+    font-size: 13px;
+    line-height: 1.1;
+  }
+  .de-fahrschule h2 {
+    margin: 0 0 6px 0;
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-fahrschule p {
+    margin: 0;
+    font-size: 14px;
+    color: #dbeafe;
+    line-height: 1.25;
+  }
+  .de-fahrschule .foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #003566;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 900;
+    line-height: 1.15;
+  }
+
+  /* L13: Aral */
+  .de-aral {
+    background: #005ca9;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-aral .left {
+    width: 320px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    height: 100%;
+  }
+  .de-aral .tag {
+    background: #fff;
+    color: #005ca9;
+    padding: 4px 12px;
+    font-weight: 900;
+    font-size: 13px;
+    width: fit-content;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .de-aral h2 {
+    margin: 0 0 6px 0;
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-aral p {
+    margin: 0;
+    font-size: 14px;
+    color: #cce6ff;
+    line-height: 1.25;
+  }
+  .de-aral .foot {
+    font-size: 12px;
+    font-weight: 700;
+    color: #99cfff;
+    line-height: 1.15;
+  }
+  .de-aral .diamond-wrap {
+    width: 130px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* L14: Shell */
+  .de-shell {
+    background: #ffd500;
+    color: #dd1d21;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 10px solid #dd1d21;
+  }
+  .de-shell .left {
+    width: 315px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-shell .pill {
+    background: #dd1d21;
+    color: #fff;
+    padding: 4px 12px;
+    font-size: 12px;
+    font-weight: 900;
+    width: fit-content;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .de-shell h2 {
+    margin: 0 0 6px 0;
+    font-size: 28px;
+    font-weight: 900;
+    color: #111;
+    line-height: 1.12;
+  }
+  .de-shell p {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    color: #333;
+    line-height: 1.25;
+  }
+  .de-shell .foot {
+    font-size: 12px;
+    font-weight: 900;
+    color: #dd1d21;
+    line-height: 1.15;
+  }
+
+  /* L15: Sixt */
+  .de-sixt {
+    background: #ff5f00;
+    color: #111;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-sixt .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-sixt .brand {
+    font-size: 32px;
+    font-weight: 900;
+    letter-spacing: 2px;
+    background: #111;
+    color: #ff5f00;
+    padding: 4px 14px;
+    line-height: 1.1;
+  }
+  .de-sixt .domain {
+    font-size: 14px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-sixt .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-sixt h2 {
+    margin: 0 0 6px 0;
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-sixt p {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .de-sixt .price-tag {
+    background: #fff;
+    color: #111;
+    padding: 10px 18px;
+    border: 4px solid #111;
+    text-align: center;
+  }
+  .de-sixt .price-tag .price {
+    font-size: 32px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-sixt .price-tag .per {
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .de-sixt .foot {
+    font-size: 12px;
+    font-weight: 800;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L16: McDonald's */
+  .de-mcd {
+    background: #004225;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-mcd .left {
+    width: 310px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-mcd .badge {
+    background: #ffc72c;
+    color: #004225;
+    font-weight: 900;
+    font-size: 12px;
+    padding: 4px 10px;
+    width: fit-content;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .de-mcd h2 {
+    margin: 0 0 6px 0;
+    font-size: 28px;
+    font-weight: 900;
+    color: #ffc72c;
+    line-height: 1.12;
+  }
+  .de-mcd p {
+    margin: 0;
+    font-size: 14px;
+    color: #e6f2ec;
+    line-height: 1.25;
+  }
+  .de-mcd .foot {
+    font-size: 12px;
+    color: #b7d7c7;
+    line-height: 1.15;
+  }
+  .de-mcd .right {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .de-mcd .price {
+    background: #ffc72c;
+    color: #111;
+    font-size: 32px;
+    font-weight: 900;
+    padding: 8px 16px;
+    border-radius: 8px;
+    line-height: 1.1;
+  }
+
+  /* L17: Burger King */
+  .de-bk {
+    background: #f5ebdc;
+    color: #502314;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 10px solid #ff8732;
+  }
+  .de-bk .left {
+    width: 310px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-bk .brand {
+    font-size: 16px;
+    font-weight: 900;
+    color: #d62300;
+    letter-spacing: 0.5px;
+    line-height: 1.1;
+  }
+  .de-bk h2 {
+    margin: 0 0 6px 0;
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-bk p {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    color: #7c3f2a;
+    line-height: 1.25;
+  }
+  .de-bk .foot {
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1.15;
+  }
+  .de-bk .right {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .de-bk .price {
+    background: #d62300;
+    color: #fff;
+    font-size: 32px;
+    font-weight: 900;
+    padding: 8px 16px;
+    border-radius: 99px;
+    line-height: 1.1;
+  }
+
+  /* L18: Paulaner */
+  .de-paulaner {
+    background: #003a70;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 6px solid #d4af37;
+  }
+  .de-paulaner .left {
+    width: 315px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-paulaner .brand {
+    color: #d4af37;
+    font-size: 14px;
+    font-weight: 900;
+    letter-spacing: 1.5px;
+    line-height: 1.1;
+  }
+  .de-paulaner h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-paulaner p {
+    margin: 0;
+    font-size: 13px;
+    color: #d4e4f7;
+    line-height: 1.25;
+  }
+  .de-paulaner .foot {
+    font-size: 11px;
+    color: #b0cae6;
+    line-height: 1.15;
+  }
+  .de-paulaner .price-seal {
+    background: #d4af37;
+    color: #00264d;
+    padding: 14px 18px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .de-paulaner .price-seal .price {
+    font-size: 32px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-paulaner .price-seal .sub {
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1.15;
+  }
+
+  /* L19: Sparkasse */
+  .de-sparkasse {
+    background: #ff0000;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-sparkasse .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-sparkasse .brand {
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-sparkasse .dot {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: #fff;
+    color: #ff0000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 900;
+    font-size: 20px;
+    line-height: 1.1;
+  }
+  .de-sparkasse h2 {
+    margin: 0 0 6px 0;
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-sparkasse p {
+    margin: 0;
+    font-size: 14px;
+    color: #ffe2e2;
+    line-height: 1.25;
+  }
+  .de-sparkasse .foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #fff;
+    color: #ff0000;
+    padding: 7px 14px;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 900;
+    line-height: 1.15;
+  }
+
+  /* L20: CHECK24 */
+  .de-check24 {
+    background: #005ea8;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-check24 .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-check24 .brand {
+    font-size: 24px;
+    font-weight: 900;
+    letter-spacing: 0.5px;
+    line-height: 1.1;
+  }
+  .de-check24 .brand span {
+    color: #ffcc00;
+  }
+  .de-check24 .badge {
+    background: #ffcc00;
+    color: #003366;
+    padding: 4px 12px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-check24 .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-check24 h2 {
+    margin: 0 0 6px 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-check24 p {
+    margin: 0;
+    font-size: 13px;
+    color: #d6ecff;
+    line-height: 1.25;
+  }
+  .de-check24 .save-box {
+    background: #ffcc00;
+    color: #111;
+    padding: 10px 16px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .de-check24 .save-box .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .de-check24 .save-box .price {
+    font-size: 28px;
+    font-weight: 900;
+    color: #003366;
+    line-height: 1.1;
+  }
+  .de-check24 .foot {
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L21: Tipico */
+  .de-tipico {
+    background: #161616;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-left: 10px solid #e30613;
+  }
+  .de-tipico .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-tipico .brand {
+    background: #e30613;
+    color: #fff;
+    padding: 4px 14px;
+    font-size: 22px;
+    font-weight: 900;
+    font-style: italic;
+    line-height: 1.1;
+  }
+  .de-tipico .age {
+    border: 2px solid #888;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 900;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .de-tipico .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-tipico h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-tipico p {
+    margin: 0;
+    font-size: 13px;
+    color: #bbb;
+    line-height: 1.25;
+  }
+  .de-tipico .bonus {
+    background: #e30613;
+    color: #fff;
+    padding: 10px 16px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .de-tipico .bonus .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .de-tipico .bonus .price {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-tipico .foot {
+    font-size: 10px;
+    color: #999;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L22: UCI Kinowelt */
+  .de-uci {
+    background: linear-gradient(135deg, #120e24 0%, #24194a 100%);
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 6px solid #00d4ff;
+  }
+  .de-uci .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-uci .brand {
+    font-size: 20px;
+    font-weight: 900;
+    color: #00d4ff;
+    letter-spacing: 1px;
+    line-height: 1.1;
+  }
+  .de-uci .pill {
+    background: #ff2e93;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .de-uci .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-uci h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-uci p {
+    margin: 0;
+    font-size: 13px;
+    color: #c7c1e6;
+    line-height: 1.25;
+  }
+  .de-uci .ticket {
+    background: #ffd166;
+    color: #120e24;
+    padding: 10px 16px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .de-uci .ticket .price {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-uci .foot {
+    font-size: 12px;
+    color: #9e96c7;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L23: Stadtfest Hannover */
+  .de-stadtfest {
+    background: #f4efe6;
+    color: #1d3557;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 8px solid #2a9d8f;
+  }
+  .de-stadtfest .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 900;
+    color: #e76f51;
+    letter-spacing: 1px;
+    line-height: 1.1;
+  }
+  .de-stadtfest h2 {
+    margin: 0 0 6px 0;
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+    color: #1d3557;
+  }
+  .de-stadtfest p {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    color: #457b9d;
+    line-height: 1.25;
+  }
+  .de-stadtfest .foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #e76f51;
+    color: #fff;
+    padding: 7px 14px;
+    font-size: 13px;
+    font-weight: 900;
+    line-height: 1.15;
+  }
+
+  /* L24: Flohmarkt */
+  .de-flohmarkt {
+    background: #e8dcc4;
+    color: #2b2118;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 5px dashed #b02e1a;
+  }
+  .de-flohmarkt .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-flohmarkt .stamp {
+    border: 3px solid #b02e1a;
+    color: #b02e1a;
+    padding: 3px 10px;
+    font-size: 13px;
+    font-weight: 900;
+    line-height: 1.25;
+  }
+  .de-flohmarkt .date {
+    font-size: 13px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-flohmarkt h2 {
+    margin: 0 0 6px 0;
+    font-size: 28px;
+    font-weight: 900;
+    color: #b02e1a;
+    line-height: 1.1;
+  }
+  .de-flohmarkt p {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  .de-flohmarkt .foot {
+    font-size: 13px;
+    font-weight: 900;
+    background: #2b2118;
+    color: #e8dcc4;
+    padding: 6px 12px;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* P01: EDEKA (256x512) */
+  .de-edeka {
+    background: #ffe600;
+    color: #00559f;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #00559f;
+  }
+  .de-edeka .brand {
+    background: #00559f;
+    color: #ffe600;
+    font-size: 28px;
+    font-weight: 900;
+    text-align: center;
+    padding: 8px 0;
+    letter-spacing: 2px;
+    line-height: 1.1;
+  }
+  .de-edeka .slogan {
+    font-size: 12px;
+    font-weight: 900;
+    text-align: center;
+    letter-spacing: 0.4px;
+    line-height: 1.2;
+  }
+  .de-edeka .hero {
+    background: #fff;
+    padding: 16px 12px;
+    border-radius: 8px;
+    text-align: center;
+    border: 3px solid #00559f;
+  }
+  .de-edeka .hero h2 {
+    margin: 0 0 8px 0;
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .de-edeka .hero p {
+    margin: 0 0 12px 0;
+    font-size: 13px;
+    color: #333;
+    line-height: 1.25;
+  }
+  .de-edeka .hero .price {
+    display: inline-block;
+    background: #d8131b;
+    color: #fff;
+    font-size: 34px;
+    font-weight: 900;
+    padding: 8px 18px;
+    border-radius: 6px;
+    line-height: 1.1;
+  }
+  .de-edeka .foot {
+    font-size: 12px;
+    font-weight: 800;
+    text-align: center;
+    line-height: 1.2;
+  }
+
+  /* P02: Vattenfall */
+  .de-vattenfall {
+    background: #ffffff;
+    color: #1a2b49;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 12px solid #ffdd00;
+  }
+  .de-vattenfall .brand {
+    font-size: 22px;
+    font-weight: 900;
+    color: #0066b3;
+    line-height: 1.1;
+  }
+  .de-vattenfall .badge {
+    background: #e6f4ea;
+    color: #137333;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    width: fit-content;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .de-vattenfall h2 {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.14;
+  }
+  .de-vattenfall p {
+    margin: 0;
+    font-size: 14px;
+    color: #4a5a75;
+    line-height: 1.3;
+  }
+  .de-vattenfall .box {
+    background: #0066b3;
+    color: #fff;
+    padding: 14px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .de-vattenfall .box .lbl {
+    font-size: 12px;
+    line-height: 1.15;
+  }
+  .de-vattenfall .box .price {
+    font-size: 32px;
+    font-weight: 900;
+    color: #ffdd00;
+    line-height: 1.1;
+  }
+  .de-vattenfall .foot {
+    font-size: 12px;
+    font-weight: 800;
+    color: #0066b3;
+    text-align: center;
+    line-height: 1.2;
+  }
+
+  /* P03: IKEA */
+  .de-ikea {
+    background: #0058a3;
+    color: #fff;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .de-ikea .brand-oval {
+    background: #ffdb00;
+    color: #0058a3;
+    font-size: 28px;
+    font-weight: 900;
+    text-align: center;
+    padding: 6px 0;
+    border-radius: 99px;
+    letter-spacing: 2px;
+    line-height: 1.1;
+  }
+  .de-ikea h2 {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.15;
+  }
+  .de-ikea p {
+    margin: 0;
+    font-size: 13px;
+    color: #d6e8ff;
+    line-height: 1.25;
+  }
+  .de-ikea .price-tag {
+    background: #ffdb00;
+    color: #111;
+    padding: 12px;
+    text-align: center;
+    border-radius: 4px;
+  }
+  .de-ikea .price-tag .price {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-ikea .foot {
+    font-size: 12px;
+    font-weight: 800;
+    text-align: center;
+    line-height: 1.15;
+  }
+
+  /* P04: Blitz-Umzüge Wagner */
+  .de-umzug {
+    background: #14213d;
+    color: #fff;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #fca311;
+  }
+  .de-umzug .pill {
+    background: #fca311;
+    color: #14213d;
+    font-size: 12px;
+    font-weight: 900;
+    padding: 5px 10px;
+    text-align: center;
+    line-height: 1.1;
+  }
+  .de-umzug h2 {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.14;
+    color: #fca311;
+  }
+  .de-umzug ul {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 14px;
+    line-height: 1.4;
+    color: #e5e5e5;
+  }
+  .de-umzug .price-box {
+    background: #fff;
+    color: #14213d;
+    padding: 10px;
+    text-align: center;
+    border-radius: 4px;
+  }
+  .de-umzug .price-box .ab {
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .de-umzug .price-box .price {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-umzug .tel {
+    background: #fca311;
+    color: #111;
+    text-align: center;
+    padding: 10px;
+    font-size: 18px;
+    font-weight: 900;
+    line-height: 1.15;
+  }
+
+  /* P05: Deutsche Bahn */
+  .de-db {
+    background: #ffffff;
+    color: #111;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 12px solid #ec0016;
+  }
+  .de-db .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .de-db .db-box {
+    background: #ec0016;
+    color: #fff;
+    font-size: 22px;
+    font-weight: 900;
+    padding: 6px 12px;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .de-db h2 {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.14;
+    color: #ec0016;
+  }
+  .de-db p {
+    margin: 0;
+    font-size: 14px;
+    color: #333;
+    line-height: 1.3;
+  }
+  .de-db .price-box {
+    background: #ec0016;
+    color: #fff;
+    padding: 12px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .de-db .price-box .ab {
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+  .de-db .price-box .price {
+    font-size: 32px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-db .foot {
+    font-size: 13px;
+    font-weight: 900;
+    text-align: center;
+    line-height: 1.15;
+  }
+
+  /* P06: Tchibo */
+  .de-tchibo {
+    background: #002654;
+    color: #fff;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 10px solid #c59b27;
+  }
+  .de-tchibo .brand {
+    color: #c59b27;
+    font-size: 26px;
+    font-weight: 900;
+    text-align: center;
+    letter-spacing: 1px;
+    line-height: 1.1;
+  }
+  .de-tchibo h2 {
+    margin: 0;
+    font-size: 25px;
+    font-weight: 900;
+    text-align: center;
+    line-height: 1.14;
+  }
+  .de-tchibo p {
+    margin: 0;
+    font-size: 13px;
+    text-align: center;
+    color: #cbd5e1;
+    line-height: 1.25;
+  }
+  .de-tchibo .price-seal {
+    background: #c59b27;
+    color: #002654;
+    padding: 12px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .de-tchibo .price-seal .price {
+    font-size: 32px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .de-tchibo .foot {
+    font-size: 12px;
+    text-align: center;
+    color: #c59b27;
+    font-weight: 800;
+    line-height: 1.15;
+  }
+
+  /* P07: Rheinblick Wohnbau */
+  .de-wohnbau {
+    background: #f6f3ed;
+    color: #1f2421;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #2b4141;
+  }
+  .de-wohnbau .kicker {
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: 1.5px;
+    color: #8b6f47;
+    line-height: 1.15;
+  }
+  .de-wohnbau h2 {
+    margin: 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.14;
+  }
+  .de-wohnbau p {
+    margin: 0;
+    font-size: 13px;
+    color: #495057;
+    line-height: 1.3;
+  }
+  .de-wohnbau .box {
+    background: #2b4141;
+    color: #fff;
+    padding: 12px;
+    text-align: center;
+  }
+  .de-wohnbau .box .lbl {
+    font-size: 11px;
+    color: #d4c3a3;
+    line-height: 1.1;
+  }
+  .de-wohnbau .box .price {
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.15;
+  }
+  .de-wohnbau .foot {
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1.25;
+  }
+
+  /* P08: Philharmonie Essen */
+  .de-philharmonie {
+    background: #3d121d;
+    color: #f8f1e5;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 4px solid #c9a25e;
+  }
+  .de-philharmonie .venue {
+    font-size: 12px;
+    font-weight: 900;
+    letter-spacing: 1.4px;
+    color: #c9a25e;
+    text-align: center;
+    line-height: 1.2;
+  }
+  .de-philharmonie h2 {
+    margin: 0;
+    font-size: 25px;
+    font-weight: 900;
+    text-align: center;
+    line-height: 1.15;
+  }
+  .de-philharmonie .date-box {
+    border-top: 1px solid #c9a25e;
+    border-bottom: 1px solid #c9a25e;
+    padding: 12px 0;
+    text-align: center;
+    font-size: 15px;
+    font-weight: 800;
+    line-height: 1.3;
+  }
+  .de-philharmonie .price-row {
+    text-align: center;
+    background: #c9a25e;
+    color: #2b0b13;
+    padding: 10px;
+    font-weight: 900;
+  }
+  .de-philharmonie .price-row .price {
+    font-size: 26px;
+    line-height: 1.1;
+  }
+  .de-philharmonie .foot {
+    font-size: 11px;
+    text-align: center;
+    color: #e6d5b8;
+    line-height: 1.2;
+  }
+</style>
+</head>
+<body>
+
+<div id="landscape-grid">
+  <!-- 1. REWE -->
+  <div class="ad-landscape de-rewe">
+    <div class="top">
+      <span class="logo">REWE</span>
+      <span>FRISCHE-WOCHE · NUR BIS SAMSTAG</span>
+    </div>
+    <div class="main">
+      <div class="copy">
+        <h2>Rispentomaten<br>aus der Region</h2>
+        <p>Klasse I · 1-kg-Schale · täglich frisch</p>
+      </div>
+      <div class="burst">
+        <span class="tag">AKTION</span>
+        <span class="price">1,49 €</span>
+        <span class="tag">1 kg = 1,49 €</span>
+      </div>
+    </div>
+    <div class="foot">
+      <span>rewe.de · Dein Markt vor Ort</span>
+      <span>Solange Vorrat reicht</span>
+    </div>
+  </div>
+
+  <!-- 2. LIDL -->
+  <div class="ad-landscape de-lidl">
+    <div class="hdr">
+      <div class="lidl-mark">LIDL</div>
+      <div class="badge">SUPER SAMSTAG</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Gouda jung<br>in Scheiben</h2>
+        <p>400-g-Packung · 1 kg = <span class="nowrap">5,73 €</span><br>lidl.de · Lidl lohnt sich.</p>
+      </div>
+      <div class="price-box">
+        <div class="old">UVP <span class="nowrap">3,19 €</span></div>
+        <div class="price">2,29 €</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. ALDI SÜD -->
+  <div class="ad-landscape de-aldi">
+    <div class="stripe"></div>
+    <div class="content">
+      <div class="top">
+        <span class="brand">ALDI SÜD</span>
+        <span class="pill">PREIS-HAMMER</span>
+      </div>
+      <div class="row">
+        <div>
+          <h2>Bio-Haferdrink<br>ungesüßt</h2>
+          <p>1-Liter-Packung · 100 % Bio-Hafer</p>
+        </div>
+        <div class="price-tag">
+          <div class="price">0,95 €</div>
+          <div class="unit">1 l = <span class="nowrap">0,95 €</span></div>
+        </div>
+      </div>
+      <div class="foot">
+        <span>aldi-sued.de</span>
+        <span>Gutes für alle.</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Telekom -->
+  <div class="ad-landscape de-telekom">
+    <div class="top">
+      <span class="t-logo">T · TELEKOM</span>
+      <span class="domain">telekom.de</span>
+    </div>
+    <div class="center">
+      <div>
+        <h2>GLASFASER 1000</h2>
+        <div class="sub">Bis zu 1.000 Mbit/s · Jetzt kostenlos<br>Hausanschluss sichern!</div>
+      </div>
+      <div class="offer">
+        <div class="lbl">AB MONAT 1–6</div>
+        <div class="price">19,95 €</div>
+        <div class="mtl">mtl., danach <span class="nowrap">59,95 €</span></div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Beratung: 0800 330 1000</span>
+      <span>Erleben, was verbindet.</span>
+    </div>
+  </div>
+
+  <!-- 5. Vodafone -->
+  <div class="ad-landscape de-vodafone">
+    <div class="left">
+      <div class="brand">vodafone</div>
+      <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
+        <circle cx="32" cy="32" r="28" fill="#fff"/>
+        <path d="M35 16c-9 0-16 7-16 16 0 10 7 16 15 16 7 0 12-5 12-11 0-6-5-10-11-10-2 0-4 1-5 2 0-5 4-9 9-10l-4-3z" fill="#e60000"/>
+      </svg>
+    </div>
+    <div class="right">
+      <div>
+        <h2>GigaZuhause 250 Kabel</h2>
+        <p>250 Mbit/s Download · Telefon-Flat ins dt. Festnetz · 0 € Anschlusspreis</p>
+      </div>
+      <div class="bottom">
+        <div class="price">29,99 €</div>
+        <div class="cta">vodafone.de<br>Tel. 0800 172 1212</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. O2 -->
+  <div class="ad-landscape de-o2">
+    <div class="top">
+      <span class="logo">O₂</span>
+      <span class="chip">5G INKLUSIVE</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>O₂ Mobile M · 50 GB</h2>
+        <p>Allnet-Flat · EU-Roaming · Jedes Jahr +5 GB mehr</p>
+      </div>
+      <div class="price-pill">
+        <div class="price">24,99 €</div>
+        <div class="sub">pro Monat</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>o2online.de</span>
+      <span>24 Monate Laufzeit · 0 € Anschlusspreis</span>
+    </div>
+  </div>
+
+  <!-- 7. HORNBACH -->
+  <div class="ad-landscape de-hornbach">
+    <div class="top">
+      <span class="brand">HORNBACH</span>
+      <span class="slogan">ES GIBT IMMER WAS ZU TUN.</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Fassadenfarbe Weiß<br>10-Liter-Eimer</h2>
+        <p>Wetterbeständig · Hohe Deckkraft · 1 l = <span class="nowrap">4,50 €</span></p>
+      </div>
+      <div class="price-box">
+        <div class="price">44,95 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>hornbach.de · Dauertiefpreis</span>
+      <span>Auch online reservieren</span>
+    </div>
+  </div>
+
+  <!-- 8. OBI -->
+  <div class="ad-landscape de-obi">
+    <div class="left">
+      <span class="brand">OBI</span>
+      <div>
+        <h2>Akku-Bohrschrauber<br>18 V inkl. 2 Akkus</h2>
+        <p>Kompakt, 2-Gang-Getriebe &amp; Koffer · Mach's mit OBI!</p>
+      </div>
+      <div style="font-size:12px;font-weight:800;color:#ff6200;">obi.de · Dein Heimwerkermarkt</div>
+    </div>
+    <div class="right">
+      <svg width="90" height="72" viewBox="0 0 90 72" fill="none">
+        <rect x="14" y="14" width="46" height="22" rx="4" fill="#ff6200"/>
+        <rect x="60" y="18" width="16" height="14" rx="2" fill="#333"/>
+        <rect x="28" y="36" width="16" height="22" rx="2" fill="#222"/>
+        <rect x="22" y="54" width="28" height="10" rx="2" fill="#ff6200"/>
+      </svg>
+      <div class="price">79,99 €</div>
+    </div>
+  </div>
+
+  <!-- 9. MediaMarkt -->
+  <div class="ad-landscape de-mediamarkt">
+    <div class="top">
+      <span class="brand">MediaMarkt</span>
+      <span class="tag">WAHNSINNS-WOCHEN</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>55" 4K QLED Smart-TV</h2>
+        <p>139 cm · HDR10+ · Triple-Tuner · Sofort abholbereit</p>
+      </div>
+      <div class="price-pill">
+        <div class="price">499,00 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>mediamarkt.de</span>
+      <span>0 % Finanzierung möglich</span>
+    </div>
+  </div>
+
+  <!-- 10. Reifen-Müller Dortmund -->
+  <div class="ad-landscape de-reifen">
+    <div class="hazard"></div>
+    <div class="body">
+      <div>
+        <h2>REIFENWECHSEL</h2>
+        <div class="sub">Radwechsel · Wuchten · Einlagerung<br>Ohne Termin vorbeikommen!</div>
+        <div class="tel">Tel. 0231 448 920</div>
+      </div>
+      <div class="price-box">
+        <div class="ab">KOMPLETT AB</div>
+        <div class="price">29,00 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Reifen-Müller · Evinger Str. 114, Dortmund</span>
+      <span>Mo–Sa 8–18 Uhr</span>
+    </div>
+  </div>
+
+  <!-- 11. Kfz-Meisterbetrieb Kowalski -->
+  <div class="ad-landscape de-kfz">
+    <div class="top">
+      <span class="name">KFZ-MEISTERBETRIEB KOWALSKI</span>
+      <span class="badge">ALLE MARKEN</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>HU / AU JEDEN DIENSTAG</h2>
+        <p>Bremsen · Auspuff · Klimaservice · Inspektion<br>Ehrliche Preise seit 1998</p>
+      </div>
+      <div class="price-box">
+        <div class="lbl">KLIMA-CHECK</div>
+        <div class="price">59,00 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Tel. 030 612 8840</span>
+      <span>kfz-kowalski.de · Berlin-Neukölln</span>
+    </div>
+  </div>
+
+  <!-- 12. Fahrschule Adler -->
+  <div class="ad-landscape de-fahrschule">
+    <div class="top">
+      <span class="brand">FAHRSCHULE ADLER</span>
+      <span class="l-sign">KLASSE B / B197</span>
+    </div>
+    <div>
+      <h2>Führerschein in 14 Tagen!</h2>
+      <p>Intensivkurse · Moderne E- &amp; Schaltwagen · Anmeldung täglich</p>
+    </div>
+    <div class="foot">
+      <span>Tel. 089 354 1190</span>
+      <span>fahrschule-adler-muc.de</span>
+    </div>
+  </div>
+
+  <!-- 13. Aral -->
+  <div class="ad-landscape de-aral">
+    <div class="left">
+      <span class="tag">ARAL ULTIMATE 102</span>
+      <div>
+        <h2>Sauberer Motor.<br>Volle Leistung.</h2>
+        <p>Plus frischer Kaffee &amp; Snacks im REWE To Go Shop.</p>
+      </div>
+      <div class="foot">aral.de · Alles super.</div>
+    </div>
+    <div class="diamond-wrap">
+      <svg width="110" height="110" viewBox="0 0 110 110">
+        <polygon points="55,5 105,55 55,105 5,55" fill="#fff"/>
+        <polygon points="55,13 97,55 55,97 13,55" fill="#005ca9"/>
+        <text x="55" y="63" text-anchor="middle" fill="#fff" font-size="24" font-weight="900">ARAL</text>
+      </svg>
+    </div>
+  </div>
+
+  <!-- 14. Shell -->
+  <div class="ad-landscape de-shell">
+    <div class="left">
+      <span class="pill">SHELL V-POWER</span>
+      <div>
+        <h2>Maximale Performance<br>für Deinen Motor</h2>
+        <p>Jetzt mit Shell ClubSmart doppelt Punkte sammeln!</p>
+      </div>
+      <div class="foot">shell.de · SmartDeal verfügbar</div>
+    </div>
+    <svg width="110" height="100" viewBox="0 0 110 100">
+      <path d="M55 10 C85 10 100 35 95 62 L75 88 L35 88 L15 62 C10 35 25 10 55 10 Z" fill="#dd1d21"/>
+      <path d="M55 18 C78 18 90 38 86 60 L70 80 L40 80 L24 60 C20 38 32 18 55 18 Z" fill="#ffd500"/>
+      <line x1="55" y1="20" x2="55" y2="80" stroke="#dd1d21" stroke-width="4"/>
+      <line x1="35" y1="26" x2="45" y2="80" stroke="#dd1d21" stroke-width="4"/>
+      <line x1="75" y1="26" x2="65" y2="80" stroke="#dd1d21" stroke-width="4"/>
+    </svg>
+  </div>
+
+  <!-- 15. Sixt -->
+  <div class="ad-landscape de-sixt">
+    <div class="top">
+      <span class="brand">SIXT</span>
+      <span class="domain">sixt.de</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Wochenend-Flitzer<br>sofort mieten</h2>
+        <p>Inkl. Vollkasko · Unbegrenzte Kilometer</p>
+      </div>
+      <div class="price-tag">
+        <div class="price">34,00 €</div>
+        <div class="per">pro Tag ab</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Über 500 Stationen in Deutschland</span>
+      <span>App laden &amp; losfahren</span>
+    </div>
+  </div>
+
+  <!-- 16. McDonald's -->
+  <div class="ad-landscape de-mcd">
+    <div class="left">
+      <span class="badge">KLASSIKER-MENÜ</span>
+      <div>
+        <h2>Big Mac® McMenü®</h2>
+        <p>Big Mac® + mittlere Pommes + 0,4 l Softdrink</p>
+      </div>
+      <div class="foot">mcdonalds.de · In allen teilnehmenden Restaurants</div>
+    </div>
+    <div class="right">
+      <svg width="76" height="64" viewBox="0 0 80 68" fill="none">
+        <path d="M12 60 C12 20 32 14 40 46 C48 14 68 20 68 60" stroke="#ffc72c" stroke-width="11" stroke-linecap="round"/>
+      </svg>
+      <div class="price">7,99 €</div>
+    </div>
+  </div>
+
+  <!-- 17. Burger King -->
+  <div class="ad-landscape de-bk">
+    <div class="left">
+      <span class="brand">BURGER KING®</span>
+      <div>
+        <h2>WHOPPER®-MITTWOCH</h2>
+        <p>100 % Rindfleisch über offener Flamme gegrillt.</p>
+      </div>
+      <div class="foot">burgerking.de · Nur solange Vorrat reicht</div>
+    </div>
+    <div class="right">
+      <svg width="78" height="64" viewBox="0 0 78 64">
+        <path d="M12 26 C12 12 66 12 66 26 Z" fill="#ff8732"/>
+        <rect x="10" y="30" width="58" height="10" rx="4" fill="#502314"/>
+        <path d="M12 44 L66 44 C66 54 12 54 12 44 Z" fill="#ff8732"/>
+      </svg>
+      <div class="price">4,49 €</div>
+    </div>
+  </div>
+
+  <!-- 18. Paulaner -->
+  <div class="ad-landscape de-paulaner">
+    <div class="left">
+      <span class="brand">PAULANER MÜNCHEN</span>
+      <div>
+        <h2>Münchner Hell</h2>
+        <p>Kasten 20 × 0,5 l Flasche<br>zzgl. <span class="nowrap">3,10 €</span> Pfand · 1 l = <span class="nowrap">1,60 €</span></p>
+      </div>
+      <div class="foot">paulaner.de · Gut, besser, Paulaner.</div>
+    </div>
+    <div class="price-seal">
+      <div class="price">15,99 €</div>
+      <div class="sub">20 × 0,5 l</div>
+    </div>
+  </div>
+
+  <!-- 19. Sparkasse -->
+  <div class="ad-landscape de-sparkasse">
+    <div class="top">
+      <span class="brand">Sparkasse</span>
+      <span class="dot">S</span>
+    </div>
+    <div>
+      <h2>Traum vom Eigenheim?</h2>
+      <p>Baufinanzierung mit festen Zinsen und persönlicher Beratung vor Ort.</p>
+    </div>
+    <div class="foot">
+      <span>sparkasse.de/baufinanzierung</span>
+      <span>Weil's um mehr als Geld geht.</span>
+    </div>
+  </div>
+
+  <!-- 20. CHECK24 -->
+  <div class="ad-landscape de-check24">
+    <div class="top">
+      <span class="brand">CHECK<span>24</span></span>
+      <span class="badge">TESTSIEGER</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Kfz-Versicherung<br>jetzt vergleichen</h2>
+        <p>Über 330 Tarife · Sofort online wechseln</p>
+      </div>
+      <div class="save-box">
+        <div class="lbl">BIS ZU SPAREN</div>
+        <div class="price">850 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>check24.de</span>
+      <span>Kostenlos &amp; unverbindlich</span>
+    </div>
+  </div>
+
+  <!-- 21. Tipico -->
+  <div class="ad-landscape de-tipico">
+    <div class="top">
+      <span class="brand">tipico</span>
+      <span class="age">18+</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>BUNDESLIGA LIVE</h2>
+        <p>Top-Quoten auf alle Spiele · Jetzt Bonus sichern</p>
+      </div>
+      <div class="bonus">
+        <div class="lbl">BONUS BIS ZU</div>
+        <div class="price">100,00 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>tipico.de · Glücksspiel kann süchtig machen</span>
+      <span>Lizenzierte Sportwetten</span>
+    </div>
+  </div>
+
+  <!-- 22. UCI Kinowelt -->
+  <div class="ad-landscape de-uci">
+    <div class="top">
+      <span class="brand">UCI KINOWELT</span>
+      <span class="pill">KINOTAG DIENSTAG</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Großes Kino.<br>Kleiner Preis.</h2>
+        <p>Alle 2D-Blockbuster inkl. Überlänge · Bequeme Recliner</p>
+      </div>
+      <div class="ticket">
+        <div class="price">7,50 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>uci-kinowelt.de</span>
+      <span>Tickets online ohne Aufpreis</span>
+    </div>
+  </div>
+
+  <!-- 23. Stadtfest Hannover -->
+  <div class="ad-landscape de-stadtfest">
+    <div class="top">
+      <span>HANNOVER ALTSTADT</span>
+      <span>14.–16. AUGUST</span>
+    </div>
+    <div>
+      <h2>GROSSES STADTFEST</h2>
+      <p>3 Live-Bühnen · Streetfood-Meile · Kunsthandwerk</p>
+    </div>
+    <div class="foot">
+      <span>EINTRITT FREI!</span>
+      <span>hannover-stadtfest.de</span>
+    </div>
+  </div>
+
+  <!-- 24. Flohmarkt -->
+  <div class="ad-landscape de-flohmarkt">
+    <div class="top">
+      <span class="stamp">JEDEN SONNTAG</span>
+      <span class="date">7:00 – 15:00 UHR</span>
+    </div>
+    <div>
+      <h2>RIESEN-FLOHMARKT</h2>
+      <p>Messegelände Süd · Über 400 Stände · Wetterfest</p>
+    </div>
+    <div class="foot">
+      <span>Standplatz <span class="nowrap">10,00 €</span> / m</span>
+      <span>Info: 0511 720 441</span>
+    </div>
+  </div>
+</div>
+
+<div id="portrait-grid">
+  <!-- P01: EDEKA -->
+  <div class="ad-portrait de-edeka">
+    <div>
+      <div class="brand">EDEKA</div>
+      <div class="slogan" style="margin-top:8px;">WIR LIEBEN LEBENSMITTEL</div>
+    </div>
+    <div class="hero">
+      <h2>Frischer<br>Spargel</h2>
+      <p>Weiß · Klasse I<br>500-g-Bund<br>1 kg = <span class="nowrap">7,98 €</span></p>
+      <div class="price">3,99 €</div>
+    </div>
+    <div class="foot">
+      edeka.de<br>Gültig Mo–Sa
+    </div>
+  </div>
+
+  <!-- P02: Vattenfall -->
+  <div class="ad-portrait de-vattenfall">
+    <div>
+      <div class="brand">VATTENFALL</div>
+      <div class="badge" style="margin-top:10px;">100 % WASSERKRAFT</div>
+    </div>
+    <h2>Ökostrom<br>Natur12</h2>
+    <p>12 Monate Preisgarantie. Klimafreundlich &amp; zuverlässig.</p>
+    <div class="box">
+      <div class="lbl">GRUNDPREIS AB</div>
+      <div class="price">12,90 €</div>
+      <div class="lbl">pro Monat</div>
+    </div>
+    <div class="foot">
+      vattenfall.de<br>0800 555 2100
+    </div>
+  </div>
+
+  <!-- P03: IKEA -->
+  <div class="ad-portrait de-ikea">
+    <div class="brand-oval">IKEA</div>
+    <h2>PAX<br>Schrank-<br>System</h2>
+    <svg width="224" height="120" viewBox="0 0 224 120" fill="none">
+      <rect x="42" y="10" width="140" height="100" stroke="#ffdb00" stroke-width="4"/>
+      <line x1="112" y1="10" x2="112" y2="110" stroke="#ffdb00" stroke-width="3"/>
+      <line x1="42" y1="45" x2="112" y2="45" stroke="#ffdb00" stroke-width="2"/>
+      <line x1="112" y1="65" x2="182" y2="65" stroke="#ffdb00" stroke-width="2"/>
+    </svg>
+    <p>10 Jahre Garantie.<br>Individuell planbar.</p>
+    <div class="price-tag">
+      <div class="price">349,00 €</div>
+    </div>
+    <div class="foot">ikea.de</div>
+  </div>
+
+  <!-- P04: Blitz-Umzüge Wagner -->
+  <div class="ad-portrait de-umzug">
+    <div class="pill">FESTPREIS-GARANTIE</div>
+    <h2>BLITZ-UMZÜGE<br>WAGNER</h2>
+    <ul>
+      <li>Privat &amp; Gewerbe</li>
+      <li>Entrümpelung</li>
+      <li>Möbelmontage</li>
+      <li>Auch Sa &amp; So</li>
+    </ul>
+    <div class="price-box">
+      <div class="ab">UMZUG AB</div>
+      <div class="price">290,00 €</div>
+    </div>
+    <div class="tel">
+      0221 890 3412<br>
+      <span style="font-size:12px;">Köln &amp; Umland</span>
+    </div>
+  </div>
+
+  <!-- P05: Deutsche Bahn -->
+  <div class="ad-portrait de-db">
+    <div class="top">
+      <span class="db-box">DB</span>
+      <span style="font-size:12px;font-weight:800;color:#666;">ICE HIGHSPEED</span>
+    </div>
+    <h2>Super<br>Sparpreis</h2>
+    <svg width="224" height="72" viewBox="0 0 224 72" fill="none">
+      <path d="M12 50 L170 50 C196 50 210 38 212 28 L180 20 L12 20 Z" fill="#111"/>
+      <rect x="12" y="34" width="186" height="5" fill="#ec0016"/>
+      <rect x="24" y="24" width="26" height="8" rx="2" fill="#99c2ff"/>
+      <rect x="58" y="24" width="26" height="8" rx="2" fill="#99c2ff"/>
+      <rect x="92" y="24" width="26" height="8" rx="2" fill="#99c2ff"/>
+    </svg>
+    <p>Quer durch Deutschland reisen – schnell &amp; klimafreundlich.</p>
+    <div class="price-box">
+      <div class="ab">EINFACHE FAHRT AB</div>
+      <div class="price">17,99 €</div>
+    </div>
+    <div class="foot">bahn.de · DB Navigator</div>
+  </div>
+
+  <!-- P06: Tchibo -->
+  <div class="ad-portrait de-tchibo">
+    <div class="brand">Tchibo</div>
+    <h2>Feine Milde</h2>
+    <svg width="224" height="90" viewBox="0 0 224 90" fill="none">
+      <path d="M72 26 L152 26 L142 74 C140 80 84 80 82 74 Z" fill="#c59b27"/>
+      <path d="M150 32 C168 32 168 58 147 58" stroke="#c59b27" stroke-width="5"/>
+      <path d="M96 16 Q100 8 96 2 M112 16 Q116 8 112 2 M128 16 Q132 8 128 2" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+    </svg>
+    <p>100 % Arabica · Röstfrisch gemahlen<br>2 × 250 g (1 kg = <span class="nowrap">16,98 €</span>)</p>
+    <div class="price-seal">
+      <div class="price">8,49 €</div>
+    </div>
+    <div class="foot">tchibo.de · In Ihrer Filiale</div>
+  </div>
+
+  <!-- P07: Rheinblick Wohnbau -->
+  <div class="ad-portrait de-wohnbau">
+    <div class="kicker">EXKLUSIV-VERMARKTUNG</div>
+    <h2>RHEINBLICK<br>NEUBAU-<br>WOHNUNGEN</h2>
+    <p>2–4 Zimmer · Balkon · Tiefgarage · Effizienzhaus 40 · Bezugsfertig 2027</p>
+    <div class="box">
+      <div class="lbl">KAUFPREIS AB</div>
+      <div class="price">349.000 €</div>
+    </div>
+    <div class="foot">
+      Tel. 0211 940 770<br>
+      rheinblick-wohnbau.de
+    </div>
+  </div>
+
+  <!-- P08: Philharmonie Essen -->
+  <div class="ad-portrait de-philharmonie">
+    <div class="venue">PHILHARMONIE ESSEN</div>
+    <h2>GROSSES<br>HERBST-<br>KONZERT</h2>
+    <div class="date-box">
+      24. OKTOBER<br>
+      20:00 UHR<br>
+      <span style="font-size:12px;font-weight:600;color:#c9a25e;">Sinfonieorchester</span>
+    </div>
+    <div class="price-row">
+      <div style="font-size:11px;">KARTEN AB</div>
+      <div class="price">24,00 €</div>
+    </div>
+    <div class="foot">
+      philharmonie-essen.de<br>
+      Ticket-Hotline: 0201 8122 200
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

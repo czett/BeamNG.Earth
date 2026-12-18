@@ -302,10 +302,11 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
             elif item["kind"] == "cafe_table":
                 self.assertGreaterEqual(ec, 1.20)
 
-        # Single combined batched mesh with at most 2 pooled materials (struct + posters)
+        # Single combined batched mesh with at most 2 pooled materials (struct + regional posters)
         verts, norms, uvs, tris_by_mat, mats, colors = res["mesh"]
         self.assertLessEqual(len(mats), 2)
-        self.assertIn(street_life.POSTER_MATERIAL, mats)
+        self.assertEqual(res["poster_material"], "bne_posters_mena")
+        self.assertIn(res["poster_material"], mats)
         self.assertIn(street_life.STRUCT_MATERIAL, mats)
         self.assertEqual(len(verts), len(norms))
         self.assertEqual(len(verts), len(uvs))
@@ -421,7 +422,7 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
         self.assertIsNotNone(res)
         self.assertGreaterEqual(res["counts"]["billboards"], 1)
         verts, norms, uvs, tris_by_mat, _mats, _cols = res["mesh"]
-        poster_tris = tris_by_mat[street_life.POSTER_MATERIAL]
+        poster_tris = tris_by_mat[res["poster_material"]]
         # Each billboard has 2 poster faces (double-sided) = 4 tris = 8 verts
         self.assertGreaterEqual(len(poster_tris), 4)
         # Check every poster quad (groups of 2 tris = 4 verts)
@@ -632,7 +633,7 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
         # Verify front/back poster faces of each billboard are separated by >= 0.22 m with opposite normals
         res_check = res_a or res_b
         verts, _norms, _uvs, tris_by_mat, _mats, _cols = res_check["mesh"]
-        ptris = tris_by_mat[street_life.POSTER_MATERIAL]
+        ptris = tris_by_mat[res_check["poster_material"]]
         self.assertGreaterEqual(len(ptris), 4)
         c0 = verts[sorted(set(ptris[0].tolist() + ptris[1].tolist()))].mean(axis=0)
         c1 = verts[sorted(set(ptris[2].tolist() + ptris[3].tolist()))].mean(axis=0)
@@ -674,47 +675,93 @@ class PosterAtlasAndStreetLifeTest(unittest.TestCase):
             self.assertIn("bne_bld_panel", mats, f"rooftop_props material must be merged for {pack}")
 
     def test_billboards_exclude_german_only_slots_outside_dach(self):
-        """Regression test (Sofia/Algeria 2026-12-18): German-only posters (REWE, EDEKA, NEUES ZUHAUSE, Sparkasse,
-        Aral, Hornbach, OBI, ADAC, etc.) must NEVER be emitted whenever region_pack != 'dach'."""
-        # German-only slots explicitly banned outside DACH
-        banned_slots = {0, 1, 3, 4, 6, 7, 8, 10, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26, 27, 28, 29, 30, 31}
-        self.assertTrue(banned_slots.issubset(street_life.DACH_ONLY_POSTER_SLOTS))
+        """Regression test (Sofia/Algeria 2026-12-18): non-German regions must route to their own regional
+        poster material (never bne_posters_de), and 18/1 billboards vs CLPs must map strictly to landscape
+        (0..23) vs portrait (24..31) slots."""
+        expected_by_country = {
+            "DE": "bne_posters_de",
+            "AT": "bne_posters_at_ch",
+            "CH": "bne_posters_at_ch",
+            "BG": "bne_posters_bg",
+            "FR": "bne_posters_eu_west",
+            "GB": "bne_posters_uk_ie",
+            "DZ": "bne_posters_mena",
+            "MA": "bne_posters_mena",
+            "KZ": "bne_posters_central_asia",
+            "US": "bne_posters_na",
+            "BR": "bne_posters_latam",
+            "JP": "bne_posters_east_asia",
+        }
+        for cc, expected_mat in expected_by_country.items():
+            self.assertEqual(street_life.poster_material_for(country_code=cc), expected_mat)
+            if cc != "DE":
+                self.assertNotEqual(expected_mat, "bne_posters_de")
 
-        for region in ("balkan_med", "levant_mena", "temperate_eu", "north_america", "east_asia", "global"):
-            pool = set(street_life.REGION_POSTER_SLOTS[region])
-            self.assertTrue(pool, f"region {region} must have international poster slots")
-            self.assertFalse(pool & street_life.DACH_ONLY_POSTER_SLOTS,
-                             f"region {region} leaked DACH-only poster slots: {pool & street_life.DACH_ONLY_POSTER_SLOTS}")
-            # Exercise _pick_poster_slot across many spatial cells
-            used = set()
-            for gx in range(0, 640, 32):
-                for gy in range(0, 640, 64):
-                    slot = street_life._pick_poster_slot(float(gx), float(gy), region, salt=11, used_slots=used)
-                    self.assertNotIn(slot, street_life.DACH_ONLY_POSTER_SLOTS,
-                                     f"_pick_poster_slot returned German-only slot {slot} for {region}")
-                    used.add(slot)
-                    if len(used) >= len(pool):
-                        used.clear()
-
-        # End-to-end build_tile_street_life in Sofia (balkan_med) and Algeria (levant_mena)
+        # End-to-end build_tile_street_life in Sofia (BG) and Algiers (DZ)
         arterial = [
             (1, types.SimpleNamespace(cls="primary", kind="paved", width=11.0),
              np.array([[0.0, 0.0], [160.0, 0.0], [320.0, 0.0], [480.0, 0.0], [640.0, 0.0]], dtype=np.float64)),
         ]
-        for region in ("balkan_med", "levant_mena"):
+        for cc, expected_mat in (("BG", "bne_posters_bg"), ("DZ", "bne_posters_mena")):
             res = street_life.build_tile_street_life(
                 roads=arterial,
                 bus_stops=[{"xy": (80.0, 9.0), "z": 0.0}],
-                region_id=region,
+                country_code=cc,
             )
             self.assertIsNotNone(res)
+            self.assertEqual(res["poster_material"], expected_mat)
+            self.assertIn(expected_mat, res["mesh"][4])
             for pl in res["placements"]:
-                if pl["poster_slot"] >= 0:
-                    self.assertNotIn(pl["poster_slot"], street_life.DACH_ONLY_POSTER_SLOTS,
-                                     f"{region} placement emitted German-only slot: {pl}")
+                if pl["kind"] == "billboard":
+                    self.assertIn(pl["poster_slot"], range(0, 24))
+                elif pl["kind"] in ("bus_shelter", "clp"):
+                    self.assertIn(pl["poster_slot"], range(24, 32))
 
-        # DACH retains full 32-slot atlas access
-        self.assertEqual(len(street_life.REGION_POSTER_SLOTS["dach"]), 32)
+    def test_regional_poster_uv_slots_and_10_dds_atlases(self):
+        """Verify 2048x2048 24-landscape + 8-portrait UV layout, upright orientation, and all 10 BC1/DXT1 DDS atlases."""
+        # 1. UV layout checks: 0..23 in top 75%, 24..31 in bottom 25%
+        for slot in range(24):
+            u0, v0, u1, v1 = street_life.poster_uv_rect(slot)
+            self.assertTrue(0.0 <= u0 < u1 <= 1.0)
+            self.assertTrue(0.0 <= v0 < v1 <= 0.75, f"landscape slot {slot} v=[{v0},{v1}] outside [0, 0.75]")
+        for slot in range(24, 32):
+            u0, v0, u1, v1 = street_life.poster_uv_rect(slot)
+            self.assertTrue(0.0 <= u0 < u1 <= 1.0)
+            self.assertTrue(0.75 <= v0 < v1 <= 1.0, f"portrait slot {slot} v=[{v0},{v1}] outside [0.75, 1.0]")
+
+        # 2. All 10 regional 2048x2048 DXT1 DDS atlases + shared 1024x1024 emissive mask exist & total < 35 MB
+        posters_dir = os.path.join(REPO_ROOT, "mod", "beamng_earth", "art", "earth", "posters")
+        total_bytes = 0
+        for reg in street_life.POSTER_REGIONS:
+            dds_path = os.path.join(posters_dir, f"bne_posters_{reg}_b.dds")
+            self.assertTrue(os.path.exists(dds_path), f"Missing regional poster atlas: {dds_path}")
+            data = open(dds_path, "rb").read()
+            total_bytes += len(data)
+            self.assertEqual(data[:4], b"DDS ")
+            h, w = struct.unpack_from("<2I", data, 12)
+            self.assertEqual((w, h), (2048, 2048), f"{reg} atlas size {(w, h)} != (2048, 2048)")
+            fourcc = data[84:88]
+            self.assertEqual(fourcc, b"DXT1", f"{reg} atlas fourcc {fourcc!r} != b'DXT1'")
+            mip_count = struct.unpack_from("<I", data, 28)[0]
+            self.assertGreaterEqual(mip_count, 10, f"{reg} atlas missing mipmaps (mip_count={mip_count})")
+
+        e_path = os.path.join(posters_dir, "bne_posters_e.dds")
+        self.assertTrue(os.path.exists(e_path), "Missing shared emissive mask bne_posters_e.dds")
+        edata = open(e_path, "rb").read()
+        total_bytes += len(edata)
+        self.assertEqual(edata[:4], b"DDS ")
+        eh, ew = struct.unpack_from("<2I", edata, 12)
+        self.assertEqual((ew, eh), (1024, 1024))
+        self.assertLess(total_bytes, 35 * 1024 * 1024, f"Total poster DDS size {total_bytes} >= 35 MB")
+
+        # 3. All 10 materials registered in buildings.materials.json
+        mat_path = os.path.join(SHAPES_DIR, "buildings.materials.json")
+        mats = json.loads(open(mat_path, "r", encoding="utf-8").read())
+        for reg in street_life.POSTER_REGIONS:
+            mname = f"bne_posters_{reg}"
+            self.assertIn(mname, mats, f"{mname} not registered in buildings.materials.json")
+            self.assertEqual(mats[mname]["Stages"][0]["baseColorMap"], f"/art/earth/posters/bne_posters_{reg}_b.dds")
+            self.assertEqual(mats[mname]["Stages"][0]["emissiveMap"], "/art/earth/posters/bne_posters_e.dds")
 
 
 if __name__ == "__main__":

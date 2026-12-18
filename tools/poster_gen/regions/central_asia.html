@@ -1,0 +1,1429 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+<meta charset="UTF-8">
+<title>Central Asia Street Billboards &amp; City-Lights</title>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 2048px;
+    height: 2048px;
+    overflow: hidden;
+    background: #111111;
+    font-family: 'Noto Sans', 'Montserrat', 'Liberation Sans', sans-serif;
+    line-height: 1.32;
+  }
+
+  #landscape-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 512px);
+    grid-template-rows: repeat(6, 256px);
+    width: 2048px;
+    height: 1536px;
+  }
+
+  #portrait-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 256px);
+    grid-template-rows: 512px;
+    width: 2048px;
+    height: 512px;
+  }
+
+  .ad-landscape {
+    width: 512px;
+    height: 256px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .ad-portrait {
+    width: 256px;
+    height: 512px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .nowrap, .price {
+    white-space: nowrap;
+  }
+
+  /* L1: Magnum Cash&Carry (KZ) */
+  #ca-l1 {
+    background: #d81e05;
+    color: #ffffff;
+    border: 4px solid #ffdd00;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ca-l1 .top {
+    background: #ffdd00;
+    color: #111111;
+    padding: 7px 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 900;
+  }
+  #ca-l1 .brand { font-size: 24px; letter-spacing: 0.5px; }
+  #ca-l1 .tag { background: #d81e05; color: #fff; font-size: 12px; padding: 3px 8px; border-radius: 3px; }
+  #ca-l1 .mid {
+    padding: 8px 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+  #ca-l1 .headline { font-size: 28px; font-weight: 900; line-height: 1.28; text-transform: uppercase; }
+  #ca-l1 .sub { font-size: 13px; color: #ffe999; margin-top: 5px; font-weight: 700; }
+  #ca-l1 .deals { display: flex; gap: 10px; flex-shrink: 0; }
+  #ca-l1 .deal {
+    background: #ffffff;
+    color: #111111;
+    border-radius: 8px;
+    padding: 8px 12px;
+    text-align: center;
+    min-width: 112px;
+    border-bottom: 4px solid #ffdd00;
+  }
+  #ca-l1 .deal-name { font-size: 12px; font-weight: 800; color: #333; }
+  #ca-l1 .deal-price { font-size: 24px; font-weight: 900; color: #d81e05; margin-top: 2px; }
+  #ca-l1 .bot {
+    background: #8f1102;
+    padding: 5px 14px;
+    font-size: 12px;
+    display: flex;
+    justify-content: space-between;
+    font-weight: 700;
+  }
+
+  /* L2: Korzinka (UZ) */
+  #ca-l2 {
+    background: #ffffff;
+    color: #1a1a1a;
+    border-top: 8px solid #e31e24;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ca-l2 .top {
+    padding: 8px 16px 4px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ca-l2 .logo { font-size: 26px; font-weight: 900; color: #e31e24; letter-spacing: -0.5px; }
+  #ca-l2 .badge { background: #ffd100; color: #111; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 20px; }
+  #ca-l2 .mid {
+    padding: 4px 16px 8px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+  #ca-l2 .left { flex: 1; }
+  #ca-l2 .h1 { font-size: 25px; font-weight: 900; color: #111; line-height: 1.28; }
+  #ca-l2 .h2 { font-size: 13px; color: #555; margin-top: 4px; font-weight: 600; }
+  #ca-l2 .cards { display: flex; gap: 8px; }
+  #ca-l2 .card {
+    background: #fff3f3;
+    border: 2px solid #e31e24;
+    border-radius: 8px;
+    padding: 8px 10px;
+    text-align: center;
+    min-width: 118px;
+  }
+  #ca-l2 .item { font-size: 12px; font-weight: 800; color: #222; }
+  #ca-l2 .p { font-size: 18px; font-weight: 900; color: #e31e24; margin-top: 4px; }
+  #ca-l2 .bot {
+    background: #e31e24;
+    color: #fff;
+    padding: 6px 16px;
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* L3: Frunze (KG) */
+  #ca-l3 {
+    background: #0d7a3e;
+    color: #ffffff;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border-left: 10px solid #ffcf00;
+  }
+  #ca-l3 .head { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l3 .brand { font-size: 26px; font-weight: 900; color: #ffcf00; letter-spacing: 1px; }
+  #ca-l3 .pill { background: #ffffff; color: #0d7a3e; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #ca-l3 .body { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l3 .title { font-size: 26px; font-weight: 900; line-height: 1.28; }
+  #ca-l3 .sub { font-size: 13px; color: #d4f7e2; margin-top: 4px; }
+  #ca-l3 .prices { display: flex; gap: 8px; }
+  #ca-l3 .pbox {
+    background: #ffcf00;
+    color: #111111;
+    padding: 8px 12px;
+    border-radius: 6px;
+    text-align: center;
+    min-width: 102px;
+  }
+  #ca-l3 .pname { font-size: 12px; font-weight: 800; }
+  #ca-l3 .pval { font-size: 22px; font-weight: 900; margin-top: 2px; }
+  #ca-l3 .foot { font-size: 12px; color: #c7f0d7; display: flex; justify-content: space-between; font-weight: 700; }
+
+  /* L4: Beeline Kazakhstan */
+  #ca-l4 {
+    background: #111111;
+    color: #ffffff;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 14px 18px;
+    border-bottom: 8px solid #ffcc00;
+  }
+  #ca-l4 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l4 .bee-logo { display: flex; align-items: center; gap: 10px; font-size: 24px; font-weight: 900; color: #ffcc00; }
+  #ca-l4 .circle { width: 28px; height: 28px; border-radius: 50%; background: repeating-linear-gradient(180deg, #ffcc00 0 7px, #111 7px 14px); border: 2px solid #ffcc00; }
+  #ca-l4 .badge { background: #ffcc00; color: #111; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 14px; }
+  #ca-l4 .main { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+  #ca-l4 .h { font-size: 28px; font-weight: 900; line-height: 1.28; }
+  #ca-l4 .s { font-size: 13px; color: #cccccc; margin-top: 5px; }
+  #ca-l4 .price-box { background: #ffcc00; color: #111; padding: 10px 14px; border-radius: 10px; text-align: right; flex-shrink: 0; }
+  #ca-l4 .big { font-size: 28px; font-weight: 900; }
+  #ca-l4 .per { font-size: 12px; font-weight: 800; }
+  #ca-l4 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #aaaaaa; font-weight: 700; }
+
+  /* L5: Kcell (KZ) */
+  #ca-l5 {
+    background: linear-gradient(135deg, #4b0082 0%, #7c1fa2 100%);
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ca-l5 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l5 .brand { font-size: 28px; font-weight: 900; letter-spacing: 0.5px; }
+  #ca-l5 .chip { background: rgba(255,255,255,0.2); padding: 4px 10px; border-radius: 12px; font-size: 12px; font-weight: 800; }
+  #ca-l5 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l5 .h { font-size: 28px; font-weight: 900; line-height: 1.28; }
+  #ca-l5 .s { font-size: 13px; color: #ebd6ff; margin-top: 4px; }
+  #ca-l5 .tarif { background: #ffffff; color: #4b0082; padding: 10px 14px; border-radius: 10px; text-align: center; flex-shrink: 0; }
+  #ca-l5 .gb { font-size: 13px; font-weight: 900; }
+  #ca-l5 .pr { font-size: 26px; font-weight: 900; margin-top: 2px; }
+  #ca-l5 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #e2c2ff; font-weight: 700; }
+
+  /* L6: Ucell (UZ) */
+  #ca-l6 {
+    background: #6c1d8c;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-right: 10px solid #00d2b8;
+  }
+  #ca-l6 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l6 .logo { font-size: 26px; font-weight: 900; color: #ffffff; }
+  #ca-l6 .tag { background: #00d2b8; color: #111111; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #ca-l6 .mid { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  #ca-l6 .h { font-size: 25px; font-weight: 900; line-height: 1.28; }
+  #ca-l6 .s { font-size: 13px; color: #e8d2f2; margin-top: 4px; }
+  #ca-l6 .box { background: #ffffff; color: #6c1d8c; padding: 9px 12px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #ca-l6 .p { font-size: 21px; font-weight: 900; }
+  #ca-l6 .u { font-size: 11px; font-weight: 800; color: #333; }
+  #ca-l6 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #d8b5e8; font-weight: 700; }
+
+  /* L7: Technodom (KZ) */
+  #ca-l7 {
+    background: #1c1d21;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 6px solid #ff6b00;
+  }
+  #ca-l7 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l7 .brand { font-size: 24px; font-weight: 900; color: #ff6b00; letter-spacing: 0.5px; }
+  #ca-l7 .kred { background: #f14635; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #ca-l7 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l7 .h { font-size: 24px; font-weight: 900; line-height: 1.28; }
+  #ca-l7 .s { font-size: 13px; color: #ffba82; margin-top: 4px; font-weight: 700; }
+  #ca-l7 .tv-card { background: #2b2d33; border: 2px solid #ff6b00; border-radius: 8px; padding: 8px 12px; text-align: right; flex-shrink: 0; }
+  #ca-l7 .tv-name { font-size: 12px; color: #ccc; font-weight: 700; }
+  #ca-l7 .tv-price { font-size: 23px; font-weight: 900; color: #ff6b00; margin-top: 2px; }
+  #ca-l7 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #9ea3b0; font-weight: 700; }
+
+  /* L8: Sulpak (KZ) */
+  #ca-l8 {
+    background: #ffffff;
+    color: #0b2343;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #e30613;
+  }
+  #ca-l8 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l8 .brand { font-size: 27px; font-weight: 900; color: #e30613; }
+  #ca-l8 .disc { background: #e30613; color: #fff; font-size: 14px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #ca-l8 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l8 .h { font-size: 24px; font-weight: 900; line-height: 1.28; color: #0b2343; }
+  #ca-l8 .s { font-size: 13px; color: #475569; margin-top: 4px; font-weight: 600; }
+  #ca-l8 .pbox { background: #0b2343; color: #ffffff; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #ca-l8 .pn { font-size: 12px; color: #93c5fd; font-weight: 700; }
+  #ca-l8 .pp { font-size: 24px; font-weight: 900; color: #ffd700; margin-top: 2px; }
+  #ca-l8 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #475569; font-weight: 700; }
+
+  /* L9: Artel (UZ) */
+  #ca-l9 {
+    background: linear-gradient(120deg, #004e92 0%, #0077b6 100%);
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ca-l9 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l9 .brand { font-size: 26px; font-weight: 900; letter-spacing: 1px; }
+  #ca-l9 .uz { background: #00c49a; color: #062820; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #ca-l9 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l9 .h { font-size: 23px; font-weight: 900; line-height: 1.28; }
+  #ca-l9 .s { font-size: 13px; color: #cce7ff; margin-top: 4px; }
+  #ca-l9 .box { background: #ffffff; color: #004e92; padding: 9px 12px; border-radius: 8px; text-align: right; flex-shrink: 0; }
+  #ca-l9 .lbl { font-size: 11px; font-weight: 800; color: #555; }
+  #ca-l9 .val { font-size: 20px; font-weight: 900; margin-top: 2px; }
+  #ca-l9 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #b8dcff; font-weight: 700; }
+
+  /* L10: Shinomontazh Almaty (KZ) - gritty local auto */
+  #ca-l10 {
+    background: #1a1a1a;
+    color: #ffffff;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 4px solid #facc15;
+  }
+  #ca-l10 .hazard {
+    height: 14px;
+    background: repeating-linear-gradient(-45deg, #facc15 0 14px, #111 14px 28px);
+  }
+  #ca-l10 .inner { padding: 8px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  #ca-l10 .title { font-size: 24px; font-weight: 900; color: #facc15; line-height: 1.28; }
+  #ca-l10 .srv { font-size: 13px; color: #e5e5e5; margin-top: 4px; font-weight: 700; }
+  #ca-l10 .addr { font-size: 12px; color: #a3a3a3; margin-top: 4px; }
+  #ca-l10 .right { text-align: right; flex-shrink: 0; }
+  #ca-l10 .p { background: #ef4444; color: #fff; font-size: 21px; font-weight: 900; padding: 6px 10px; border-radius: 4px; display: inline-block; }
+  #ca-l10 .tel { font-size: 17px; font-weight: 900; color: #facc15; margin-top: 6px; }
+
+  /* L11: Avtousta Toshkent (UZ) - gritty mechanic */
+  #ca-l11 {
+    background: #0f2942;
+    color: #ffffff;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #ff7a00;
+  }
+  #ca-l11 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l11 .name { font-size: 22px; font-weight: 900; color: #ff7a00; }
+  #ca-l11 .open { background: #22c55e; color: #052e16; font-size: 12px; font-weight: 900; padding: 3px 8px; border-radius: 4px; }
+  #ca-l11 .mid { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  #ca-l11 .h { font-size: 23px; font-weight: 900; line-height: 1.28; }
+  #ca-l11 .s { font-size: 13px; color: #cbd5e1; margin-top: 4px; }
+  #ca-l11 .pbox { background: #ff7a00; color: #111; padding: 8px 12px; border-radius: 6px; text-align: center; flex-shrink: 0; }
+  #ca-l11 .pv { font-size: 19px; font-weight: 900; }
+  #ca-l11 .foot { display: flex; justify-content: space-between; font-size: 14px; font-weight: 900; color: #fde047; }
+
+  /* L12: Bishkek Gruz Pereezdy (KG) */
+  #ca-l12 {
+    background: #fffbeb;
+    color: #111111;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 5px solid #dc2626;
+  }
+  #ca-l12 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l12 .title { font-size: 22px; font-weight: 900; color: #dc2626; }
+  #ca-l12 .b24 { background: #111; color: #facc15; font-size: 12px; font-weight: 900; padding: 4px 8px; border-radius: 4px; }
+  #ca-l12 .mid { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  #ca-l12 .h { font-size: 23px; font-weight: 900; line-height: 1.28; }
+  #ca-l12 .s { font-size: 13px; color: #444; margin-top: 4px; font-weight: 700; }
+  #ca-l12 .p { background: #dc2626; color: #fff; font-size: 20px; font-weight: 900; padding: 8px 12px; border-radius: 6px; flex-shrink: 0; }
+  #ca-l12 .foot { display: flex; justify-content: space-between; font-size: 15px; font-weight: 900; color: #111; }
+
+  /* L13: Qazaq Oil (KZ) */
+  #ca-l13 {
+    background: linear-gradient(135deg, #005c53 0%, #042940 100%);
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ca-l13 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l13 .brand { font-size: 25px; font-weight: 900; color: #dbf227; }
+  #ca-l13 .tag { background: #dbf227; color: #042940; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 12px; }
+  #ca-l13 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l13 .h { font-size: 24px; font-weight: 900; line-height: 1.28; }
+  #ca-l13 .s { font-size: 13px; color: #b6e3dc; margin-top: 4px; }
+  #ca-l13 .boxes { display: flex; gap: 8px; flex-shrink: 0; }
+  #ca-l13 .box { background: rgba(255,255,255,0.12); border: 2px solid #dbf227; border-radius: 8px; padding: 8px 10px; text-align: center; }
+  #ca-l13 .lbl { font-size: 11px; color: #dbf227; font-weight: 800; }
+  #ca-l13 .val { font-size: 20px; font-weight: 900; margin-top: 2px; }
+  #ca-l13 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #9fc131; font-weight: 700; }
+
+  /* L14: Gazpromneft Asia (KG) */
+  #ca-l14 {
+    background: #0057b8;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 6px solid #e31e24;
+  }
+  #ca-l14 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l14 .brand { font-size: 21px; font-weight: 900; }
+  #ca-l14 .gd { background: #e31e24; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #ca-l14 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l14 .h { font-size: 24px; font-weight: 900; line-height: 1.28; }
+  #ca-l14 .s { font-size: 13px; color: #cde3ff; margin-top: 4px; }
+  #ca-l14 .price-tag { background: #ffffff; color: #0057b8; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #ca-l14 .lbl { font-size: 11px; font-weight: 800; }
+  #ca-l14 .val { font-size: 23px; font-weight: 900; color: #e31e24; }
+  #ca-l14 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #dbeafe; font-weight: 700; }
+
+  /* L15: Yandex Go Toshkent (UZ) */
+  #ca-l15 {
+    background: #ffde00;
+    color: #111111;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ca-l15 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l15 .brand { font-size: 26px; font-weight: 900; }
+  #ca-l15 .red { color: #e31e24; }
+  #ca-l15 .city { background: #111; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 12px; }
+  #ca-l15 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l15 .h { font-size: 25px; font-weight: 900; line-height: 1.28; }
+  #ca-l15 .s { font-size: 13px; color: #333; margin-top: 4px; font-weight: 700; }
+  #ca-l15 .pbox { background: #111111; color: #ffde00; padding: 10px 14px; border-radius: 10px; text-align: center; flex-shrink: 0; }
+  #ca-l15 .pv { font-size: 20px; font-weight: 900; }
+  #ca-l15 .pu { font-size: 11px; color: #fff; font-weight: 700; }
+  #ca-l15 .foot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; }
+
+  /* L16: Choyxona Samarqand Plov (UZ) */
+  #ca-l16 {
+    background: #3d1810;
+    color: #fff6e5;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 4px solid #d49b35;
+  }
+  #ca-l16 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l16 .brand { font-size: 22px; font-weight: 900; color: #f4c465; }
+  #ca-l16 .tag { background: #d49b35; color: #2a100a; font-size: 12px; font-weight: 900; padding: 3px 9px; border-radius: 4px; }
+  #ca-l16 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l16 .h { font-size: 23px; font-weight: 900; line-height: 1.28; }
+  #ca-l16 .s { font-size: 13px; color: #e8cfa3; margin-top: 4px; }
+  #ca-l16 .pbox { background: #f4c465; color: #2a100a; padding: 8px 12px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #ca-l16 .lbl { font-size: 11px; font-weight: 800; }
+  #ca-l16 .val { font-size: 19px; font-weight: 900; margin-top: 2px; }
+  #ca-l16 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #e8cfa3; font-weight: 700; }
+
+  /* L17: Bahandi Burger (KZ) */
+  #ca-l17 {
+    background: #ff5500;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ca-l17 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l17 .brand { font-size: 26px; font-weight: 900; letter-spacing: 0.5px; }
+  #ca-l17 .halal { background: #111; color: #ffdd00; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 12px; }
+  #ca-l17 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l17 .h { font-size: 25px; font-weight: 900; line-height: 1.28; }
+  #ca-l17 .s { font-size: 13px; color: #fff1e6; margin-top: 4px; font-weight: 700; }
+  #ca-l17 .combo { background: #111111; color: #ffffff; padding: 10px 14px; border-radius: 10px; text-align: center; flex-shrink: 0; }
+  #ca-l17 .cl { font-size: 11px; color: #ffdd00; font-weight: 800; }
+  #ca-l17 .cp { font-size: 24px; font-weight: 900; margin-top: 2px; }
+  #ca-l17 .foot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; }
+
+  /* L18: Shoro (KG) */
+  #ca-l18 {
+    background: #fef3c7;
+    color: #451a03;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-left: 10px solid #b45309;
+  }
+  #ca-l18 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l18 .brand { font-size: 26px; font-weight: 900; color: #b45309; }
+  #ca-l18 .nat { background: #15803d; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 12px; }
+  #ca-l18 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l18 .h { font-size: 24px; font-weight: 900; line-height: 1.28; }
+  #ca-l18 .s { font-size: 13px; color: #78350f; margin-top: 4px; font-weight: 700; }
+  #ca-l18 .pbox { background: #b45309; color: #fff; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #ca-l18 .pv { font-size: 24px; font-weight: 900; }
+  #ca-l18 .foot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; color: #78350f; }
+
+  /* L19: Kaspi.kz (KZ) */
+  #ca-l19 {
+    background: #f14635;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ca-l19 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l19 .brand { font-size: 28px; font-weight: 900; }
+  #ca-l19 .qr { background: #ffffff; color: #f14635; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 6px; }
+  #ca-l19 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l19 .h { font-size: 27px; font-weight: 900; line-height: 1.28; }
+  #ca-l19 .s { font-size: 13px; color: #ffe4e1; margin-top: 5px; font-weight: 700; }
+  #ca-l19 .gold { background: linear-gradient(135deg, #ffd700, #f59e0b); color: #111; padding: 10px 14px; border-radius: 10px; text-align: center; flex-shrink: 0; }
+  #ca-l19 .gl { font-size: 12px; font-weight: 900; }
+  #ca-l19 .gp { font-size: 22px; font-weight: 900; margin-top: 2px; }
+  #ca-l19 .foot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; }
+
+  /* L20: Halyk Bank (KZ) */
+  #ca-l20 {
+    background: #007a3d;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 6px solid #f4c430;
+  }
+  #ca-l20 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l20 .brand { font-size: 25px; font-weight: 900; color: #f4c430; }
+  #ca-l20 .lic { font-size: 11px; background: rgba(255,255,255,0.18); padding: 3px 8px; border-radius: 4px; font-weight: 700; }
+  #ca-l20 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l20 .h { font-size: 25px; font-weight: 900; line-height: 1.28; }
+  #ca-l20 .s { font-size: 13px; color: #d1fae5; margin-top: 4px; }
+  #ca-l20 .box { background: #ffffff; color: #007a3d; padding: 9px 13px; border-radius: 8px; text-align: right; flex-shrink: 0; }
+  #ca-l20 .lbl { font-size: 11px; font-weight: 800; color: #444; }
+  #ca-l20 .val { font-size: 21px; font-weight: 900; margin-top: 2px; }
+  #ca-l20 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #d1fae5; font-weight: 700; }
+
+  /* L21: Tashkent City Residence (UZ) */
+  #ca-l21 {
+    background: #101d2e;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 3px solid #c9a45c;
+  }
+  #ca-l21 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l21 .brand { font-size: 21px; font-weight: 900; color: #c9a45c; letter-spacing: 0.5px; }
+  #ca-l21 .tag { background: #c9a45c; color: #101d2e; font-size: 11px; font-weight: 900; padding: 3px 8px; border-radius: 3px; }
+  #ca-l21 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l21 .h { font-size: 23px; font-weight: 900; line-height: 1.28; }
+  #ca-l21 .s { font-size: 13px; color: #cbd5e1; margin-top: 4px; }
+  #ca-l21 .box { border: 2px solid #c9a45c; padding: 8px 12px; border-radius: 6px; text-align: right; flex-shrink: 0; }
+  #ca-l21 .lbl { font-size: 11px; color: #c9a45c; font-weight: 800; }
+  #ca-l21 .val { font-size: 18px; font-weight: 900; margin-top: 2px; }
+  #ca-l21 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #c9a45c; font-weight: 700; }
+
+  /* L22: Abay Opera Theatre Almaty (KZ) */
+  #ca-l22 {
+    background: #f5efe6;
+    color: #2c1810;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 5px solid #6b1d2f;
+  }
+  #ca-l22 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l22 .brand { font-size: 16px; font-weight: 900; color: #6b1d2f; letter-spacing: 0.5px; }
+  #ca-l22 .date { background: #6b1d2f; color: #f5efe6; font-size: 12px; font-weight: 800; padding: 4px 9px; border-radius: 3px; }
+  #ca-l22 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l22 .h { font-size: 25px; font-weight: 900; color: #2c1810; line-height: 1.28; }
+  #ca-l22 .s { font-size: 13px; color: #6b1d2f; margin-top: 4px; font-weight: 700; }
+  #ca-l22 .tbox { background: #6b1d2f; color: #fff; padding: 9px 13px; border-radius: 6px; text-align: center; flex-shrink: 0; }
+  #ca-l22 .tl { font-size: 11px; color: #f3d2b3; font-weight: 700; }
+  #ca-l22 .tp { font-size: 21px; font-weight: 900; margin-top: 2px; }
+  #ca-l22 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #5c3a2e; font-weight: 700; }
+
+  /* L23: Sharq Taronalari Samarkand (UZ) */
+  #ca-l23 {
+    background: linear-gradient(135deg, #005f73 0%, #0a9396 100%);
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 6px solid #ee9b00;
+  }
+  #ca-l23 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l23 .brand { font-size: 20px; font-weight: 900; color: #ffd166; }
+  #ca-l23 .city { background: #ee9b00; color: #111; font-size: 12px; font-weight: 900; padding: 3px 9px; border-radius: 4px; }
+  #ca-l23 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l23 .h { font-size: 25px; font-weight: 900; line-height: 1.28; }
+  #ca-l23 .s { font-size: 13px; color: #d8f3dc; margin-top: 4px; }
+  #ca-l23 .box { background: #ffffff; color: #005f73; padding: 8px 12px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #ca-l23 .lbl { font-size: 11px; font-weight: 800; }
+  #ca-l23 .val { font-size: 19px; font-weight: 900; margin-top: 2px; }
+  #ca-l23 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #ffd166; font-weight: 700; }
+
+  /* L24: Osh Bazaar Fair (KG) */
+  #ca-l24 {
+    background: #fef08a;
+    color: #1c1917;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 4px dashed #9a3412;
+  }
+  #ca-l24 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ca-l24 .brand { font-size: 23px; font-weight: 900; color: #9a3412; }
+  #ca-l24 .time { background: #9a3412; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 9px; border-radius: 4px; }
+  #ca-l24 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #ca-l24 .h { font-size: 24px; font-weight: 900; line-height: 1.28; }
+  #ca-l24 .s { font-size: 13px; color: #57534e; margin-top: 4px; font-weight: 700; }
+  #ca-l24 .entry { background: #15803d; color: #fff; padding: 9px 13px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #ca-l24 .el { font-size: 11px; font-weight: 800; }
+  #ca-l24 .ev { font-size: 20px; font-weight: 900; margin-top: 2px; }
+  #ca-l24 .foot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; color: #7c2d12; }
+
+  /* ================= PORTRAIT CARDS (8 x 256x512) ================= */
+
+  /* P1: Small Supermarket (KZ) */
+  #ca-p1 {
+    background: #0057b8;
+    color: #ffffff;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #ffdd00;
+  }
+  #ca-p1 .brand { font-size: 30px; font-weight: 900; color: #ffdd00; text-align: center; }
+  #ca-p1 .tag { background: #e31e24; color: #fff; font-size: 13px; font-weight: 900; text-align: center; padding: 6px; border-radius: 4px; }
+  #ca-p1 .h { font-size: 26px; font-weight: 900; text-align: center; line-height: 1.28; }
+  #ca-p1 .item-card { background: #ffffff; color: #111; border-radius: 10px; padding: 12px; text-align: center; border-bottom: 5px solid #ffdd00; }
+  #ca-p1 .iname { font-size: 14px; font-weight: 800; color: #333; }
+  #ca-p1 .iprice { font-size: 26px; font-weight: 900; color: #e31e24; margin-top: 4px; }
+  #ca-p1 .foot { font-size: 12px; text-align: center; color: #dbeafe; font-weight: 700; }
+
+  /* P2: Kazakhtelecom (KZ) */
+  #ca-p2 {
+    background: linear-gradient(180deg, #003b73 0%, #0074b7 100%);
+    color: #ffffff;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ca-p2 .brand { font-size: 20px; font-weight: 900; color: #60efff; text-align: center; }
+  #ca-p2 .speed { background: rgba(255,255,255,0.14); border: 2px solid #60efff; border-radius: 12px; padding: 14px 10px; text-align: center; }
+  #ca-p2 .sp-num { font-size: 40px; font-weight: 900; color: #60efff; }
+  #ca-p2 .sp-unit { font-size: 14px; font-weight: 800; }
+  #ca-p2 .h { font-size: 22px; font-weight: 900; text-align: center; line-height: 1.32; }
+  #ca-p2 .pbox { background: #ffffff; color: #003b73; border-radius: 10px; padding: 12px; text-align: center; }
+  #ca-p2 .pv { font-size: 26px; font-weight: 900; }
+  #ca-p2 .pu { font-size: 12px; font-weight: 800; }
+  #ca-p2 .foot { font-size: 12px; text-align: center; color: #bae6fd; font-weight: 700; }
+
+  /* P3: Uzum Market (UZ) */
+  #ca-p3 {
+    background: #7000ff;
+    color: #ffffff;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ca-p3 .brand { font-size: 28px; font-weight: 900; text-align: center; }
+  #ca-p3 .pill { background: #00ff9d; color: #111; font-size: 12px; font-weight: 900; text-align: center; padding: 6px; border-radius: 20px; }
+  #ca-p3 .h { font-size: 25px; font-weight: 900; text-align: center; line-height: 1.28; }
+  #ca-p3 .s { font-size: 13px; text-align: center; color: #e9d5ff; }
+  #ca-p3 .pbox { background: #ffffff; color: #7000ff; border-radius: 12px; padding: 14px 10px; text-align: center; }
+  #ca-p3 .pl { font-size: 12px; font-weight: 800; color: #333; }
+  #ca-p3 .pv { font-size: 24px; font-weight: 900; margin-top: 4px; }
+  #ca-p3 .foot { font-size: 13px; text-align: center; font-weight: 800; color: #00ff9d; }
+
+  /* P4: Driving School Barys (KZ) */
+  #ca-p4 {
+    background: #f8fafc;
+    color: #0f172a;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 5px solid #dc2626;
+  }
+  #ca-p4 .top { background: #dc2626; color: #fff; font-size: 14px; font-weight: 900; text-align: center; padding: 7px; border-radius: 4px; }
+  #ca-p4 .brand { font-size: 24px; font-weight: 900; text-align: center; color: #0f172a; line-height: 1.32; }
+  #ca-p4 .cats { background: #facc15; color: #111; font-size: 16px; font-weight: 900; text-align: center; padding: 8px; border-radius: 6px; }
+  #ca-p4 .pbox { background: #0f172a; color: #fff; padding: 12px; border-radius: 8px; text-align: center; }
+  #ca-p4 .pl { font-size: 12px; color: #cbd5e1; }
+  #ca-p4 .pv { font-size: 25px; font-weight: 900; color: #facc15; margin-top: 4px; }
+  #ca-p4 .tel { font-size: 16px; font-weight: 900; text-align: center; color: #dc2626; }
+  #ca-p4 .addr { font-size: 12px; text-align: center; color: #475569; font-weight: 700; }
+
+  /* P5: KTZ Talgo Rail (KZ) */
+  #ca-p5 {
+    background: #0a2463;
+    color: #ffffff;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #fbbf24;
+  }
+  #ca-p5 .brand { font-size: 22px; font-weight: 900; color: #fbbf24; text-align: center; }
+  #ca-p5 .route { background: rgba(255,255,255,0.12); padding: 12px; border-radius: 8px; text-align: center; }
+  #ca-p5 .r1 { font-size: 18px; font-weight: 900; }
+  #ca-p5 .r2 { font-size: 13px; color: #fde68a; margin-top: 4px; font-weight: 700; }
+  #ca-p5 .h { font-size: 22px; font-weight: 900; text-align: center; line-height: 1.32; }
+  #ca-p5 .pbox { background: #fbbf24; color: #0a2463; padding: 12px; border-radius: 8px; text-align: center; }
+  #ca-p5 .pl { font-size: 12px; font-weight: 800; }
+  #ca-p5 .pv { font-size: 25px; font-weight: 900; margin-top: 2px; }
+  #ca-p5 .foot { font-size: 12px; text-align: center; color: #bfdbfe; font-weight: 700; }
+
+  /* P6: Zebra Coffee (KZ) */
+  #ca-p6 {
+    background: #143628;
+    color: #f5efe6;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ca-p6 .brand { font-size: 24px; font-weight: 900; text-align: center; letter-spacing: 1px; color: #d4a373; }
+  #ca-p6 .cup-wrap { display: flex; justify-content: center; }
+  #ca-p6 .h { font-size: 22px; font-weight: 900; text-align: center; line-height: 1.32; }
+  #ca-p6 .pbox { background: #f5efe6; color: #143628; padding: 12px; border-radius: 10px; text-align: center; }
+  #ca-p6 .pl { font-size: 13px; font-weight: 800; }
+  #ca-p6 .pv { font-size: 26px; font-weight: 900; margin-top: 2px; }
+  #ca-p6 .foot { font-size: 12px; text-align: center; color: #d4a373; font-weight: 700; }
+
+  /* P7: BI Group (KZ) */
+  #ca-p7 {
+    background: #ffffff;
+    color: #003366;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #0055a5;
+  }
+  #ca-p7 .brand { font-size: 28px; font-weight: 900; color: #0055a5; text-align: center; }
+  #ca-p7 .h { font-size: 22px; font-weight: 900; text-align: center; line-height: 1.32; }
+  #ca-p7 .s { font-size: 13px; text-align: center; color: #475569; font-weight: 600; }
+  #ca-p7 .pbox { background: #0055a5; color: #ffffff; padding: 12px; border-radius: 8px; text-align: center; }
+  #ca-p7 .pl { font-size: 12px; color: #bfdbfe; }
+  #ca-p7 .pv { font-size: 22px; font-weight: 900; margin-top: 4px; }
+  #ca-p7 .foot { font-size: 13px; text-align: center; font-weight: 900; color: #0055a5; }
+
+  /* P8: Shymbulak Mountain Resort (KZ) */
+  #ca-p8 {
+    background: linear-gradient(180deg, #0ea5e9 0%, #0c4a6e 100%);
+    color: #ffffff;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ca-p8 .brand { font-size: 24px; font-weight: 900; text-align: center; letter-spacing: 0.5px; }
+  #ca-p8 .alt { background: rgba(255,255,255,0.2); font-size: 13px; font-weight: 800; text-align: center; padding: 5px; border-radius: 12px; }
+  #ca-p8 .h { font-size: 22px; font-weight: 900; text-align: center; line-height: 1.32; }
+  #ca-p8 .pbox { background: #ffffff; color: #0c4a6e; padding: 12px; border-radius: 10px; text-align: center; }
+  #ca-p8 .pl { font-size: 12px; font-weight: 800; }
+  #ca-p8 .pv { font-size: 25px; font-weight: 900; color: #0284c7; margin-top: 2px; }
+  #ca-p8 .foot { font-size: 12px; text-align: center; color: #bae6fd; font-weight: 700; }
+</style>
+</head>
+<body>
+
+<div id="landscape-grid">
+  <!-- L1: Magnum (KZ) -->
+  <div class="ad-landscape" id="ca-l1">
+    <div class="top">
+      <div class="brand">MAGNUM</div>
+      <div class="tag">АПТАЛЫҚ ЖЕҢІЛДІКТЕР</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="headline">СКИДКИ ДО -40%</div>
+        <div class="sub">Барлық дүкендерде • 15–21 мамыр</div>
+      </div>
+      <div class="deals">
+        <div class="deal">
+          <div class="deal-name">Банан 1 кг</div>
+          <div class="deal-price price">649 ₸</div>
+        </div>
+        <div class="deal">
+          <div class="deal-name">Сиыр еті 1 кг</div>
+          <div class="deal-price price">3 290 ₸</div>
+        </div>
+      </div>
+    </div>
+    <div class="bot">
+      <span>Алматы • Астана • Шымкент</span>
+      <span>magnum.kz</span>
+    </div>
+  </div>
+
+  <!-- L2: Korzinka (UZ) -->
+  <div class="ad-landscape" id="ca-l2">
+    <div class="top">
+      <div class="logo">korzinka</div>
+      <div class="badge">HAFTA CHEGIRMALARI</div>
+    </div>
+    <div class="mid">
+      <div class="left">
+        <div class="h1">KUNDALIK ARZON NARXLAR</div>
+        <div class="h2">Korzinka Plus kartasi bilan yanada arzon</div>
+      </div>
+      <div class="cards">
+        <div class="card">
+          <div class="item">Yog' 1 L</div>
+          <div class="p price">18 900 so'm</div>
+        </div>
+        <div class="card">
+          <div class="item">Guruch 1 kg</div>
+          <div class="p price">14 500 so'm</div>
+        </div>
+      </div>
+    </div>
+    <div class="bot">
+      <span>Toshkent • Samarqand • Buxoro</span>
+      <span>korzinka.uz</span>
+    </div>
+  </div>
+
+  <!-- L3: Frunze (KG) -->
+  <div class="ad-landscape" id="ca-l3">
+    <div class="head">
+      <div class="brand">ФРУНЗЕ</div>
+      <div class="pill">ГИПЕРМАРКЕТ 24/7</div>
+    </div>
+    <div class="body">
+      <div>
+        <div class="title">ТӨМӨН БААЛАР КҮНДӨ!</div>
+        <div class="sub">Жаңы мөмө-жемиштер жана сүт азыктары</div>
+      </div>
+      <div class="prices">
+        <div class="pbox">
+          <div class="pname">Сүт 1 л</div>
+          <div class="pval price">79 сом</div>
+        </div>
+        <div class="pbox">
+          <div class="pname">Алма 1 кг</div>
+          <div class="pval price">95 сом</div>
+        </div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Бишкек • Ош</span>
+      <span>frunze.kg</span>
+    </div>
+  </div>
+
+  <!-- L4: Beeline (KZ) -->
+  <div class="ad-landscape" id="ca-l4">
+    <div class="top">
+      <div class="bee-logo"><div class="circle"></div>Beeline</div>
+      <div class="badge">5G ЖЫЛДАМДЫҚ</div>
+    </div>
+    <div class="main">
+      <div>
+        <div class="h">ШЕКСІЗ ИНТЕРНЕТ + TV</div>
+        <div class="s">Алматы мен Астанада 5G желісін қос</div>
+      </div>
+      <div class="price-box">
+        <div class="big price">4 990 ₸</div>
+        <div class="per">айына</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Қосылу: *777#</span>
+      <span>beeline.kz</span>
+    </div>
+  </div>
+
+  <!-- L5: Kcell (KZ) -->
+  <div class="ad-landscape" id="ca-l5">
+    <div class="top">
+      <div class="brand">Kcell</div>
+      <div class="chip">ЖАҢА ТАРИФ</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">ТУРБО 5G БАРЛЫҒЫНА</div>
+        <div class="s">Барлық желілерге 500 мин + роуминг бонус</div>
+      </div>
+      <div class="tarif">
+        <div class="gb">60 ГБ ИНТЕРНЕТ</div>
+        <div class="pr price">5 490 ₸/ай</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>+7 701 000 30 30</span>
+      <span>kcell.kz</span>
+    </div>
+  </div>
+
+  <!-- L6: Ucell (UZ) -->
+  <div class="ad-landscape" id="ca-l6">
+    <div class="top">
+      <div class="logo">Ucell</div>
+      <div class="tag">5G TOSHKENT</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">YANGI «SOF» TARIF REJASI</div>
+        <div class="s">50 GB internet + O'zbekiston bo'ylab cheksiz</div>
+      </div>
+      <div class="box">
+        <div class="p price">55 000 so'm</div>
+        <div class="u">oyiga</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Call-markaz: +998 93 180 00 00</span>
+      <span>ucell.uz</span>
+    </div>
+  </div>
+
+  <!-- L7: Technodom (KZ) -->
+  <div class="ad-landscape" id="ca-l7">
+    <div class="top">
+      <div class="brand">TECHNODOM</div>
+      <div class="kred">БӨЛІП ТӨЛЕУ 0-0-24</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">МЕГА ЖЕҢІЛДІКТЕР</div>
+        <div class="s">Теледидарлар мен ноутбуктерге -35%</div>
+      </div>
+      <div class="tv-card">
+        <div class="tv-name">4K QLED TV 55"</div>
+        <div class="tv-price price">249 990 ₸</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Тегін жеткізу • 1717</span>
+      <span>technodom.kz</span>
+    </div>
+  </div>
+
+  <!-- L8: Sulpak (KZ) -->
+  <div class="ad-landscape" id="ca-l8">
+    <div class="top">
+      <div class="brand">Sulpak</div>
+      <div class="disc">-30%</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">ГАДЖЕТТЕР АПТАЛЫҒЫ</div>
+        <div class="s">Смартфондар мен смарт-сағаттар тиімді бағада</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">Смарт-сағат</div>
+        <div class="pp price">39 990 ₸</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Бүкіл Қазақстан бойынша</span>
+      <span>sulpak.kz</span>
+    </div>
+  </div>
+
+  <!-- L9: Artel (UZ) -->
+  <div class="ad-landscape" id="ca-l9">
+    <div class="top">
+      <div class="brand">artel</div>
+      <div class="uz">3 YIL KAFOLAT</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">INVERTER KONDITSIONER</div>
+        <div class="s">Tejamkor sovitish va isitish texnologiyasi</div>
+      </div>
+      <div class="box">
+        <div class="lbl">MAXSUS NARX</div>
+        <div class="val price">4 290 000 so'm</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>+998 71 148 88 88</span>
+      <span>artel.uz</span>
+    </div>
+  </div>
+
+  <!-- L10: Shinomontazh Almaty (KZ) -->
+  <div class="ad-landscape" id="ca-l10">
+    <div class="hazard"></div>
+    <div class="inner">
+      <div>
+        <div class="title">ШИНОМОНТАЖ 24/7</div>
+        <div class="srv">Дөңгелек ауыстыру • Балансировка • Диск жөндеу</div>
+        <div class="addr">Алматы, Рысқұлов даңғ. 114</div>
+      </div>
+      <div class="right">
+        <div class="p price">3 500 ₸ бастап</div>
+        <div class="tel nowrap">+7 701 482 19 30</div>
+      </div>
+    </div>
+    <div class="hazard"></div>
+  </div>
+
+  <!-- L11: Avtousta Toshkent (UZ) -->
+  <div class="ad-landscape" id="ca-l11">
+    <div class="top">
+      <div class="name">AVTOUSTA TOSHKENT</div>
+      <div class="open">08:00–22:00</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">MOY ALMASHTIRISH + DIAGNOSTIKA</div>
+        <div class="s">Barcha yengil avtomobillar uchun tez xizmat</div>
+      </div>
+      <div class="pbox">
+        <div class="pv price">180 000 so'm</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Chilonzor 19-kvartal</span>
+      <span class="nowrap">+998 90 314 55 20</span>
+    </div>
+  </div>
+
+  <!-- L12: Bishkek Gruz Pereezdy (KG) -->
+  <div class="ad-landscape" id="ca-l12">
+    <div class="top">
+      <div class="title">БИШКЕК-ГРУЗ</div>
+      <div class="b24">24/7 ТЕЗ КЕЛҮҮ</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">ГАЗЕЛЬ • ЖҮК ТАШУУ</div>
+        <div class="s">Батир жана кеңсе көчүрүү • Жүкчүлөр бар</div>
+      </div>
+      <div class="p price">800 сом/саат</div>
+    </div>
+    <div class="foot">
+      <span>Жибек Жолу 210</span>
+      <span class="nowrap">+996 555 291 404</span>
+    </div>
+  </div>
+
+  <!-- L13: Qazaq Oil (KZ) -->
+  <div class="ad-landscape" id="ca-l13">
+    <div class="top">
+      <div class="brand">QAZAQ OIL</div>
+      <div class="tag">САПАЛЫ ОТЫН</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">ЖОЛЫҢЫЗ БОЛСЫН!</div>
+        <div class="s">Қуатты отын және ыстық кофе</div>
+      </div>
+      <div class="boxes">
+        <div class="box">
+          <div class="lbl">АИ-95</div>
+          <div class="val price">265 ₸/л</div>
+        </div>
+        <div class="box">
+          <div class="lbl">КОФЕ + ХОТ-ДОГ</div>
+          <div class="val price">990 ₸</div>
+        </div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Vlife қосымшасымен кэшбэк</span>
+      <span>qazaqoil.kz</span>
+    </div>
+  </div>
+
+  <!-- L14: Gazpromneft Asia (KG) -->
+  <div class="ad-landscape" id="ca-l14">
+    <div class="top">
+      <div class="brand">ГАЗПРОМНЕФТЬ АЗИЯ</div>
+      <div class="gd">G-DRIVE 95</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">КҮЧТҮҮ КЫЙМЫЛДАТКЫЧ</div>
+        <div class="s">Жогорку сапаттагы күйүүчү май Бишкекте</div>
+      </div>
+      <div class="price-tag">
+        <div class="lbl">АИ-95 G-DRIVE</div>
+        <div class="val price">74 сом/л</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Бишкек — Ош автожолу</span>
+      <span>gazprom-neft.kg</span>
+    </div>
+  </div>
+
+  <!-- L15: Yandex Go Toshkent (UZ) -->
+  <div class="ad-landscape" id="ca-l15">
+    <div class="top">
+      <div class="brand"><span class="red">Yandex</span> Go</div>
+      <div class="city">TOSHKENT</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">SHAHAR BO'YLAB TEZ TAKSI</div>
+        <div class="s">Mashina 3 daqiqada keladi • Qulay tariflar</div>
+      </div>
+      <div class="pbox">
+        <div class="pv price">12 000 so'm</div>
+        <div class="pu">dan boshlab</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Karta yoki naqd pul</span>
+      <span>taxi.yandex.uz</span>
+    </div>
+  </div>
+
+  <!-- L16: Choyxona Samarqand Plov (UZ) -->
+  <div class="ad-landscape" id="ca-l16">
+    <div class="top">
+      <div class="brand">CHOYXONA «SAMARQAND»</div>
+      <div class="tag">MILLIY TAOMLAR</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">HAQIQIY OSH VA TANDIR SOMSA</div>
+        <div class="s">Issiq choy va yangi non har kuni soat 11:00 dan</div>
+      </div>
+      <div class="pbox">
+        <div class="lbl">OSH PORSIYA</div>
+        <div class="val price">38 000 so'm</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Toshkent, Amir Temur 62</span>
+      <span class="nowrap">+998 71 245 88 12</span>
+    </div>
+  </div>
+
+  <!-- L17: Bahandi Burger (KZ) -->
+  <div class="ad-landscape" id="ca-l17">
+    <div class="top">
+      <div class="brand">BAHANDI</div>
+      <div class="halal">100% ХАЛАЛ</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">ШЫРЫНДЫ БУРГЕР + ФРИ</div>
+        <div class="s">Балғын еттен жасалған дәмді комбо</div>
+      </div>
+      <div class="combo">
+        <div class="cl">КОМБО БАҒАСЫ</div>
+        <div class="cp price">2 190 ₸</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Алматы • Астана • Шымкент</span>
+      <span>bahandi.kz</span>
+    </div>
+  </div>
+
+  <!-- L18: Shoro (KG) -->
+  <div class="ad-landscape" id="ca-l18">
+    <div class="top">
+      <div class="brand">ШОРО</div>
+      <div class="nat">100% ТАБИГЫЙ</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">МАКСЫМ ШОРО — ЖАЙКЫ СЕРГҮҮ</div>
+        <div class="s">Улуттук суусундук • Күн сайын жаңы даярдалат</div>
+      </div>
+      <div class="pbox">
+        <div class="pv price">85 сом</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Кыргызстан боюнча сатылууда</span>
+      <span>shoro.kg</span>
+    </div>
+  </div>
+
+  <!-- L19: Kaspi.kz (KZ) -->
+  <div class="ad-landscape" id="ca-l19">
+    <div class="top">
+      <div class="brand">Kaspi.kz</div>
+      <div class="qr">KASPI QR</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">0% КОМИССИЯСЫЗ ТӨЛЕМДЕР</div>
+        <div class="s">Аударымдар, коммуналдық қызмет және бонустар</div>
+      </div>
+      <div class="gold">
+        <div class="gl">KASPI GOLD</div>
+        <div class="gp price">0 ₸ қызмет</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Барлығы телефонда</span>
+      <span>kaspi.kz</span>
+    </div>
+  </div>
+
+  <!-- L20: Halyk Bank (KZ) -->
+  <div class="ad-landscape" id="ca-l20">
+    <div class="top">
+      <div class="brand">HALYK BANK</div>
+      <div class="lic">ИПОТЕКА 7%</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">АРМАНЫҢЫЗДАҒЫ ПӘТЕР</div>
+        <div class="s">Алғашқы жарна 20% • Онлайн мақұлдау</div>
+      </div>
+      <div class="box">
+        <div class="lbl">АЙ САЙЫНҒЫ ТӨЛЕМ</div>
+        <div class="val price">150 000 ₸ бастап</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>+7 727 259 07 77</span>
+      <span>halykbank.kz</span>
+    </div>
+  </div>
+
+  <!-- L21: Tashkent City Residence (UZ) -->
+  <div class="ad-landscape" id="ca-l21">
+    <div class="top">
+      <div class="brand">TASHKENT CITY RESIDENCE</div>
+      <div class="tag">PREMIUM</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">YANGI TURAR-JOY MAJMUASI</div>
+        <div class="s">1–3 xonali kvartiralar • Muddatli to'lov 24 oy</div>
+      </div>
+      <div class="box">
+        <div class="lbl">1 m² NARXI</div>
+        <div class="val price">12 500 000 so'm</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Toshkent markazi</span>
+      <span class="nowrap">+998 71 200 77 00</span>
+    </div>
+  </div>
+
+  <!-- L22: Abay Opera Theatre (KZ) -->
+  <div class="ad-landscape" id="ca-l22">
+    <div class="top">
+      <div class="brand">АБАЙ АТЫНДАҒЫ ОПЕРА ТЕАТРЫ</div>
+      <div class="date">18 ҚАЗАН • 19:00</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">«АБАЙ» ОПЕРАСЫ</div>
+        <div class="s">Жаңа театр маусымының салтанатты ашылуы</div>
+      </div>
+      <div class="tbox">
+        <div class="tl">БИЛЕТТЕР</div>
+        <div class="tp price">3 000 ₸</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Алматы, Қабанбай батыр 110</span>
+      <span>gatob.kz</span>
+    </div>
+  </div>
+
+  <!-- L23: Sharq Taronalari (UZ) -->
+  <div class="ad-landscape" id="ca-l23">
+    <div class="top">
+      <div class="brand">SHARQ TARONALARI</div>
+      <div class="city">SAMARQAND</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">XALQARO MUSIQA FESTIVALI</div>
+        <div class="s">Registon maydoni • 25–30 Avgust</div>
+      </div>
+      <div class="box">
+        <div class="lbl">KIRISH CHIPTASI</div>
+        <div class="val price">50 000 so'm</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Madaniyat vazirligi</span>
+      <span>samarkand.uz</span>
+    </div>
+  </div>
+
+  <!-- L24: Osh Bazaar Fair (KG) -->
+  <div class="ad-landscape" id="ca-l24">
+    <div class="top">
+      <div class="brand">ОШ БАЗАРЫ ЖАРМАНКЕСИ</div>
+      <div class="time">ЖЕКШЕМБИ 08:00</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">ЖАҢЫ ТҮШҮМ ЖАНА КОЛ ӨНӨР</div>
+        <div class="s">Шырдак, бал, кургатылган жемиштер</div>
+      </div>
+      <div class="entry">
+        <div class="el">ОРТОЧО БАА</div>
+        <div class="ev price">150 сом</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Бишкек, Киев көч.</span>
+      <span>oshbazar.kg</span>
+    </div>
+  </div>
+</div>
+
+<div id="portrait-grid">
+  <!-- P1: Small Supermarket (KZ) -->
+  <div class="ad-portrait" id="ca-p1">
+    <div class="brand">SMALL</div>
+    <div class="tag">СУПЕР БАҒА!</div>
+    <div class="h">КҮН САЙЫН ТИІМДІ САУДА</div>
+    <div class="item-card">
+      <div class="iname">Кофе дәнді 250 г</div>
+      <div class="iprice price">1 890 ₸</div>
+    </div>
+    <div class="item-card">
+      <div class="iname">Қара шай 200 г</div>
+      <div class="iprice price">990 ₸</div>
+    </div>
+    <div class="foot">small.kz • Алматы • Астана</div>
+  </div>
+
+  <!-- P2: Kazakhtelecom (KZ) -->
+  <div class="ad-portrait" id="ca-p2">
+    <div class="brand">ҚАЗАҚТЕЛЕКОМ</div>
+    <div class="speed">
+      <div class="sp-num">500</div>
+      <div class="sp-unit">МБИТ/С ОПТИКА</div>
+    </div>
+    <div class="h">ҮЙ ИНТЕРНЕТІ + 140 TV АРНА</div>
+    <div class="pbox">
+      <div class="pv price">6 900 ₸</div>
+      <div class="pu">айына</div>
+    </div>
+    <div class="foot">telecom.kz • 160</div>
+  </div>
+
+  <!-- P3: Uzum Market (UZ) -->
+  <div class="ad-portrait" id="ca-p3">
+    <div class="brand">uzum market</div>
+    <div class="pill">1 KUNDA YETKAZISH</div>
+    <div class="h">500 000+ TOVARLAR BIR JOYDA</div>
+    <div class="s">Elektronika, kiyim va uy uchun hamma narsa</div>
+    <div class="pbox">
+      <div class="pl">NARXLAR</div>
+      <div class="pv price">9 900 so'm</div>
+      <div class="pl">dan boshlab</div>
+    </div>
+    <div class="foot">uzum.uz</div>
+  </div>
+
+  <!-- P4: Driving School Barys (KZ) -->
+  <div class="ad-portrait" id="ca-p4">
+    <div class="top">АВТОМЕКТЕП</div>
+    <div class="brand">«БАРЫС»</div>
+    <div class="cats">В, С САНАТТАРЫ</div>
+    <div class="pbox">
+      <div class="pl">ТОЛЫҚ ОҚУ КУРСЫ</div>
+      <div class="pv price">65 000 ₸</div>
+    </div>
+    <div class="tel nowrap">+7 727 318 44 10</div>
+    <div class="addr">Алматы, Абай даңғ. 48</div>
+  </div>
+
+  <!-- P5: KTZ Talgo Rail (KZ) -->
+  <div class="ad-portrait" id="ca-p5">
+    <div class="brand">ҚАЗАҚСТАН ТЕМІР ЖОЛЫ</div>
+    <div class="route">
+      <div class="r1">АЛМАТЫ ⇄ АСТАНА</div>
+      <div class="r2">Тальго жүрдек пойызы • 12 сағ</div>
+    </div>
+    <div class="h">ЖАЙЛЫ ЖӘНЕ ЖЫЛДАМ САПАР</div>
+    <div class="pbox">
+      <div class="pl">БИЛЕТТЕР</div>
+      <div class="pv price">11 400 ₸</div>
+    </div>
+    <div class="foot">railways.kz</div>
+  </div>
+
+  <!-- P6: Zebra Coffee (KZ) -->
+  <div class="ad-portrait" id="ca-p6">
+    <div class="brand">ZEBRA COFFEE</div>
+    <div class="cup-wrap">
+      <svg width="72" height="90" viewBox="0 0 72 90" fill="none">
+        <rect x="16" y="18" width="40" height="8" rx="3" fill="#d4a373"/>
+        <path d="M18 26 L54 26 L48 80 L24 80 Z" fill="#f5efe6"/>
+        <rect x="21" y="42" width="30" height="18" fill="#143628"/>
+        <circle cx="36" cy="51" r="5" fill="#d4a373"/>
+      </svg>
+    </div>
+    <div class="h">ҚАЛАДАҒЫ ЕҢ ДӘМДІ КОФЕ</div>
+    <div class="pbox">
+      <div class="pl">КАПУЧИНО XL</div>
+      <div class="pv price">1 190 ₸</div>
+    </div>
+    <div class="foot">zebracoffee.kz</div>
+  </div>
+
+  <!-- P7: BI Group (KZ) -->
+  <div class="ad-portrait" id="ca-p7">
+    <div class="brand">BI GROUP</div>
+    <div class="h">ЖАҢА ТҰРҒЫН ҮЙ КЕШЕНДЕРІ</div>
+    <div class="s">Астана мен Алматыда заманауи пәтерлер</div>
+    <div class="pbox">
+      <div class="pl">1 м² БАСТАП</div>
+      <div class="pv price">490 000 ₸</div>
+    </div>
+    <div class="foot">bi-group.kz • 360</div>
+  </div>
+
+  <!-- P8: Shymbulak (KZ) -->
+  <div class="ad-portrait" id="ca-p8">
+    <div class="brand">SHYMBULAK</div>
+    <div class="alt">3 200 М БИІКТІК</div>
+    <div class="h">ТАУ ШАҢҒЫ МАУСЫМЫ АШЫҚ!</div>
+    <div class="pbox">
+      <div class="pl">КҮНДІЗГІ СКИ-ПАСС</div>
+      <div class="pv price">9 500 ₸</div>
+    </div>
+    <div class="foot">shymbulak.kz • Алматы</div>
+  </div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,2122 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>LATAM Street Billboards &amp; City-Lights (2048x2048)</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 2048px;
+    height: 2048px;
+    overflow: hidden;
+    background: #111;
+    font-family: 'Inter', 'Noto Sans', 'Liberation Sans', sans-serif;
+  }
+
+  #landscape-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 512px);
+    grid-template-rows: repeat(6, 256px);
+    width: 2048px;
+    height: 1536px;
+  }
+
+  #portrait-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 256px);
+    grid-template-rows: 512px;
+    width: 2048px;
+    height: 512px;
+  }
+
+  .ad-landscape {
+    width: 512px;
+    height: 256px;
+    overflow: hidden;
+    box-sizing: border-box;
+    position: relative;
+  }
+
+  .ad-portrait {
+    width: 256px;
+    height: 512px;
+    overflow: hidden;
+    box-sizing: border-box;
+    position: relative;
+  }
+
+  .nowrap {
+    white-space: nowrap;
+  }
+
+  /* 1. OXXO (MX - ES) */
+  #ad-oxxo {
+    background: #d91c24;
+    color: #fff;
+    border-bottom: 8px solid #f7c600;
+    display: flex;
+    flex-direction: column;
+  }
+  #ad-oxxo .top-bar {
+    background: #f7c600;
+    color: #9e0e14;
+    font-weight: 900;
+    font-size: 13px;
+    letter-spacing: 0.8px;
+    padding: 5px 16px;
+    display: flex;
+    justify-content: space-between;
+    text-transform: uppercase;
+    line-height: 1.15;
+  }
+  #ad-oxxo .body {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 18px;
+  }
+  #ad-oxxo .brand {
+    display: inline-block;
+    background: #fff;
+    color: #d91c24;
+    font-weight: 900;
+    font-size: 24px;
+    padding: 2px 12px;
+    border-radius: 4px;
+    border: 3px solid #f7c600;
+    letter-spacing: 1px;
+    margin-bottom: 8px;
+    line-height: 1.1;
+  }
+  #ad-oxxo .headline {
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+    text-transform: uppercase;
+  }
+  #ad-oxxo .sub {
+    margin-top: 6px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #ffe885;
+    line-height: 1.2;
+  }
+  #ad-oxxo .price-box {
+    background: #f7c600;
+    color: #111;
+    border-radius: 10px;
+    padding: 12px 16px;
+    text-align: center;
+    transform: rotate(-3deg);
+    box-shadow: 0 5px 0 #8a0f14;
+    flex-shrink: 0;
+  }
+  #ad-oxxo .price-lbl {
+    font-size: 12px;
+    font-weight: 900;
+    text-transform: uppercase;
+    line-height: 1.15;
+  }
+  #ad-oxxo .price-val {
+    font-size: 38px;
+    font-weight: 900;
+    color: #b5121b;
+    line-height: 1.1;
+    white-space: nowrap;
+  }
+
+  /* 2. Telcel 5G (MX - ES) */
+  #ad-telcel {
+    background: linear-gradient(135deg, #002366 0%, #0044a8 65%, #0088ce 100%);
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-telcel .left {
+    width: 300px;
+  }
+  #ad-telcel .logo {
+    font-size: 22px;
+    font-weight: 900;
+    letter-spacing: 0.5px;
+    color: #5eead4;
+    margin-bottom: 6px;
+    line-height: 1.15;
+  }
+  #ad-telcel .h1 {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.12;
+    margin-bottom: 8px;
+  }
+  #ad-telcel .pill {
+    display: inline-block;
+    background: rgba(255,255,255,0.16);
+    border: 1px solid rgba(255,255,255,0.35);
+    padding: 4px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.15;
+  }
+  #ad-telcel .url {
+    margin-top: 10px;
+    font-size: 12px;
+    color: #bae6fd;
+    font-weight: 700;
+    line-height: 1.15;
+  }
+  #ad-telcel .card {
+    background: #fff;
+    color: #002366;
+    border-radius: 12px;
+    padding: 14px 16px;
+    text-align: center;
+    width: 145px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ad-telcel .gb {
+    font-size: 32px;
+    font-weight: 900;
+    color: #0044a8;
+    line-height: 1.2;
+  }
+  #ad-telcel .p {
+    font-size: 22px;
+    font-weight: 900;
+    color: #e11d48;
+    margin-top: 4px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  #ad-telcel .mes {
+    font-size: 11px;
+    font-weight: 700;
+    color: #475569;
+    line-height: 1.2;
+  }
+
+  /* 3. Coppel (MX - ES) */
+  #ad-coppel {
+    background: #ffdd00;
+    color: #002f6c;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 16px 20px;
+  }
+  #ad-coppel .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-coppel .brand {
+    background: #002f6c;
+    color: #ffdd00;
+    font-weight: 900;
+    font-size: 20px;
+    padding: 4px 14px;
+    border-radius: 4px;
+    line-height: 1.15;
+  }
+  #ad-coppel .tag {
+    background: #e11d48;
+    color: #fff;
+    font-weight: 900;
+    font-size: 13px;
+    padding: 4px 10px;
+    border-radius: 4px;
+    line-height: 1.15;
+  }
+  #ad-coppel .mid {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  #ad-coppel .title {
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  #ad-coppel .price {
+    font-size: 34px;
+    font-weight: 900;
+    color: #d91c24;
+    line-height: 1.12;
+    margin-top: 4px;
+    white-space: nowrap;
+  }
+  #ad-coppel .foot {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 800;
+    border-top: 2px solid #002f6c;
+    padding-top: 6px;
+    line-height: 1.15;
+  }
+
+  /* 4. Llantera El Guero (MX - ES - Local Gritty) */
+  #ad-llantera {
+    background: #141414;
+    color: #fff;
+    border-top: 10px solid #ff5a00;
+    border-bottom: 10px solid #ff5a00;
+    padding: 12px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-llantera .left {
+    width: 325px;
+  }
+  #ad-llantera .kicker {
+    background: #ff5a00;
+    color: #111;
+    display: inline-block;
+    font-weight: 900;
+    font-size: 12px;
+    padding: 2px 8px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    line-height: 1.15;
+  }
+  #ad-llantera .name {
+    font-size: 26px;
+    font-weight: 900;
+    color: #ffd500;
+    margin-top: 5px;
+    line-height: 1.1;
+    text-transform: uppercase;
+  }
+  #ad-llantera .deal {
+    font-size: 15px;
+    font-weight: 800;
+    margin-top: 6px;
+    line-height: 1.2;
+  }
+  #ad-llantera .tel {
+    margin-top: 8px;
+    font-size: 18px;
+    font-weight: 900;
+    color: #ff5a00;
+    line-height: 1.15;
+  }
+  #ad-llantera .addr {
+    font-size: 11px;
+    color: #cbd5e1;
+    font-weight: 700;
+    margin-top: 2px;
+    line-height: 1.15;
+  }
+
+  /* 5. Pemex (MX - ES - Fuel) */
+  #ad-pemex {
+    background: #ffffff;
+    color: #111;
+    display: flex;
+    flex-direction: column;
+  }
+  #ad-pemex .stripe {
+    height: 12px;
+    background: linear-gradient(90deg, #006847 0%, #006847 70%, #ce1126 70%, #ce1126 100%);
+  }
+  #ad-pemex .body {
+    flex: 1;
+    padding: 16px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  #ad-pemex .brand {
+    font-size: 24px;
+    font-weight: 900;
+    color: #006847;
+    letter-spacing: 1.5px;
+    line-height: 1.15;
+  }
+  #ad-pemex .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    color: #111;
+    margin-top: 6px;
+    line-height: 1.12;
+  }
+  #ad-pemex .sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ce1126;
+    margin-top: 6px;
+    line-height: 1.2;
+  }
+  #ad-pemex .url {
+    font-size: 12px;
+    font-weight: 700;
+    color: #475569;
+    margin-top: 8px;
+    line-height: 1.15;
+  }
+
+  /* 6. BBVA Mexico (MX - ES - Banking) */
+  #ad-bbva {
+    background: #072146;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-bbva .left {
+    width: 300px;
+  }
+  #ad-bbva .brand {
+    font-size: 24px;
+    font-weight: 900;
+    letter-spacing: 2px;
+    color: #5bbeff;
+    line-height: 1.15;
+  }
+  #ad-bbva .h1 {
+    font-size: 25px;
+    font-weight: 800;
+    margin-top: 8px;
+    line-height: 1.15;
+  }
+  #ad-bbva .sub {
+    font-size: 13px;
+    color: #cbd5e1;
+    margin-top: 8px;
+    line-height: 1.25;
+  }
+  #ad-bbva .box {
+    background: #1464a5;
+    border-left: 5px solid #2dcccd;
+    padding: 14px 16px;
+    width: 145px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ad-bbva .rate {
+    font-size: 28px;
+    font-weight: 900;
+    color: #2dcccd;
+    line-height: 1.12;
+  }
+  #ad-bbva .rate-sub {
+    font-size: 12px;
+    font-weight: 700;
+    margin-top: 4px;
+    line-height: 1.2;
+  }
+
+  /* 7. Petrobras (BR - PT - Fuel) */
+  #ad-petrobras {
+    background: #008542;
+    color: #fff;
+    border-bottom: 12px solid #fdc82f;
+    padding: 16px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-petrobras .brand {
+    background: #fdc82f;
+    color: #005a2b;
+    display: inline-block;
+    font-weight: 900;
+    font-size: 17px;
+    padding: 3px 12px;
+    letter-spacing: 1px;
+    line-height: 1.15;
+  }
+  #ad-petrobras .h1 {
+    font-size: 28px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.12;
+  }
+  #ad-petrobras .sub {
+    font-size: 14px;
+    font-weight: 700;
+    color: #fef08a;
+    margin-top: 6px;
+    line-height: 1.2;
+  }
+  #ad-petrobras .url {
+    font-size: 12px;
+    font-weight: 700;
+    margin-top: 10px;
+    color: #dcfce7;
+    line-height: 1.15;
+  }
+
+  /* 8. Claro Brasil (BR - PT - Telecom) */
+  #ad-claro {
+    background: #da291c;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-claro .left {
+    width: 285px;
+  }
+  #ad-claro .brand {
+    font-size: 26px;
+    font-weight: 900;
+    letter-spacing: -0.5px;
+    line-height: 1.15;
+  }
+  #ad-claro .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.12;
+  }
+  #ad-claro .sub {
+    font-size: 13px;
+    font-weight: 700;
+    margin-top: 8px;
+    color: #ffe4e6;
+    line-height: 1.2;
+  }
+  #ad-claro .circle {
+    background: #fff;
+    color: #da291c;
+    border-radius: 16px;
+    padding: 16px 14px;
+    text-align: center;
+    width: 160px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ad-claro .price {
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+    white-space: nowrap;
+  }
+  #ad-claro .per {
+    font-size: 12px;
+    font-weight: 800;
+    color: #111;
+    margin-top: 4px;
+    line-height: 1.15;
+  }
+
+  /* 9. Casas Bahia (BR - PT - Retail) */
+  #ad-casasbahia {
+    background: #0033c6;
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 12px 20px;
+  }
+  #ad-casasbahia .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-casasbahia .brand {
+    font-size: 20px;
+    font-weight: 900;
+    color: #ffed00;
+    letter-spacing: 0.5px;
+    line-height: 1.15;
+  }
+  #ad-casasbahia .badge {
+    background: #e30613;
+    color: #fff;
+    font-weight: 900;
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 4px;
+    line-height: 1.15;
+  }
+  #ad-casasbahia .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  #ad-casasbahia .title {
+    font-size: 21px;
+    font-weight: 900;
+    line-height: 1.2;
+  }
+  #ad-casasbahia .price {
+    font-size: 30px;
+    font-weight: 900;
+    color: #ffed00;
+    margin-top: 4px;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  #ad-casasbahia .foot {
+    font-size: 12px;
+    font-weight: 700;
+    color: #dbeafe;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* 10. iFood (BR - PT - Food Delivery) */
+  #ad-ifood {
+    background: #ea1d2c;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-ifood .left {
+    width: 280px;
+  }
+  #ad-ifood .brand {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  #ad-ifood .h1 {
+    font-size: 24px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.14;
+  }
+  #ad-ifood .price-pill {
+    display: inline-block;
+    background: #fff;
+    color: #ea1d2c;
+    font-weight: 900;
+    font-size: 20px;
+    padding: 5px 12px;
+    border-radius: 8px;
+    margin-top: 10px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  #ad-ifood .url {
+    font-size: 12px;
+    font-weight: 700;
+    margin-top: 8px;
+    color: #ffe4e6;
+    line-height: 1.15;
+  }
+
+  /* 11. Borracharia Sao Jorge (BR - PT - Local Gritty) */
+  #ad-borracharia {
+    background: #facc15;
+    color: #111;
+    border: 8px solid #18181b;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ad-borracharia .top {
+    background: #18181b;
+    color: #facc15;
+    font-weight: 900;
+    font-size: 13px;
+    padding: 4px 10px;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+  #ad-borracharia .title {
+    font-size: 25px;
+    font-weight: 900;
+    text-transform: uppercase;
+    line-height: 1.1;
+  }
+  #ad-borracharia .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-borracharia .sub {
+    font-size: 14px;
+    font-weight: 800;
+    line-height: 1.2;
+  }
+  #ad-borracharia .price {
+    background: #dc2626;
+    color: #fff;
+    font-size: 22px;
+    font-weight: 900;
+    padding: 6px 12px;
+    border-radius: 6px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  #ad-borracharia .foot {
+    font-size: 14px;
+    font-weight: 900;
+    border-top: 2px solid #18181b;
+    padding-top: 5px;
+    line-height: 1.15;
+  }
+
+  /* 12. Itau (BR - PT - Banking) */
+  #ad-itau {
+    background: #ec7000;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-itau .left {
+    width: 300px;
+  }
+  #ad-itau .brand {
+    background: #003399;
+    color: #ffdd00;
+    display: inline-block;
+    font-weight: 900;
+    font-size: 22px;
+    padding: 4px 12px;
+    border-radius: 6px;
+    line-height: 1.15;
+  }
+  #ad-itau .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.14;
+  }
+  #ad-itau .sub {
+    font-size: 13px;
+    font-weight: 700;
+    margin-top: 8px;
+    color: #fff7ed;
+    line-height: 1.2;
+  }
+  #ad-itau .cta {
+    background: #003399;
+    color: #fff;
+    padding: 14px 16px;
+    border-radius: 10px;
+    text-align: center;
+    width: 140px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ad-itau .big {
+    font-size: 24px;
+    font-weight: 900;
+    color: #ffdd00;
+    line-height: 1.15;
+  }
+  #ad-itau .small {
+    font-size: 11px;
+    font-weight: 700;
+    margin-top: 4px;
+    line-height: 1.2;
+  }
+
+  /* 13. Rock no Parque SP (BR - PT - Culture) */
+  #ad-rocksp {
+    background: #241038;
+    color: #f5efe6;
+    border-left: 12px solid #ff4b5c;
+    padding: 16px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ad-rocksp .kicker {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: #ff4b5c;
+    text-transform: uppercase;
+    line-height: 1.15;
+  }
+  #ad-rocksp .title {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+    letter-spacing: -0.5px;
+  }
+  #ad-rocksp .venue {
+    font-size: 14px;
+    font-weight: 700;
+    color: #cbd5e1;
+    line-height: 1.2;
+  }
+  #ad-rocksp .foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px solid rgba(255,255,255,0.2);
+    padding-top: 8px;
+  }
+  #ad-rocksp .price {
+    background: #ff4b5c;
+    color: #fff;
+    font-weight: 900;
+    font-size: 15px;
+    padding: 4px 10px;
+    border-radius: 4px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  #ad-rocksp .url {
+    font-size: 12px;
+    font-weight: 700;
+    color: #fda4af;
+    line-height: 1.15;
+  }
+
+  /* 14. YPF (AR - ES - Fuel) */
+  #ad-ypf {
+    background: linear-gradient(120deg, #003876 0%, #0066b2 70%, #009ee2 100%);
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-ypf .left {
+    width: 315px;
+  }
+  #ad-ypf .brand {
+    font-size: 28px;
+    font-weight: 900;
+    letter-spacing: 2px;
+    line-height: 1.15;
+  }
+  #ad-ypf .h1 {
+    font-size: 25px;
+    font-weight: 900;
+    color: #7dd3fc;
+    margin-top: 6px;
+    line-height: 1.12;
+  }
+  #ad-ypf .sub {
+    font-size: 13px;
+    font-weight: 700;
+    margin-top: 8px;
+    line-height: 1.2;
+  }
+  #ad-ypf .url {
+    font-size: 12px;
+    font-weight: 700;
+    color: #bae6fd;
+    margin-top: 8px;
+    line-height: 1.15;
+  }
+
+  /* 15. Mercado Libre (AR - ES - Supermarket/E-commerce) */
+  #ad-meli {
+    background: #ffe600;
+    color: #1f2937;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-meli .left {
+    width: 295px;
+  }
+  #ad-meli .brand {
+    background: #2d3277;
+    color: #ffe600;
+    display: inline-block;
+    font-size: 16px;
+    font-weight: 900;
+    padding: 4px 12px;
+    border-radius: 99px;
+    line-height: 1.15;
+  }
+  #ad-meli .h1 {
+    font-size: 27px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.12;
+  }
+  #ad-meli .sub {
+    font-size: 13px;
+    font-weight: 800;
+    color: #00a650;
+    margin-top: 6px;
+    line-height: 1.2;
+  }
+  #ad-meli .url {
+    font-size: 12px;
+    font-weight: 700;
+    margin-top: 6px;
+    line-height: 1.15;
+  }
+  #ad-meli .badge {
+    background: #00a650;
+    color: #fff;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 145px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ad-meli .big {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  #ad-meli .small {
+    font-size: 12px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.15;
+  }
+
+  /* 16. Ferreteria Don Carlos (AR - ES - Local Gritty) */
+  #ad-ferreteria {
+    background: #fff;
+    color: #111;
+    border: 8px solid #b91c1c;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ad-ferreteria .head {
+    background: #b91c1c;
+    color: #fff;
+    padding: 4px 10px;
+    font-weight: 900;
+    font-size: 18px;
+    text-transform: uppercase;
+    line-height: 1.15;
+  }
+  #ad-ferreteria .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+  #ad-ferreteria .items {
+    font-size: 16px;
+    font-weight: 900;
+    line-height: 1.2;
+  }
+  #ad-ferreteria .price-tag {
+    background: #fef08a;
+    border: 3px solid #111;
+    padding: 6px 10px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+  #ad-ferreteria .price-lbl {
+    font-size: 11px;
+    font-weight: 900;
+    line-height: 1.15;
+  }
+  #ad-ferreteria .price {
+    font-size: 22px;
+    font-weight: 900;
+    color: #b91c1c;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  #ad-ferreteria .foot {
+    font-size: 12px;
+    font-weight: 900;
+    background: #111;
+    color: #fef08a;
+    padding: 4px 10px;
+    line-height: 1.15;
+  }
+
+  /* 17. Buenos Aires Jazz (AR - ES - Culture) */
+  #ad-bajazz {
+    background: #f4ecd8;
+    color: #2b1810;
+    border-top: 10px solid #6b1426;
+    padding: 16px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-bajazz .left {
+    width: 315px;
+  }
+  #ad-bajazz .kicker {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+    color: #6b1426;
+    text-transform: uppercase;
+    line-height: 1.15;
+  }
+  #ad-bajazz .title {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.12;
+    margin-top: 4px;
+  }
+  #ad-bajazz .date {
+    font-size: 13px;
+    font-weight: 700;
+    margin-top: 8px;
+    line-height: 1.2;
+  }
+  #ad-bajazz .foot {
+    font-size: 13px;
+    font-weight: 900;
+    color: #6b1426;
+    margin-top: 6px;
+    line-height: 1.15;
+  }
+
+  /* 18. Falabella (CL - ES - Retail) */
+  #ad-falabella {
+    background: #18181b;
+    color: #fff;
+    border-bottom: 10px solid #aad500;
+    padding: 16px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-falabella .left {
+    width: 295px;
+  }
+  #ad-falabella .brand {
+    color: #aad500;
+    font-size: 24px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    line-height: 1.15;
+  }
+  #ad-falabella .h1 {
+    font-size: 28px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.12;
+  }
+  #ad-falabella .sub {
+    font-size: 13px;
+    color: #d4d4d8;
+    font-weight: 700;
+    margin-top: 8px;
+    line-height: 1.2;
+  }
+  #ad-falabella .pct {
+    background: #aad500;
+    color: #111;
+    border-radius: 12px;
+    padding: 14px 16px;
+    text-align: center;
+    width: 140px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ad-falabella .num {
+    font-size: 36px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  #ad-falabella .lbl {
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.15;
+  }
+
+  /* 19. Movistar (CL - ES - Telecom) */
+  #ad-movistar {
+    background: #019df4;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-movistar .left {
+    width: 285px;
+  }
+  #ad-movistar .brand {
+    font-size: 22px;
+    font-weight: 900;
+    letter-spacing: 0.5px;
+    line-height: 1.15;
+  }
+  #ad-movistar .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.12;
+  }
+  #ad-movistar .sub {
+    font-size: 13px;
+    font-weight: 700;
+    margin-top: 8px;
+    color: #e0f2fe;
+    line-height: 1.2;
+  }
+  #ad-movistar .card {
+    background: #0b2739;
+    border-radius: 12px;
+    padding: 14px 16px;
+    text-align: center;
+    width: 165px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ad-movistar .price {
+    font-size: 24px;
+    font-weight: 900;
+    color: #5bc500;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  #ad-movistar .mes {
+    font-size: 12px;
+    font-weight: 700;
+    margin-top: 4px;
+    line-height: 1.15;
+  }
+
+  /* 20. Banco de Chile (CL - ES - Banking) */
+  #ad-bancochile {
+    background: #00246a;
+    color: #fff;
+    border-top: 8px solid #d4af37;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-bancochile .brand {
+    font-size: 20px;
+    font-weight: 900;
+    color: #d4af37;
+    letter-spacing: 0.8px;
+    line-height: 1.15;
+  }
+  #ad-bancochile .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.14;
+  }
+  #ad-bancochile .sub {
+    font-size: 13px;
+    color: #cbd5e1;
+    margin-top: 8px;
+    line-height: 1.2;
+  }
+  #ad-bancochile .url {
+    font-size: 12px;
+    font-weight: 700;
+    color: #fde68a;
+    margin-top: 8px;
+    line-height: 1.15;
+  }
+
+  /* 21. Santiago a Mil (CL - ES - Culture) */
+  #ad-santiagoamil {
+    background: #fff1f2;
+    color: #1e1b4b;
+    border-right: 14px solid #e11d48;
+    padding: 16px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ad-santiagoamil .kicker {
+    font-size: 12px;
+    font-weight: 900;
+    color: #e11d48;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    line-height: 1.15;
+  }
+  #ad-santiagoamil .title {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  #ad-santiagoamil .sub {
+    font-size: 14px;
+    font-weight: 700;
+    color: #475569;
+    line-height: 1.2;
+  }
+  #ad-santiagoamil .foot {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 900;
+    color: #e11d48;
+    line-height: 1.15;
+  }
+
+  /* 22. Rappi (CO - ES - Food Delivery) */
+  #ad-rappi {
+    background: #ff441f;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-rappi .left {
+    width: 295px;
+  }
+  #ad-rappi .brand {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  #ad-rappi .h1 {
+    font-size: 24px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.14;
+  }
+  #ad-rappi .sub {
+    font-size: 13px;
+    font-weight: 700;
+    margin-top: 8px;
+    color: #ffedd5;
+    line-height: 1.2;
+  }
+  #ad-rappi .pill {
+    background: #fff;
+    color: #ff441f;
+    border-radius: 14px;
+    padding: 14px 16px;
+    text-align: center;
+    width: 145px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ad-rappi .min {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  #ad-rappi .lbl {
+    font-size: 12px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.15;
+  }
+
+  /* 23. Juan Valdez (CO - ES - Coffee) */
+  #ad-juanvaldez {
+    background: #2c1608;
+    color: #f5e6d3;
+    border-bottom: 10px solid #c8102e;
+    padding: 16px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-juanvaldez .left {
+    width: 305px;
+  }
+  #ad-juanvaldez .brand {
+    color: #d8b48a;
+    font-size: 18px;
+    font-weight: 900;
+    letter-spacing: 1.5px;
+    line-height: 1.15;
+  }
+  #ad-juanvaldez .h1 {
+    font-size: 25px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.14;
+  }
+  #ad-juanvaldez .price {
+    display: inline-block;
+    background: #c8102e;
+    color: #fff;
+    font-weight: 900;
+    font-size: 20px;
+    padding: 4px 12px;
+    border-radius: 6px;
+    margin-top: 10px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  #ad-juanvaldez .url {
+    font-size: 12px;
+    color: #d8b48a;
+    font-weight: 700;
+    margin-top: 6px;
+    line-height: 1.15;
+  }
+
+  /* 24. Metro Supermercados (PE - ES - Supermarket) */
+  #ad-metrope {
+    background: #ffd100;
+    color: #111;
+    border-top: 10px solid #e30613;
+    padding: 14px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ad-metrope .left {
+    width: 290px;
+  }
+  #ad-metrope .brand {
+    background: #e30613;
+    color: #fff;
+    display: inline-block;
+    font-size: 20px;
+    font-weight: 900;
+    padding: 3px 12px;
+    border-radius: 4px;
+    line-height: 1.15;
+  }
+  #ad-metrope .h1 {
+    font-size: 25px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.12;
+  }
+  #ad-metrope .sub {
+    font-size: 13px;
+    font-weight: 800;
+    color: #991b1b;
+    margin-top: 6px;
+    line-height: 1.2;
+  }
+  #ad-metrope .box {
+    background: #e30613;
+    color: #fff;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 155px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ad-metrope .price {
+    font-size: 30px;
+    font-weight: 900;
+    color: #ffd100;
+    line-height: 1.12;
+    white-space: nowrap;
+  }
+  #ad-metrope .unit {
+    font-size: 12px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.15;
+  }
+
+  /* ==================== PORTRAIT (256x512) ==================== */
+
+  /* 25. Soriana (MX - ES - Supermarket) */
+  #ad-soriana {
+    background: #d6001c;
+    color: #fff;
+    border-top: 12px solid #00843d;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-align: center;
+  }
+  #ad-soriana .brand {
+    background: #fff;
+    color: #d6001c;
+    font-weight: 900;
+    font-size: 24px;
+    padding: 6px 12px;
+    border-radius: 6px;
+    line-height: 1.15;
+  }
+  #ad-soriana .h1 {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.12;
+    text-transform: uppercase;
+  }
+  #ad-soriana .promo {
+    background: #ffd500;
+    color: #111;
+    border-radius: 12px;
+    padding: 16px 10px;
+  }
+  #ad-soriana .big {
+    font-size: 46px;
+    font-weight: 900;
+    color: #d6001c;
+    line-height: 1.2;
+  }
+  #ad-soriana .lbl {
+    font-size: 14px;
+    font-weight: 900;
+    margin-top: 4px;
+    line-height: 1.2;
+  }
+  #ad-soriana .foot {
+    font-size: 12px;
+    font-weight: 700;
+    color: #fecdd3;
+    line-height: 1.2;
+  }
+
+  /* 26. Totalplay (MX - ES - Telecom) */
+  #ad-totalplay {
+    background: linear-gradient(180deg, #1b0b3b 0%, #3b0764 100%);
+    color: #fff;
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ad-totalplay .brand {
+    font-size: 22px;
+    font-weight: 900;
+    color: #00d2ff;
+    line-height: 1.15;
+  }
+  #ad-totalplay .h1 {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  #ad-totalplay .card {
+    background: rgba(255,255,255,0.1);
+    border: 2px solid #e6007e;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+  }
+  #ad-totalplay .megas {
+    font-size: 26px;
+    font-weight: 900;
+    color: #00d2ff;
+    line-height: 1.15;
+  }
+  #ad-totalplay .price {
+    font-size: 30px;
+    font-weight: 900;
+    color: #fff;
+    margin-top: 6px;
+    line-height: 1.12;
+    white-space: nowrap;
+  }
+  #ad-totalplay .foot {
+    font-size: 12px;
+    font-weight: 700;
+    color: #e9d5ff;
+    line-height: 1.2;
+  }
+
+  /* 27. Nubank (BR - PT - Banking) */
+  #ad-nubank {
+    background: #820ad1;
+    color: #fff;
+    padding: 22px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ad-nubank .brand {
+    font-size: 32px;
+    font-weight: 900;
+    letter-spacing: -1px;
+    line-height: 1.12;
+  }
+  #ad-nubank .h1 {
+    font-size: 27px;
+    font-weight: 800;
+    line-height: 1.15;
+  }
+  #ad-nubank .box {
+    background: #fff;
+    color: #820ad1;
+    border-radius: 12px;
+    padding: 14px;
+    font-weight: 900;
+    font-size: 15px;
+    line-height: 1.25;
+  }
+  #ad-nubank .url {
+    font-size: 13px;
+    font-weight: 700;
+    color: #e9d5ff;
+    line-height: 1.15;
+  }
+
+  /* 28. Lojas Renner (BR - PT - Retail Fashion) */
+  #ad-renner {
+    background: #f4efe9;
+    color: #111;
+    border-bottom: 12px solid #d91c24;
+    padding: 20px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ad-renner .brand {
+    font-size: 24px;
+    font-weight: 900;
+    letter-spacing: 3px;
+    color: #d91c24;
+    line-height: 1.15;
+  }
+  #ad-renner .h1 {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.12;
+    text-transform: uppercase;
+  }
+  #ad-renner .price-box {
+    border: 2px solid #111;
+    padding: 12px;
+    text-align: center;
+  }
+  #ad-renner .lbl {
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1.2;
+  }
+  #ad-renner .price {
+    font-size: 26px;
+    font-weight: 900;
+    color: #d91c24;
+    margin-top: 4px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  #ad-renner .url {
+    font-size: 12px;
+    font-weight: 700;
+    color: #475569;
+    line-height: 1.15;
+  }
+
+  /* 29. Quilmes (AR - ES - Beverage) */
+  #ad-quilmes {
+    background: linear-gradient(180deg, #009ee3 0%, #0077b6 100%);
+    color: #fff;
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-align: center;
+  }
+  #ad-quilmes .brand {
+    font-size: 30px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    color: #fff;
+    line-height: 1.12;
+  }
+  #ad-quilmes .h1 {
+    font-size: 22px;
+    font-weight: 900;
+    line-height: 1.15;
+  }
+  #ad-quilmes .price-pill {
+    background: #facc15;
+    color: #002f6c;
+    border-radius: 10px;
+    padding: 12px;
+  }
+  #ad-quilmes .lbl {
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.15;
+  }
+  #ad-quilmes .price {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  #ad-quilmes .foot {
+    font-size: 11px;
+    font-weight: 700;
+    color: #e0f2fe;
+    line-height: 1.2;
+  }
+
+  /* 30. Taller Mecanico Sur (AR - ES - Local Gritty) */
+  #ad-tallersur {
+    background: #0f172a;
+    color: #fff;
+    border: 6px solid #facc15;
+    padding: 16px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ad-tallersur .kicker {
+    background: #facc15;
+    color: #0f172a;
+    font-weight: 900;
+    font-size: 13px;
+    padding: 4px 8px;
+    text-align: center;
+    line-height: 1.15;
+  }
+  #ad-tallersur .name {
+    font-size: 25px;
+    font-weight: 900;
+    color: #facc15;
+    line-height: 1.12;
+    text-transform: uppercase;
+  }
+  #ad-tallersur .list {
+    font-size: 14px;
+    font-weight: 800;
+    line-height: 1.35;
+  }
+  #ad-tallersur .price {
+    background: #dc2626;
+    color: #fff;
+    padding: 10px;
+    text-align: center;
+    font-size: 22px;
+    font-weight: 900;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+  #ad-tallersur .tel {
+    font-size: 14px;
+    font-weight: 900;
+    color: #facc15;
+    line-height: 1.2;
+  }
+
+  /* 31. Metro de Santiago (CL - ES - Transit) */
+  #ad-metrocl {
+    background: #ffffff;
+    color: #111;
+    border-top: 16px solid #d81e05;
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ad-metrocl .brand {
+    font-size: 22px;
+    font-weight: 900;
+    color: #d81e05;
+    line-height: 1.15;
+  }
+  #ad-metrocl .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.14;
+  }
+  #ad-metrocl .bip {
+    background: #005eb8;
+    color: #fff;
+    border-radius: 10px;
+    padding: 14px;
+    font-weight: 900;
+    font-size: 15px;
+    line-height: 1.25;
+  }
+  #ad-metrocl .url {
+    font-size: 13px;
+    font-weight: 800;
+    color: #d81e05;
+    line-height: 1.15;
+  }
+
+  /* 32. Estereo Picnic (CO - ES - Culture) */
+  #ad-fep {
+    background: #072a2e;
+    color: #fff;
+    border-bottom: 12px solid #d4ff00;
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ad-fep .kicker {
+    font-size: 12px;
+    font-weight: 900;
+    color: #d4ff00;
+    letter-spacing: 1.5px;
+    line-height: 1.15;
+  }
+  #ad-fep .title {
+    font-size: 30px;
+    font-weight: 900;
+    color: #ff3b8d;
+    line-height: 1.1;
+    text-transform: uppercase;
+  }
+  #ad-fep .dates {
+    font-size: 18px;
+    font-weight: 900;
+    color: #d4ff00;
+    line-height: 1.2;
+  }
+  #ad-fep .venue {
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  #ad-fep .url {
+    font-size: 11px;
+    font-weight: 800;
+    color: #99f6e4;
+    line-height: 1.15;
+  }
+</style>
+</head>
+<body>
+<div id="landscape-grid">
+  <!-- 1: OXXO (MX) -->
+  <div class="ad-landscape" id="ad-oxxo">
+    <div class="top-bar"><span>¡A la vuelta de tu vida!</span><span>oxxo.com.mx</span></div>
+    <div class="body">
+      <div>
+        <div class="brand">OXXO</div>
+        <div class="headline">2x1 EN CAFÉ<br>ANDATTI + DONA</div>
+        <div class="sub">Válido en tiendas participantes · CDMX</div>
+      </div>
+      <div class="price-box">
+        <div class="price-lbl">Combo desde</div>
+        <div class="price-val">$35</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2: Telcel (MX) -->
+  <div class="ad-landscape" id="ad-telcel">
+    <div class="left">
+      <div class="logo">telcel 5G</div>
+      <div class="h1">NAVEGA SIN LÍMITES EN TODO MÉXICO</div>
+      <div class="pill">Redes sociales ilimitadas</div>
+      <div class="url">telcel.com.mx</div>
+    </div>
+    <div class="card">
+      <div class="gb">25 GB</div>
+      <div class="p">$399</div>
+      <div class="mes">al mes · Plan Telcel</div>
+    </div>
+  </div>
+
+  <!-- 3: Coppel (MX) -->
+  <div class="ad-landscape" id="ad-coppel">
+    <div class="head">
+      <div class="brand">Coppel</div>
+      <div class="tag">OFERTA RELÁMPAGO</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="title">PANTALLA SMART TV 55" 4K</div>
+        <div class="price">$7,999</div>
+      </div>
+      <svg width="96" height="72" viewBox="0 0 96 72" fill="none">
+        <rect x="6" y="6" width="84" height="52" rx="4" fill="#002f6c"/>
+        <rect x="12" y="12" width="72" height="40" fill="#38bdf8"/>
+        <rect x="38" y="58" width="20" height="8" fill="#002f6c"/>
+        <rect x="26" y="66" width="44" height="4" rx="2" fill="#002f6c"/>
+      </svg>
+    </div>
+    <div class="foot">
+      <span>Llévatela hoy con Crédito Coppel</span>
+      <span>coppel.com.mx</span>
+    </div>
+  </div>
+
+  <!-- 4: Llantera El Guero (MX) -->
+  <div class="ad-landscape" id="ad-llantera">
+    <div class="left">
+      <div class="kicker">Servicio Express 24 Hrs</div>
+      <div class="name">LLANTERA EL GÜERO</div>
+      <div class="deal">4x3 EN LLANTAS Y ALINEACIÓN · DESDE <span class="nowrap">$890</span></div>
+      <div class="tel">TEL. 55 4821 0934</div>
+      <div class="addr">AV. INSURGENTES SUR 1420 · CDMX</div>
+    </div>
+    <svg width="110" height="110" viewBox="0 0 110 110" fill="none">
+      <circle cx="55" cy="55" r="46" stroke="#ff5a00" stroke-width="14"/>
+      <circle cx="55" cy="55" r="22" stroke="#ffd500" stroke-width="6"/>
+      <circle cx="55" cy="55" r="7" fill="#ffd500"/>
+    </svg>
+  </div>
+
+  <!-- 5: Pemex (MX) -->
+  <div class="ad-landscape" id="ad-pemex">
+    <div class="stripe"></div>
+    <div class="body">
+      <div>
+        <div class="brand">PEMEX</div>
+        <div class="h1">PEMEX ADITEC<br>RINDE MÁS KILÓMETROS</div>
+        <div class="sub">Gasolinería abierta las 24 horas</div>
+        <div class="url">pemex.com.mx</div>
+      </div>
+      <svg width="96" height="96" viewBox="0 0 96 96" fill="none">
+        <path d="M48 10C48 10 20 44 20 62C20 77.5 32.5 90 48 90C63.5 90 76 77.5 76 62C76 44 48 10 48 10Z" fill="#006847"/>
+        <path d="M48 28C48 28 34 49 34 62C34 70 40 76 48 76" stroke="#ce1126" stroke-width="6" stroke-linecap="round"/>
+      </svg>
+    </div>
+  </div>
+
+  <!-- 6: BBVA Mexico (MX) -->
+  <div class="ad-landscape" id="ad-bbva">
+    <div class="left">
+      <div class="brand">BBVA</div>
+      <div class="h1">TU CASA PROPIA CON HIPOTECA BBVA</div>
+      <div class="sub">Aprobación en línea sin complicaciones · bbva.mx</div>
+    </div>
+    <div class="box">
+      <div class="rate">9.9%</div>
+      <div class="rate-sub">Tasa anual fija · hasta 20 años</div>
+    </div>
+  </div>
+
+  <!-- 7: Petrobras (BR) -->
+  <div class="ad-landscape" id="ad-petrobras">
+    <div>
+      <div class="brand">PETROBRAS</div>
+      <div class="h1">GASOLINA PODIUM<br>POTÊNCIA E PROTEÇÃO</div>
+      <div class="sub">Limpa o motor desde o primeiro abastecimento</div>
+      <div class="url">petrobras.com.br</div>
+    </div>
+    <svg width="92" height="92" viewBox="0 0 92 92" fill="none">
+      <rect x="8" y="8" width="76" height="76" rx="16" fill="#fdc82f"/>
+      <path d="M46 20C46 20 26 44 26 57C26 68 35 76 46 76C57 76 66 68 66 57C66 44 46 20 46 20Z" fill="#008542"/>
+    </svg>
+  </div>
+
+  <!-- 8: Claro Brasil (BR) -->
+  <div class="ad-landscape" id="ad-claro">
+    <div class="left">
+      <div class="brand">Claro-</div>
+      <div class="h1">FIBRA 500 MEGA + WI-FI 6 INCLUSO</div>
+      <div class="sub">Instalação grátis · claro.com.br</div>
+    </div>
+    <div class="circle">
+      <div class="price">R$ 99,90</div>
+      <div class="per">por mês no combo</div>
+    </div>
+  </div>
+
+  <!-- 9: Casas Bahia (BR) -->
+  <div class="ad-landscape" id="ad-casasbahia">
+    <div class="top">
+      <div class="brand">CASAS BAHIA</div>
+      <div class="badge">SALDÃO DO DIA</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="title">GELADEIRA INOX FROST FREE 400L</div>
+        <div class="price">R$ 2.899</div>
+      </div>
+      <svg width="72" height="92" viewBox="0 0 72 92" fill="none">
+        <rect x="12" y="4" width="48" height="84" rx="6" fill="#e2e8f0"/>
+        <line x1="12" y1="34" x2="60" y2="34" stroke="#0033c6" stroke-width="3"/>
+        <rect x="18" y="14" width="4" height="14" rx="2" fill="#0033c6"/>
+        <rect x="18" y="42" width="4" height="22" rx="2" fill="#0033c6"/>
+      </svg>
+    </div>
+    <div class="foot">
+      <span>Parcele em até 12x sem juros</span>
+      <span>casasbahia.com.br</span>
+    </div>
+  </div>
+
+  <!-- 10: iFood (BR) -->
+  <div class="ad-landscape" id="ad-ifood">
+    <div class="left">
+      <div class="brand">iFood</div>
+      <div class="h1">FOME? CHEGA EM 20 MINUTOS!</div>
+      <div class="price-pill">COMBO R$ 24,90</div>
+      <div class="url">ifood.com.br · Entrega grátis</div>
+    </div>
+    <svg width="110" height="96" viewBox="0 0 110 96" fill="none">
+      <path d="M18 42C18 24 92 24 92 42H18Z" fill="#fde047"/>
+      <rect x="14" y="46" width="82" height="12" rx="6" fill="#451a03"/>
+      <rect x="18" y="62" width="74" height="14" rx="6" fill="#fde047"/>
+    </svg>
+  </div>
+
+  <!-- 11: Borracharia Sao Jorge (BR) -->
+  <div class="ad-landscape" id="ad-borracharia">
+    <div class="top">
+      <span>SOCORRO 24 HORAS</span>
+      <span>(11) 98432-1109</span>
+    </div>
+    <div class="title">BORRACHARIA SÃO JORGE</div>
+    <div class="row">
+      <div class="sub">TROCA DE PNEU E<br>BALANCEAMENTO NA HORA</div>
+      <div class="price">R$ 60</div>
+    </div>
+    <div class="foot">AV. PAULISTA, 810 · SÃO PAULO - SP</div>
+  </div>
+
+  <!-- 12: Itau (BR) -->
+  <div class="ad-landscape" id="ad-itau">
+    <div class="left">
+      <div class="brand">Itaú</div>
+      <div class="h1">CONTA DIGITAL COM PIX NA HORA</div>
+      <div class="sub">Cartão sem anuidade · itau.com.br</div>
+    </div>
+    <div class="cta">
+      <div class="big">ZERO</div>
+      <div class="small">tarifa de manutenção</div>
+    </div>
+  </div>
+
+  <!-- 13: Rock no Parque SP (BR) -->
+  <div class="ad-landscape" id="ad-rocksp">
+    <div class="kicker">Festival de Música · São Paulo</div>
+    <div class="title">ROCK NO PARQUE</div>
+    <div class="venue">18 e 19 de Outubro · Parque Ibirapuera · Abertura 14h</div>
+    <div class="foot">
+      <div class="price">DESDE R$ 140</div>
+      <div class="url">rocknoparque.com.br</div>
+    </div>
+  </div>
+
+  <!-- 14: YPF (AR) -->
+  <div class="ad-landscape" id="ad-ypf">
+    <div class="left">
+      <div class="brand">YPF</div>
+      <div class="h1">INFINIA NAFTA Y DIESEL PREMIUM</div>
+      <div class="sub">Cargá y sumá puntos con ServiClub en todo el país</div>
+      <div class="url">ypf.com.ar</div>
+    </div>
+    <svg width="96" height="96" viewBox="0 0 96 96" fill="none">
+      <circle cx="48" cy="48" r="40" stroke="#7dd3fc" stroke-width="6"/>
+      <path d="M48 22L64 56H32L48 22Z" fill="#fff"/>
+    </svg>
+  </div>
+
+  <!-- 15: Mercado Libre (AR) -->
+  <div class="ad-landscape" id="ad-meli">
+    <div class="left">
+      <div class="brand">mercado libre</div>
+      <div class="h1">ENVÍOS FULL EN 24 HORAS</div>
+      <div class="sub">12 cuotas sin interés en supermercado y hogar</div>
+      <div class="url">mercadolibre.com.ar</div>
+    </div>
+    <div class="badge">
+      <div class="big">40%</div>
+      <div class="small">OFF HOY</div>
+    </div>
+  </div>
+
+  <!-- 16: Ferreteria Don Carlos (AR) -->
+  <div class="ad-landscape" id="ad-ferreteria">
+    <div class="head">FERRETERÍA DON CARLOS</div>
+    <div class="mid">
+      <div class="items">TALADROS · CAÑOS · HERRAMIENTAS<br>PINTURA LÁTEX INTERIOR 20L</div>
+      <div class="price-tag">
+        <div class="price-lbl">CONTADO</div>
+        <div class="price">$42.900</div>
+      </div>
+    </div>
+    <div class="foot">AV. RIVADAVIA 6420 · CABA · TEL 11-4632-8810</div>
+  </div>
+
+  <!-- 17: Buenos Aires Jazz (AR) -->
+  <div class="ad-landscape" id="ad-bajazz">
+    <div class="left">
+      <div class="kicker">Festival Internacional</div>
+      <div class="title">BUENOS AIRES JAZZ</div>
+      <div class="date">12 al 16 de Noviembre · Usina del Arte</div>
+      <div class="foot">ENTRADAS DESDE <span class="nowrap">$8.500</span> · buenosaires.gob.ar</div>
+    </div>
+    <svg width="88" height="100" viewBox="0 0 88 100" fill="none">
+      <path d="M24 14V68C24 78 36 84 48 80C60 76 66 64 60 54L46 60" stroke="#6b1426" stroke-width="8" stroke-linecap="round"/>
+      <circle cx="46" cy="54" r="10" fill="#c59b27"/>
+    </svg>
+  </div>
+
+  <!-- 18: Falabella (CL) -->
+  <div class="ad-landscape" id="ad-falabella">
+    <div class="left">
+      <div class="brand">FALABELLA</div>
+      <div class="h1">MODA, HOGAR Y TECNOLOGÍA</div>
+      <div class="sub">Retiro gratis en tienda · falabella.cl</div>
+    </div>
+    <div class="pct">
+      <div class="num">40%</div>
+      <div class="lbl">DCTO. CYBER</div>
+    </div>
+  </div>
+
+  <!-- 19: Movistar (CL) -->
+  <div class="ad-landscape" id="ad-movistar">
+    <div class="left">
+      <div class="brand">Movistar</div>
+      <div class="h1">FIBRA ÓPTICA SIMÉTRICA 900 MEGAS</div>
+      <div class="sub">Instalación costo $0 · movistar.cl</div>
+    </div>
+    <div class="card">
+      <div class="price">$19.990</div>
+      <div class="mes">por mes · 12 meses</div>
+    </div>
+  </div>
+
+  <!-- 20: Banco de Chile (CL) -->
+  <div class="ad-landscape" id="ad-bancochile">
+    <div>
+      <div class="brand">BANCO DE CHILE</div>
+      <div class="h1">CRÉDITO HIPOTECARIO CON TASA FIJA</div>
+      <div class="sub">Simula tu dividendo en línea en 2 minutos · Hasta 30 años</div>
+      <div class="url">bancochile.cl</div>
+    </div>
+    <svg width="84" height="84" viewBox="0 0 84 84" fill="none">
+      <path d="M12 38L42 14L72 38V70H12V38Z" stroke="#d4af37" stroke-width="6" fill="none"/>
+      <rect x="34" y="46" width="16" height="24" fill="#d4af37"/>
+    </svg>
+  </div>
+
+  <!-- 21: Santiago a Mil (CL) -->
+  <div class="ad-landscape" id="ad-santiagoamil">
+    <div class="kicker">Teatro · Danza · Calle</div>
+    <div class="title">FESTIVAL SANTIAGO A MIL</div>
+    <div class="sub">Enero en 20 comunas · Funciones gratuitas y abonos</div>
+    <div class="foot">
+      <span>DESDE <span class="nowrap">$6.000</span></span>
+      <span>fundacionteatroamil.cl</span>
+    </div>
+  </div>
+
+  <!-- 22: Rappi (CO) -->
+  <div class="ad-landscape" id="ad-rappi">
+    <div class="left">
+      <div class="brand">Rappi</div>
+      <div class="h1">MERCADO Y RESTAURANTES A TU PUERTA</div>
+      <div class="sub">Primer envío gratis · rappi.com.co</div>
+    </div>
+    <div class="pill">
+      <div class="min">10 MIN</div>
+      <div class="lbl">Rappi Turbo</div>
+    </div>
+  </div>
+
+  <!-- 23: Juan Valdez (CO) -->
+  <div class="ad-landscape" id="ad-juanvaldez">
+    <div class="left">
+      <div class="brand">JUAN VALDEZ</div>
+      <div class="h1">100% CAFÉ PREMIUM DE COLOMBIA</div>
+      <div class="price">CAPPUCCINO $9.500</div>
+      <div class="url">juanvaldezcafe.com.co</div>
+    </div>
+    <svg width="84" height="96" viewBox="0 0 84 96" fill="none">
+      <path d="M16 30H64L58 82H22L16 30Z" fill="#d8b48a"/>
+      <rect x="12" y="22" width="56" height="10" rx="4" fill="#c8102e"/>
+      <circle cx="40" cy="56" r="10" fill="#2c1608"/>
+    </svg>
+  </div>
+
+  <!-- 24: Metro (PE) -->
+  <div class="ad-landscape" id="ad-metrope">
+    <div class="left">
+      <div class="brand">METRO</div>
+      <div class="h1">DÍAS DE PRECIOS BAJOS EN METRO</div>
+      <div class="sub">Todo fresco en Lima y provincias · metro.pe</div>
+    </div>
+    <div class="box">
+      <div class="price">S/ 9.90</div>
+      <div class="unit">Pollo entero x kg</div>
+    </div>
+  </div>
+</div>
+
+<div id="portrait-grid">
+  <!-- 25: Soriana (MX) -->
+  <div class="ad-portrait" id="ad-soriana">
+    <div class="brand">Soriana</div>
+    <div class="h1">JULIO REGALADO ESTÁ AQUÍ</div>
+    <div class="promo">
+      <div class="big">3x2</div>
+      <div class="lbl">EN TODA LA DESPENSA Y LÁCTEOS</div>
+    </div>
+    <div class="foot">Válido en tienda y soriana.com.mx</div>
+  </div>
+
+  <!-- 26: Totalplay (MX) -->
+  <div class="ad-portrait" id="ad-totalplay">
+    <div class="brand">Totalplay</div>
+    <div class="h1">FIBRA ÓPTICA SIMÉTRICA + TV 4K</div>
+    <div class="card">
+      <div class="megas">1,000 MEGAS</div>
+      <div class="price">$689/mes</div>
+    </div>
+    <div class="foot">Contrata hoy en totalplay.com.mx</div>
+  </div>
+
+  <!-- 27: Nubank (BR) -->
+  <div class="ad-portrait" id="ad-nubank">
+    <div class="brand">nu</div>
+    <div class="h1">O ROXINHO SEM ANUIDADE E SEM FILAS</div>
+    <div class="box">Conta digital que rende 100% do CDI todos os dias.</div>
+    <div class="url">nubank.com.br</div>
+  </div>
+
+  <!-- 28: Renner (BR) -->
+  <div class="ad-portrait" id="ad-renner">
+    <div class="brand">RENNER</div>
+    <div class="h1">NOVA COLEÇÃO OUTONO INVERNO</div>
+    <div class="price-box">
+      <div class="lbl">JEANS A PARTIR DE</div>
+      <div class="price">R$ 119,90</div>
+    </div>
+    <div class="url">lojasrenner.com.br</div>
+  </div>
+
+  <!-- 29: Quilmes (AR) -->
+  <div class="ad-portrait" id="ad-quilmes">
+    <div class="brand">QUILMES</div>
+    <svg width="84" height="120" viewBox="0 0 84 120" fill="none" style="margin: 0 auto;">
+      <rect x="20" y="20" width="44" height="84" rx="8" fill="#fff"/>
+      <rect x="20" y="42" width="44" height="28" fill="#009ee3"/>
+      <rect x="24" y="14" width="36" height="8" rx="3" fill="#facc15"/>
+    </svg>
+    <div class="h1">EL SABOR DEL ENCUENTRO</div>
+    <div class="price-pill">
+      <div class="lbl">PACK 6 LATAS</div>
+      <div class="price">$6.900</div>
+    </div>
+    <div class="foot">Beber con moderación · quilmes.com.ar</div>
+  </div>
+
+  <!-- 30: Taller Mecanico Sur (AR) -->
+  <div class="ad-portrait" id="ad-tallersur">
+    <div class="kicker">DIAGNÓSTICO COMPUTARIZADO</div>
+    <div class="name">TALLER MECÁNICO SUR</div>
+    <div class="list">• FRENOS Y EMBRAGUE<br>• TREN DELANTERO<br>• CAMBIO DE ACEITE<br>• AIRE ACONDICIONADO</div>
+    <div class="price">SERVICE $65.000</div>
+    <div class="tel">TEL 11-5290-3341<br>AV. MITRE 2150 · AVELLANEDA</div>
+  </div>
+
+  <!-- 31: Metro de Santiago (CL) -->
+  <div class="ad-portrait" id="ad-metrocl">
+    <div class="brand">Metro de Santiago</div>
+    <div class="h1">CONECTA TU CIUDAD EN MINUTOS</div>
+    <div class="bip">Recarga tu tarjeta bip! desde el celular sin hacer fila.</div>
+    <div class="url">metro.cl</div>
+  </div>
+
+  <!-- 32: Estereo Picnic (CO) -->
+  <div class="ad-portrait" id="ad-fep">
+    <div class="kicker">BOGOTÁ · COLOMBIA</div>
+    <div class="title">ESTÉREO PICNIC</div>
+    <div class="dates">27 · 28 · 29 · 30<br>DE MARZO</div>
+    <div class="venue">Parque Simón Bolívar<br>4 días de música en vivo</div>
+    <div class="url">festivalestereopicnic.com</div>
+  </div>
+</div>
+</body>
+</html>

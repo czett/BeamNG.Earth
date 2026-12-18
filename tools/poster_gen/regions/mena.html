@@ -1,0 +1,1102 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<title>MENA Street Posters (32-Ad Atlas)</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 2048px;
+    height: 2048px;
+    overflow: hidden;
+    background: #111;
+    font-family: 'Noto Sans Arabic', 'Noto Naskh Arabic', 'Noto Sans', sans-serif;
+    line-height: 2.05;
+  }
+  #landscape-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 512px);
+    grid-template-rows: repeat(6, 256px);
+    width: 2048px;
+    height: 1536px;
+  }
+  #portrait-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 256px);
+    grid-template-rows: 512px;
+    width: 2048px;
+    height: 512px;
+  }
+  .ad-landscape {
+    width: 512px;
+    height: 256px;
+    overflow: hidden;
+    position: relative;
+    padding: 14px 18px;
+  }
+  .ad-portrait {
+    width: 256px;
+    height: 512px;
+    overflow: hidden;
+    position: relative;
+    padding: 16px 14px;
+  }
+  .nowrap { white-space: nowrap; direction: ltr; display: inline-block; unicode-bidi: isolate; }
+  .ltr { direction: ltr; unicode-bidi: isolate; }
+  h1, h2, h3, p { margin: 0; }
+
+  /* L1: Marjane (MA) */
+  .l-marjane { background: #FFFDF7; color: #162447; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #004A99; }
+  .l-marjane .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-marjane .logo { background: #004A99; color: #FFD100; font-weight: 900; font-size: 22px; padding: 3px 12px; border-radius: 4px; }
+  .l-marjane .promo { background: #E31B23; color: #fff; font-size: 13px; font-weight: 800; padding: 4px 10px; border-radius: 4px; }
+  .l-marjane .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-marjane h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-marjane .sub { font-size: 14px; line-height: 2.05; color: #4A5568; margin-top: 4px; }
+  .l-marjane .pbox { background: #FFD100; color: #003366; border: 3px solid #E31B23; padding: 8px 14px; text-align: center; flex-shrink: 0; border-radius: 8px; }
+  .l-marjane .pbox .p { font-size: 24px; font-weight: 900; line-height: 2.05; }
+  .l-marjane .pbox .s { font-size: 12px; font-weight: 800; line-height: 2.05; }
+  .l-marjane .foot { font-size: 12px; color: #4A5568; display: flex; justify-content: space-between; }
+
+  /* L2: Carrefour.ma (MA FR/AR) */
+  .l-carrefour { background: #004E9A; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #E30613; }
+  .l-carrefour .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-carrefour .logo { background: #fff; color: #004E9A; font-weight: 900; font-size: 22px; padding: 3px 12px; border-radius: 4px; }
+  .l-carrefour .badge { background: #FFD200; color: #111; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 99px; }
+  .l-carrefour .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-carrefour h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-carrefour .sub { font-size: 14px; line-height: 2.05; color: #CCE4FF; margin-top: 4px; }
+  .l-carrefour .pbox { background: #E30613; color: #fff; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-carrefour .pbox .p { font-size: 24px; font-weight: 900; line-height: 2.05; }
+  .l-carrefour .pbox .s { font-size: 11px; font-weight: 700; line-height: 2.05; }
+  .l-carrefour .foot { font-size: 11px; color: #B8DAFF; display: flex; justify-content: space-between; }
+
+  /* L3: Cevital (DZ) */
+  .l-cevital { background: #F4F9F4; color: #0F3D24; display: flex; flex-direction: column; justify-content: space-between; border-right: 12px solid #1C7C47; }
+  .l-cevital .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-cevital .logo { font-size: 24px; font-weight: 900; color: #1C7C47; }
+  .l-cevital .tag { background: #1C7C47; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 4px; }
+  .l-cevital .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-cevital h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-cevital .sub { font-size: 14px; line-height: 2.05; color: #365944; margin-top: 4px; }
+  .l-cevital .pbox { background: #FFD100; color: #0F3D24; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-cevital .pbox .p { font-size: 24px; font-weight: 900; line-height: 2.05; }
+  .l-cevital .pbox .s { font-size: 12px; font-weight: 800; line-height: 2.05; }
+  .l-cevital .foot { font-size: 12px; color: #365944; display: flex; justify-content: space-between; }
+
+  /* L4: Ooredoo (DZ) */
+  .l-ooredoo { background: #ED1C24; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-ooredoo .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-ooredoo .logo { font-size: 26px; font-weight: 900; letter-spacing: 0.5px; }
+  .l-ooredoo .pill { background: #fff; color: #ED1C24; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 99px; }
+  .l-ooredoo .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-ooredoo h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-ooredoo .sub { font-size: 14px; line-height: 2.05; color: #FFD8DA; margin-top: 4px; }
+  .l-ooredoo .pbox { background: #1A1A1A; color: #fff; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-ooredoo .pbox .p { font-size: 26px; font-weight: 900; color: #FFD100; line-height: 2.05; }
+  .l-ooredoo .pbox .s { font-size: 12px; line-height: 2.05; }
+  .l-ooredoo .foot { font-size: 12px; color: #FFE5E6; display: flex; justify-content: space-between; }
+
+  /* L5: Djezzy (DZ) */
+  .l-djezzy { background: #18181C; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-top: 8px solid #E2001A; }
+  .l-djezzy .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-djezzy .logo { font-size: 25px; font-weight: 900; color: #E2001A; }
+  .l-djezzy .net { background: #E2001A; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 4px; }
+  .l-djezzy .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-djezzy h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-djezzy .sub { font-size: 14px; line-height: 2.05; color: #C4C4CC; margin-top: 4px; }
+  .l-djezzy .pbox { background: #fff; color: #18181C; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-djezzy .pbox .p { font-size: 26px; font-weight: 900; color: #E2001A; line-height: 2.05; }
+  .l-djezzy .pbox .s { font-size: 12px; font-weight: 700; line-height: 2.05; }
+  .l-djezzy .foot { font-size: 12px; color: #A0A0AA; display: flex; justify-content: space-between; }
+
+  /* L6: Maroc Telecom (MA) */
+  .l-iam { background: #005AA7; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #FF6600; }
+  .l-iam .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-iam .logo { font-size: 22px; font-weight: 900; color: #fff; }
+  .l-iam .tag { background: #FF6600; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  .l-iam .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-iam h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-iam .sub { font-size: 14px; line-height: 2.05; color: #CBE4FF; margin-top: 4px; }
+  .l-iam .pbox { background: #FF6600; color: #fff; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-iam .pbox .p { font-size: 24px; font-weight: 900; line-height: 2.05; }
+  .l-iam .pbox .s { font-size: 12px; font-weight: 700; line-height: 2.05; }
+  .l-iam .foot { font-size: 12px; color: #FFE0C2; display: flex; justify-content: space-between; }
+
+  /* L7: Noon (UAE/KSA) */
+  .l-noon { background: #FEEE00; color: #383838; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-noon .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-noon .logo { font-size: 26px; font-weight: 900; background: #383838; color: #FEEE00; padding: 2px 12px; border-radius: 4px; }
+  .l-noon .tag { background: #fff; color: #383838; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 99px; }
+  .l-noon .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-noon h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-noon .sub { font-size: 14px; line-height: 2.05; color: #525252; margin-top: 4px; font-weight: 700; }
+  .l-noon .pbox { background: #383838; color: #FEEE00; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-noon .pbox .s { font-size: 12px; color: #fff; line-height: 2.05; }
+  .l-noon .pbox .p { font-size: 24px; font-weight: 900; line-height: 2.05; }
+  .l-noon .foot { font-size: 12px; font-weight: 700; color: #4A4A4A; display: flex; justify-content: space-between; }
+
+  /* L8: Mobilis (DZ) */
+  .l-mobilis { background: #007A33; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-mobilis .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-mobilis .logo { font-size: 24px; font-weight: 900; background: #fff; color: #007A33; padding: 2px 12px; border-radius: 4px; }
+  .l-mobilis .badge { background: #D21034; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 4px; }
+  .l-mobilis .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-mobilis h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-mobilis .sub { font-size: 14px; line-height: 2.05; color: #D2F5DF; margin-top: 4px; }
+  .l-mobilis .pbox { background: #fff; color: #005C26; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-mobilis .pbox .p { font-size: 26px; font-weight: 900; line-height: 2.05; }
+  .l-mobilis .pbox .s { font-size: 12px; font-weight: 700; line-height: 2.05; }
+  .l-mobilis .foot { font-size: 12px; color: #C2F0D2; display: flex; justify-content: space-between; }
+
+  /* L9: Bricoma (MA FR/AR) */
+  .l-bricoma { background: #F47920; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-bricoma .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-bricoma .logo { background: #1A1A1A; color: #F47920; font-weight: 900; font-size: 22px; padding: 3px 12px; }
+  .l-bricoma .tag { background: #fff; color: #1A1A1A; font-size: 12px; font-weight: 800; padding: 4px 10px; }
+  .l-bricoma .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-bricoma h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-bricoma .sub { font-size: 14px; line-height: 2.05; color: #FFF0E0; margin-top: 4px; }
+  .l-bricoma .pbox { background: #1A1A1A; color: #fff; padding: 10px 14px; text-align: center; flex-shrink: 0; }
+  .l-bricoma .pbox .p { font-size: 24px; font-weight: 900; color: #FFD100; line-height: 2.05; }
+  .l-bricoma .pbox .s { font-size: 11px; line-height: 2.05; }
+  .l-bricoma .foot { font-size: 12px; color: #FFE3C8; display: flex; justify-content: space-between; }
+
+  /* L10: Mechanic Said (DZ Gritty Local) */
+  .l-mech { background: #FFE000; color: #111; display: flex; flex-direction: column; justify-content: space-between; border: 5px solid #111; padding: 10px 14px; }
+  .l-mech .top { display: flex; justify-content: space-between; align-items: center; background: #111; color: #FFE000; padding: 4px 10px; }
+  .l-mech .name { font-size: 20px; font-weight: 900; }
+  .l-mech .loc { font-size: 12px; font-weight: 700; color: #fff; }
+  .l-mech .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-mech h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-mech .sub { font-size: 14px; line-height: 2.05; font-weight: 800; color: #B80000; margin-top: 4px; }
+  .l-mech .pbox { background: #D80000; color: #fff; padding: 8px 12px; text-align: center; flex-shrink: 0; }
+  .l-mech .pbox .s { font-size: 12px; font-weight: 700; line-height: 2.05; }
+  .l-mech .pbox .p { font-size: 24px; font-weight: 900; line-height: 2.05; }
+  .l-mech .foot { font-size: 14px; font-weight: 900; border-top: 3px solid #111; padding-top: 4px; display: flex; justify-content: space-between; }
+
+  /* L11: Pharmacy Al-Noor (JO Gritty Local) */
+  .l-pharm { background: #F0FFF6; color: #0B4629; display: flex; flex-direction: column; justify-content: space-between; border: 4px solid #009B4D; padding: 12px 16px; }
+  .l-pharm .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-pharm .name { font-size: 22px; font-weight: 900; color: #009B4D; }
+  .l-pharm .open { background: #009B4D; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 4px; }
+  .l-pharm .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-pharm h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-pharm .sub { font-size: 14px; line-height: 2.05; color: #2D5C43; margin-top: 4px; }
+  .l-pharm .call { background: #0B4629; color: #fff; padding: 10px 14px; border-radius: 6px; text-align: center; flex-shrink: 0; }
+  .l-pharm .call .s { font-size: 11px; color: #96F0BE; line-height: 2.05; }
+  .l-pharm .call .n { font-size: 18px; font-weight: 900; line-height: 2.05; }
+  .l-pharm .foot { font-size: 12px; font-weight: 700; color: #2D5C43; display: flex; justify-content: space-between; }
+
+  /* L12: Al-Amal Tyres (MA Gritty Local) */
+  .l-tyres { background: #212529; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border: 4px solid #FF8800; padding: 12px 16px; }
+  .l-tyres .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-tyres .name { font-size: 20px; font-weight: 900; color: #FF8800; }
+  .l-tyres .loc { background: #FF8800; color: #111; font-size: 12px; font-weight: 900; padding: 3px 8px; }
+  .l-tyres .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-tyres h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-tyres .sub { font-size: 14px; line-height: 2.05; color: #CED4DA; margin-top: 4px; }
+  .l-tyres .pbox { background: #FF8800; color: #111; padding: 8px 14px; text-align: center; flex-shrink: 0; }
+  .l-tyres .pbox .s { font-size: 11px; font-weight: 800; line-height: 2.05; }
+  .l-tyres .pbox .p { font-size: 26px; font-weight: 900; line-height: 2.05; }
+  .l-tyres .foot { font-size: 13px; font-weight: 800; color: #FF8800; display: flex; justify-content: space-between; }
+
+  /* L13: Naftal (DZ) */
+  .l-naftal { background: #00338D; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #FFD100; }
+  .l-naftal .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-naftal .logo { font-size: 24px; font-weight: 900; color: #FFD100; }
+  .l-naftal .tag { background: #FFD100; color: #00338D; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  .l-naftal .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-naftal h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-naftal .sub { font-size: 14px; line-height: 2.05; color: #C7DCFF; margin-top: 4px; }
+  .l-naftal .save { background: #00215C; border: 2px solid #FFD100; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-naftal .save .big { font-size: 28px; font-weight: 900; color: #FFD100; line-height: 2.05; }
+  .l-naftal .save .sm { font-size: 12px; line-height: 2.05; }
+  .l-naftal .foot { font-size: 12px; color: #B8D2FF; display: flex; justify-content: space-between; }
+
+  /* L14: Emirates (UAE) */
+  .l-emirates { background: #D71921; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-emirates .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-emirates .logo { font-size: 24px; font-weight: 900; color: #fff; }
+  .l-emirates .tag { border: 1px solid #fff; font-size: 12px; font-weight: 700; padding: 3px 10px; }
+  .l-emirates .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-emirates h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-emirates .sub { font-size: 14px; line-height: 2.05; color: #FFD9DB; margin-top: 4px; }
+  .l-emirates .pbox { background: #fff; color: #D71921; padding: 10px 14px; text-align: center; flex-shrink: 0; }
+  .l-emirates .pbox .s { font-size: 11px; font-weight: 800; line-height: 2.05; }
+  .l-emirates .pbox .p { font-size: 26px; font-weight: 900; line-height: 2.05; }
+  .l-emirates .foot { font-size: 12px; color: #FFE5E7; display: flex; justify-content: space-between; }
+
+  /* L15: ADNOC (UAE) */
+  .l-adnoc { background: #0033A0; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-adnoc .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-adnoc .logo { font-size: 24px; font-weight: 900; color: #00B5E2; }
+  .l-adnoc .pill { background: #00B5E2; color: #00236E; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 99px; }
+  .l-adnoc .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-adnoc h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-adnoc .sub { font-size: 14px; line-height: 2.05; color: #CBE6FF; margin-top: 4px; }
+  .l-adnoc .pts { background: #00226B; border: 2px solid #00B5E2; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-adnoc .pts .big { font-size: 24px; font-weight: 900; color: #00B5E2; line-height: 2.05; }
+  .l-adnoc .pts .sm { font-size: 12px; line-height: 2.05; }
+  .l-adnoc .foot { font-size: 12px; color: #B5D5FF; display: flex; justify-content: space-between; }
+
+  /* L16: Almarai (KSA) */
+  .l-almarai { background: #0055A5; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #4CAF50; }
+  .l-almarai .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-almarai .logo { background: #fff; color: #0055A5; font-size: 22px; font-weight: 900; padding: 2px 12px; border-radius: 4px; }
+  .l-almarai .tag { background: #4CAF50; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 4px; }
+  .l-almarai .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-almarai h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-almarai .sub { font-size: 14px; line-height: 2.05; color: #D4EBFF; margin-top: 4px; }
+  .l-almarai .pbox { background: #FFD100; color: #003366; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-almarai .pbox .p { font-size: 24px; font-weight: 900; line-height: 2.05; }
+  .l-almarai .pbox .s { font-size: 12px; font-weight: 800; line-height: 2.05; }
+  .l-almarai .foot { font-size: 12px; color: #C2E2FF; display: flex; justify-content: space-between; }
+
+  /* L17: Al-Yasmin Cafe (Local) */
+  .l-cafe { background: #3E1F14; color: #FAF0E2; display: flex; flex-direction: column; justify-content: space-between; border: 3px solid #D4A359; }
+  .l-cafe .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-cafe .name { font-size: 22px; font-weight: 900; color: #F2C478; }
+  .l-cafe .tag { background: #D4A359; color: #2B130B; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 3px; }
+  .l-cafe .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-cafe h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-cafe .sub { font-size: 14px; line-height: 2.05; color: #E8D5BC; margin-top: 4px; }
+  .l-cafe .pbox { border: 2px solid #F2C478; padding: 8px 14px; text-align: center; flex-shrink: 0; border-radius: 6px; }
+  .l-cafe .pbox .p { font-size: 24px; font-weight: 900; color: #F2C478; line-height: 2.05; }
+  .l-cafe .pbox .s { font-size: 12px; line-height: 2.05; }
+  .l-cafe .foot { font-size: 12px; color: #D4BA98; display: flex; justify-content: space-between; }
+
+  /* L18: Hamoud Boualem (DZ) */
+  .l-hamoud { background: #FFF8E7; color: #1A1A1A; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #C8102E; }
+  .l-hamoud .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-hamoud .logo { font-size: 22px; font-weight: 900; color: #C8102E; }
+  .l-hamoud .since { background: #1A1A1A; color: #FFD100; font-size: 12px; font-weight: 800; padding: 4px 10px; }
+  .l-hamoud .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-hamoud h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-hamoud .sub { font-size: 14px; line-height: 2.05; color: #4A4A4A; margin-top: 4px; }
+  .l-hamoud .pbox { background: #C8102E; color: #fff; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-hamoud .pbox .p { font-size: 24px; font-weight: 900; line-height: 2.05; }
+  .l-hamoud .pbox .s { font-size: 12px; line-height: 2.05; }
+  .l-hamoud .foot { font-size: 12px; color: #555; display: flex; justify-content: space-between; }
+
+  /* L19: Zain Cash (JO) */
+  .l-zain { background: #16161A; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-left: 10px solid #D81B60; }
+  .l-zain .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-zain .logo { font-size: 26px; font-weight: 900; color: #00D2B8; }
+  .l-zain .tag { background: #D81B60; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 99px; }
+  .l-zain .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-zain h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-zain .sub { font-size: 14px; line-height: 2.05; color: #C4C4CC; margin-top: 4px; }
+  .l-zain .pbox { background: #00D2B8; color: #0F1716; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-zain .pbox .p { font-size: 24px; font-weight: 900; line-height: 2.05; }
+  .l-zain .pbox .s { font-size: 12px; font-weight: 800; line-height: 2.05; }
+  .l-zain .foot { font-size: 12px; color: #9E9EA8; display: flex; justify-content: space-between; }
+
+  /* L20: Attijariwafa Bank (MA) */
+  .l-attijari { background: #FFF5ED; color: #2A1810; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #F26522; }
+  .l-attijari .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-attijari .logo { font-size: 21px; font-weight: 900; color: #D9431E; }
+  .l-attijari .tag { background: #2A1810; color: #FFD100; font-size: 12px; font-weight: 800; padding: 4px 10px; }
+  .l-attijari .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-attijari h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-attijari .sub { font-size: 14px; line-height: 2.05; color: #5E4337; margin-top: 4px; }
+  .l-attijari .rate { background: #F26522; color: #fff; padding: 10px 14px; border-radius: 6px; text-align: center; flex-shrink: 0; }
+  .l-attijari .rate .p { font-size: 28px; font-weight: 900; line-height: 2.05; }
+  .l-attijari .rate .s { font-size: 12px; font-weight: 700; line-height: 2.05; }
+  .l-attijari .foot { font-size: 12px; color: #5E4337; display: flex; justify-content: space-between; }
+
+  /* L21: Al-Nassime Real Estate (DZ) */
+  .l-estate { background: #143642; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #EC9A29; }
+  .l-estate .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-estate .name { font-size: 21px; font-weight: 900; color: #EC9A29; }
+  .l-estate .badge { background: #EC9A29; color: #143642; font-size: 12px; font-weight: 900; padding: 4px 10px; }
+  .l-estate .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-estate h1 { font-size: 24px; line-height: 2.05; font-weight: 900; }
+  .l-estate .sub { font-size: 14px; line-height: 2.05; color: #C2D8E0; margin-top: 4px; }
+  .l-estate .pbox { background: #0B2027; border: 2px solid #EC9A29; padding: 8px 12px; text-align: center; flex-shrink: 0; }
+  .l-estate .pbox .s { font-size: 11px; color: #EC9A29; line-height: 2.05; }
+  .l-estate .pbox .p { font-size: 22px; font-weight: 900; line-height: 2.05; }
+  .l-estate .foot { font-size: 12px; color: #EC9A29; font-weight: 700; display: flex; justify-content: space-between; }
+
+  /* L22: Jerash Festival (JO Culture) */
+  .l-jerash { background: #EDE3D2; color: #2D1E12; display: flex; flex-direction: column; justify-content: space-between; border-right: 10px solid #8C2D19; }
+  .l-jerash .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-jerash .tag { font-size: 18px; font-weight: 900; color: #8C2D19; }
+  .l-jerash .date { background: #2D1E12; color: #EDE3D2; font-size: 12px; font-weight: 800; padding: 4px 10px; }
+  .l-jerash .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-jerash h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-jerash .sub { font-size: 14px; line-height: 2.05; color: #5C4738; margin-top: 4px; }
+  .l-jerash .tix { background: #8C2D19; color: #fff; padding: 10px 14px; text-align: center; flex-shrink: 0; }
+  .l-jerash .tix .s { font-size: 11px; line-height: 2.05; }
+  .l-jerash .tix .p { font-size: 26px; font-weight: 900; line-height: 2.05; }
+  .l-jerash .foot { font-size: 12px; color: #5C4738; display: flex; justify-content: space-between; }
+
+  /* L23: Marrakech Flea Market (MA Culture) */
+  .l-souk { background: #9B3B24; color: #FDF3E7; display: flex; flex-direction: column; justify-content: space-between; border: 3px dashed #F4C06F; }
+  .l-souk .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-souk .name { font-size: 20px; font-weight: 900; color: #F4C06F; }
+  .l-souk .free { background: #F4C06F; color: #5E1E0F; font-size: 12px; font-weight: 900; padding: 3px 10px; }
+  .l-souk .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-souk h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-souk .sub { font-size: 14px; line-height: 2.05; color: #F5D9C4; margin-top: 4px; }
+  .l-souk .when { border: 2px solid #F4C06F; padding: 8px 14px; text-align: center; flex-shrink: 0; }
+  .l-souk .when .b { font-size: 18px; font-weight: 900; color: #F4C06F; line-height: 2.05; }
+  .l-souk .when .s { font-size: 12px; line-height: 2.05; }
+  .l-souk .foot { font-size: 12px; color: #F4C06F; display: flex; justify-content: space-between; }
+
+  /* L24: Opera d'Alger (DZ Culture) */
+  .l-opera { background: #1B192E; color: #F8F4EC; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #C89B3C; }
+  .l-opera .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-opera .name { font-size: 20px; font-weight: 900; color: #E2B857; }
+  .l-opera .time { font-size: 13px; font-weight: 800; color: #E2B857; }
+  .l-opera .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-opera h1 { font-size: 22px; line-height: 2.05; font-weight: 900; }
+  .l-opera .sub { font-size: 14px; line-height: 2.05; color: #CFCAD8; margin-top: 4px; }
+  .l-opera .tix { background: #C89B3C; color: #1B192E; padding: 10px 14px; text-align: center; flex-shrink: 0; border-radius: 4px; }
+  .l-opera .tix .s { font-size: 11px; font-weight: 800; line-height: 2.05; }
+  .l-opera .tix .p { font-size: 24px; font-weight: 900; line-height: 2.05; }
+  .l-opera .foot { font-size: 12px; color: #CFCAD8; display: flex; justify-content: space-between; }
+
+  /* P1: Panda (KSA Portrait 256x512) */
+  .p-panda { background: #007A3E; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #FFD100; }
+  .p-panda .logo { font-size: 26px; font-weight: 900; color: #FFD100; text-align: center; }
+  .p-panda .mid { text-align: center; }
+  .p-panda h2 { font-size: 24px; line-height: 2.05; font-weight: 900; margin: 10px 0; }
+  .p-panda .pbox { background: #FFD100; color: #004D26; padding: 12px 10px; border-radius: 8px; margin: 12px 0; }
+  .p-panda .pbox .sm { font-size: 12px; font-weight: 800; line-height: 2.05; }
+  .p-panda .pbox .big { font-size: 32px; font-weight: 900; line-height: 2.05; }
+  .p-panda .desc { font-size: 13px; line-height: 2.05; color: #D4F7E2; }
+  .p-panda .foot { font-size: 12px; color: #FFD100; text-align: center; }
+
+  /* P2: STC (KSA Portrait) */
+  .p-stc { background: #4F008C; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .p-stc .logo { font-size: 30px; font-weight: 900; color: #FF375E; text-align: center; }
+  .p-stc .mid { text-align: center; }
+  .p-stc h2 { font-size: 24px; line-height: 2.05; font-weight: 900; margin: 10px 0; }
+  .p-stc .pbox { background: #FF375E; color: #fff; padding: 12px 10px; border-radius: 8px; margin: 12px 0; }
+  .p-stc .pbox .sm { font-size: 12px; font-weight: 700; line-height: 2.05; }
+  .p-stc .pbox .big { font-size: 30px; font-weight: 900; line-height: 2.05; }
+  .p-stc .desc { font-size: 13px; line-height: 2.05; color: #E2C7FF; }
+  .p-stc .foot { font-size: 12px; color: #FF8BA3; text-align: center; }
+
+  /* P3: Jarir Bookstore (KSA Portrait) */
+  .p-jarir { background: #D81E05; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .p-jarir .logo { background: #fff; color: #D81E05; font-size: 22px; font-weight: 900; text-align: center; padding: 6px; border-radius: 4px; }
+  .p-jarir .mid { text-align: center; }
+  .p-jarir h2 { font-size: 24px; line-height: 2.05; font-weight: 900; margin: 10px 0; }
+  .p-jarir .pbox { background: #1A1A1A; color: #FFD100; padding: 12px 10px; border-radius: 6px; margin: 12px 0; }
+  .p-jarir .pbox .sm { font-size: 12px; color: #fff; line-height: 2.05; }
+  .p-jarir .pbox .big { font-size: 28px; font-weight: 900; line-height: 2.05; }
+  .p-jarir .desc { font-size: 13px; line-height: 2.05; color: #FFD8D4; }
+  .p-jarir .foot { font-size: 12px; color: #fff; text-align: center; }
+
+  /* P4: Driving School (DZ Gritty Portrait) */
+  .p-ecole { background: #FFE600; color: #111; display: flex; flex-direction: column; justify-content: space-between; border: 5px solid #003399; padding: 12px 10px; }
+  .p-ecole .hdr { background: #003399; color: #fff; text-align: center; font-size: 17px; font-weight: 900; padding: 6px 4px; }
+  .p-ecole .mid { text-align: center; }
+  .p-ecole h2 { font-size: 23px; line-height: 2.05; font-weight: 900; margin: 10px 0; }
+  .p-ecole .pbox { background: #D80000; color: #fff; padding: 10px 8px; margin: 10px 0; }
+  .p-ecole .pbox .sm { font-size: 12px; line-height: 2.05; }
+  .p-ecole .pbox .big { font-size: 26px; font-weight: 900; line-height: 2.05; }
+  .p-ecole .desc { font-size: 13px; font-weight: 800; line-height: 2.05; }
+  .p-ecole .foot { background: #003399; color: #fff; padding: 8px 4px; text-align: center; font-size: 14px; font-weight: 900; line-height: 2.05; }
+
+  /* P5: ONCF Al Boraq (MA Portrait) */
+  .p-oncf { background: #1B263B; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #E63946; }
+  .p-oncf .logo { font-size: 24px; font-weight: 900; color: #E63946; text-align: center; }
+  .p-oncf .mid { text-align: center; }
+  .p-oncf h2 { font-size: 24px; line-height: 2.05; font-weight: 900; margin: 10px 0; }
+  .p-oncf .pbox { background: #E63946; color: #fff; padding: 12px 10px; border-radius: 6px; margin: 12px 0; }
+  .p-oncf .pbox .sm { font-size: 12px; line-height: 2.05; }
+  .p-oncf .pbox .big { font-size: 30px; font-weight: 900; line-height: 2.05; }
+  .p-oncf .desc { font-size: 13px; line-height: 2.05; color: #CBD5E1; }
+  .p-oncf .foot { font-size: 12px; color: #94A3B8; text-align: center; }
+
+  /* P6: Al-Sham Shawarma (KSA Local Portrait) */
+  .p-sham { background: #8B0000; color: #FFF8E7; display: flex; flex-direction: column; justify-content: space-between; border: 3px solid #FFC107; }
+  .p-sham .logo { font-size: 22px; font-weight: 900; color: #FFC107; text-align: center; }
+  .p-sham .mid { text-align: center; }
+  .p-sham h2 { font-size: 24px; line-height: 2.05; font-weight: 900; margin: 10px 0; }
+  .p-sham .pbox { background: #FFC107; color: #5C0000; padding: 10px 8px; border-radius: 6px; margin: 12px 0; }
+  .p-sham .pbox .sm { font-size: 12px; font-weight: 800; line-height: 2.05; }
+  .p-sham .pbox .big { font-size: 30px; font-weight: 900; line-height: 2.05; }
+  .p-sham .desc { font-size: 13px; line-height: 2.05; color: #FFE4B5; }
+  .p-sham .foot { font-size: 13px; font-weight: 800; color: #FFC107; text-align: center; line-height: 2.05; }
+
+  /* P7: Emaar (UAE Portrait) */
+  .p-emaar { background: #0E1726; color: #F5EFE6; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 10px solid #C9A96E; }
+  .p-emaar .logo { font-size: 24px; font-weight: 900; letter-spacing: 2px; color: #C9A96E; text-align: center; border-bottom: 1px solid #2A3A52; padding-bottom: 8px; }
+  .p-emaar .mid { text-align: center; }
+  .p-emaar h2 { font-size: 23px; line-height: 2.05; font-weight: 900; margin: 10px 0; }
+  .p-emaar .pbox { border: 2px solid #C9A96E; padding: 10px 8px; margin: 12px 0; }
+  .p-emaar .pbox .sm { font-size: 12px; color: #C9A96E; line-height: 2.05; }
+  .p-emaar .pbox .big { font-size: 26px; font-weight: 900; line-height: 2.05; }
+  .p-emaar .desc { font-size: 13px; line-height: 2.05; color: #B8C4D4; }
+  .p-emaar .foot { font-size: 12px; color: #C9A96E; text-align: center; }
+
+  /* P8: Riyadh Season (KSA Portrait Culture) */
+  .p-riyadh { background: #1A0B2E; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border: 3px solid #FF2E93; }
+  .p-riyadh .logo { font-size: 22px; font-weight: 900; color: #00F0FF; text-align: center; }
+  .p-riyadh .mid { text-align: center; }
+  .p-riyadh h2 { font-size: 25px; line-height: 2.05; font-weight: 900; margin: 10px 0; }
+  .p-riyadh .pbox { background: #FF2E93; color: #fff; padding: 10px 8px; border-radius: 8px; margin: 12px 0; }
+  .p-riyadh .pbox .sm { font-size: 12px; line-height: 2.05; }
+  .p-riyadh .pbox .big { font-size: 28px; font-weight: 900; line-height: 2.05; }
+  .p-riyadh .desc { font-size: 13px; line-height: 2.05; color: #E2C7FF; }
+  .p-riyadh .foot { font-size: 12px; color: #00F0FF; text-align: center; }
+</style>
+</head>
+<body>
+<div id="landscape-grid">
+  <!-- 1: Marjane (MA) -->
+  <div class="ad-landscape l-marjane">
+    <div class="top">
+      <div class="logo">مرجان Marjane</div>
+      <div class="promo">عروض نهاية الأسبوع</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>زيت المائدة النقي 5 لتر</h1>
+        <p class="sub">جودة عالية لكل العائلة &bull; متوفر في جميع المتاجر</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">89 DH</div>
+        <div class="s">عوض <span class="nowrap">105 DH</span></div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>العرض ساري حتى نفاذ الكمية</span>
+      <span class="ltr">marjane.ma</span>
+    </div>
+  </div>
+
+  <!-- 2: Carrefour.ma (MA) -->
+  <div class="ad-landscape l-carrefour" dir="ltr">
+    <div class="top">
+      <div class="logo">Carrefour</div>
+      <div class="badge">Promo Fraîcheur</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Pack Famille Fruits &amp; Lait</h1>
+        <p class="sub">Produits frais du Maroc &bull; Livraison express</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">49 DH</div>
+        <div class="s">Économisez <span class="nowrap">15 DH</span></div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Valable dans tous les hypermarchés</span>
+      <span>carrefour.ma</span>
+    </div>
+  </div>
+
+  <!-- 3: Cevital (DZ) -->
+  <div class="ad-landscape l-cevital">
+    <div class="top">
+      <div class="logo">سيفيتال Cevital</div>
+      <div class="tag">إنتاج جزائري</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>زيت إيليو النباتي 5 لتر</h1>
+        <p class="sub">صافي 100% وغني بفيتامين E لصحة عائلتك</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">650 DA</div>
+        <div class="s">السعر الموصى به</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>متوفر عبر كامل التراب الوطني</span>
+      <span class="ltr">cevital.com</span>
+    </div>
+  </div>
+
+  <!-- 4: Ooredoo (DZ) -->
+  <div class="ad-landscape l-ooredoo">
+    <div class="top">
+      <div class="logo ltr">Ooredoo</div>
+      <div class="pill">إنترنت 4G فائقة السرعة</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>عرض 50 جيغا + مكالمات غير محدودة</h1>
+        <p class="sub">تصفح واستمتع بأقوى تغطية في الجزائر</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">1 500 DA</div>
+        <div class="s">لمدة 30 يوماً</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>اشترك عبر <span class="ltr">*151#</span></span>
+      <span class="ltr">ooredoo.dz</span>
+    </div>
+  </div>
+
+  <!-- 5: Djezzy (DZ) -->
+  <div class="ad-landscape l-djezzy">
+    <div class="top">
+      <div class="logo ltr">DJEZZY</div>
+      <div class="net">أقوى شبكة 4G++</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>باقة هايلة للشباب</h1>
+        <p class="sub">إنترنت بلا حدود + يوتيوب وتيك توك مجاناً</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">1 000 DA</div>
+        <div class="s">شهرياً</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>للتفعيل اتصل بـ <span class="ltr">*720#</span></span>
+      <span class="ltr">djezzy.dz</span>
+    </div>
+  </div>
+
+  <!-- 6: Maroc Telecom (MA) -->
+  <div class="ad-landscape l-iam">
+    <div class="top">
+      <div class="logo">اتصالات المغرب</div>
+      <div class="tag">الألياف البصرية 200M</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>إنترنت الألياف البصرية للمنزل</h1>
+        <p class="sub">صبيب عالي وثابت لجميع أفراد الأسرة</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">399 DH</div>
+        <div class="s">في الشهر</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>تركيب سريع ومجاني</span>
+      <span class="ltr">iam.ma</span>
+    </div>
+  </div>
+
+  <!-- 7: Noon (UAE/KSA) -->
+  <div class="ad-landscape l-noon">
+    <div class="top">
+      <div class="logo ltr">noon</div>
+      <div class="tag">تخفيضات الإلكترونيات</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>شاشات ذكية 4K بأفضل سعر</h1>
+        <p class="sub">توصيل سريع خلال 24 ساعة والدفع عند الاستلام</p>
+      </div>
+      <div class="pbox">
+        <div class="s">ابتداءً من</div>
+        <div class="p nowrap">899 AED</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>ضمان سنتين على جميع الأجهزة</span>
+      <span class="ltr">noon.com</span>
+    </div>
+  </div>
+
+  <!-- 8: Mobilis (DZ) -->
+  <div class="ad-landscape l-mobilis">
+    <div class="top">
+      <div class="logo ltr">mobilis</div>
+      <div class="badge">راوتر منزلي 4G</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>جهاز 4G مع 100 جيغا هدية</h1>
+        <p class="sub">ربط لاسلكي يصل إلى 32 جهازاً في آن واحد</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">3 500 DA</div>
+        <div class="s">شامل الضريبة</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>معاً نصنع المستقبل</span>
+      <span class="ltr">mobilis.dz</span>
+    </div>
+  </div>
+
+  <!-- 9: Bricoma (MA FR/AR) -->
+  <div class="ad-landscape l-bricoma" dir="ltr">
+    <div class="top">
+      <div class="logo">BRICOMA</div>
+      <div class="tag">Spécial Outillage</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Perceuse Sans Fil 18V + Coffret</h1>
+        <p class="sub">2 Batteries Lithium &bull; Garantie 2 ans</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">349 DH</div>
+        <div class="s">Prix Choc</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Casablanca &bull; Rabat &bull; Tanger</span>
+      <span>bricoma.ma</span>
+    </div>
+  </div>
+
+  <!-- 10: Mechanic Said (DZ Gritty Local) -->
+  <div class="ad-landscape l-mech">
+    <div class="top">
+      <div class="name">ميكانيك السعيد</div>
+      <div class="loc">باب الزوار - الجزائر</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>فحص سكانير + تغيير زيت المحرك</h1>
+        <p class="sub">تشخيص إلكتروني لجميع السيارات &bull; إصلاح سريع</p>
+      </div>
+      <div class="pbox">
+        <div class="s">ابتداءً من</div>
+        <div class="p nowrap">2 500 DA</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>اتصل: <span class="nowrap">0550 42 18 90</span></span>
+      <span>مفتوح طوال الأسبوع</span>
+    </div>
+  </div>
+
+  <!-- 11: Pharmacy Al-Noor (JO Gritty Local) -->
+  <div class="ad-landscape l-pharm">
+    <div class="top">
+      <div class="name">صيدلية النور المناوبة</div>
+      <div class="open">مفتوح 24 ساعة</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>أدوية، مستحضرات وعناية يومية</h1>
+        <p class="sub">توصيل مجاني وسريع داخل عمّان خلال 30 دقيقة</p>
+      </div>
+      <div class="call">
+        <div class="s">للطلب والتوصيل</div>
+        <div class="n nowrap">079 512 8830</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>شارع المدينة المنورة &bull; عمّان</span>
+      <span>استشارة صيدلانية مجانية</span>
+    </div>
+  </div>
+
+  <!-- 12: Al-Amal Tyres (MA Gritty Local) -->
+  <div class="ad-landscape l-tyres">
+    <div class="top">
+      <div class="name">ورشة الأمل للإطارات</div>
+      <div class="loc">الدار البيضاء</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>تبديل وترصيص العجلات</h1>
+        <p class="sub">إطارات جديدة ومضمونة &bull; فحص المكابح مجاناً</p>
+      </div>
+      <div class="pbox">
+        <div class="s">ابتداءً من</div>
+        <div class="p nowrap">190 DH</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>الهاتف: <span class="nowrap">0661 34 77 12</span></span>
+      <span>حي مولاي رشيد</span>
+    </div>
+  </div>
+
+  <!-- 13: Naftal (DZ) -->
+  <div class="ad-landscape l-naftal">
+    <div class="top">
+      <div class="logo">نفطال NAFTAL</div>
+      <div class="tag">سيرغاز Sirghaz</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>حوّل سيارتك إلى غاز البترول المميع</h1>
+        <p class="sub">اقتصاد كبير في استهلاك الوقود وحماية للبيئة</p>
+      </div>
+      <div class="save">
+        <div class="big">60%</div>
+        <div class="sm">توفير في الوقود</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>تركيب معتمد في مراكز نفطال</span>
+      <span class="ltr">naftal.dz</span>
+    </div>
+  </div>
+
+  <!-- 14: Emirates (UAE) -->
+  <div class="ad-landscape l-emirates">
+    <div class="top">
+      <div class="logo">طيران الإمارات</div>
+      <div class="tag">سافر بتميز</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>دبي &bull; باريس &bull; لندن</h1>
+        <p class="sub">تذاكر ذهاب وعودة شاملة الضرائب والأمتعة</p>
+      </div>
+      <div class="pbox">
+        <div class="s">ابتداءً من</div>
+        <div class="p nowrap">1 950 AED</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>احجز الآن واستمتع بالضيافة الفاخرة</span>
+      <span class="ltr">emirates.com</span>
+    </div>
+  </div>
+
+  <!-- 15: ADNOC (UAE) -->
+  <div class="ad-landscape l-adnoc">
+    <div class="top">
+      <div class="logo">أدنوك للتوزيع</div>
+      <div class="pill">مكافآت أدنوك</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>اكسب نقاطاً مع كل تعبئة وقود</h1>
+        <p class="sub">استبدل نقاطك بقهوة واحة أدنوك وغسيل السيارة</p>
+      </div>
+      <div class="pts">
+        <div class="big">2X</div>
+        <div class="sm">نقاط مضاعفة</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>حمّل تطبيق أدنوك اليوم</span>
+      <span class="ltr">adnocdistribution.ae</span>
+    </div>
+  </div>
+
+  <!-- 16: Almarai (KSA) -->
+  <div class="ad-landscape l-almarai">
+    <div class="top">
+      <div class="logo">المراعي</div>
+      <div class="tag">طازج 100%</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>عصير المراعي الطازج 1.4 لتر</h1>
+        <p class="sub">برتقال، تفاح ومانجو بدون سكر مضاف</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">8 SAR</div>
+        <div class="s">عرض خاص</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>جودة تستحق الثقة</span>
+      <span class="ltr">almarai.com</span>
+    </div>
+  </div>
+
+  <!-- 17: Al-Yasmin Cafe (Local) -->
+  <div class="ad-landscape l-cafe">
+    <div class="top">
+      <div class="name">مقهى الياسمين</div>
+      <div class="tag">جلسات تراثية</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>قهوة عربية + كنافة نابلسية</h1>
+        <p class="sub">تحضير طازج يومياً في أجواء هادئة ومميزة</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">4 JOD</div>
+        <div class="s">وجبة الضيافة</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>وسط البلد &bull; شارع الرينبو</span>
+      <span>مفتوح حتى منتصف الليل</span>
+    </div>
+  </div>
+
+  <!-- 18: Hamoud Boualem (DZ) -->
+  <div class="ad-landscape l-hamoud">
+    <div class="top">
+      <div class="logo">حمود بوعلام</div>
+      <div class="since">منذ 1878</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>سيليكتو الأصلي 2 لتر</h1>
+        <p class="sub">المذاق الجزائري الأصيل في كل مناسبة عائلية</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">120 DA</div>
+        <div class="s">قارورة عائلية</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>انتعاش يدوم كل يوم</span>
+      <span class="ltr">hamoud-boualem.com</span>
+    </div>
+  </div>
+
+  <!-- 19: Zain Cash (JO) -->
+  <div class="ad-landscape l-zain">
+    <div class="top">
+      <div class="logo ltr">Zain Cash</div>
+      <div class="tag">محفظتك الرقمية</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>حوّل أموالك وادفع فواتيرك فوراً</h1>
+        <p class="sub">تحويلات محلية سريعة وآمنة من هاتفك</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">0 JOD</div>
+        <div class="s">رسوم التحويل</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>مرخص من البنك المركزي الأردني</span>
+      <span class="ltr">jo.zain.com</span>
+    </div>
+  </div>
+
+  <!-- 20: Attijariwafa Bank (MA) -->
+  <div class="ad-landscape l-attijari">
+    <div class="top">
+      <div class="logo">التجاري وفا بنك</div>
+      <div class="tag">قرض السكن</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>امتلك منزل أحلامك اليوم</h1>
+        <p class="sub">تمويل يصل إلى 100% مع دراسة ملف سريعة</p>
+      </div>
+      <div class="rate">
+        <div class="p">3.95%</div>
+        <div class="s">نسبة ثابتة</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>تفضل بزيارة أقرب وكالة</span>
+      <span class="ltr">attijariwafabank.com</span>
+    </div>
+  </div>
+
+  <!-- 21: Al-Nassime Real Estate (DZ) -->
+  <div class="ad-landscape l-estate">
+    <div class="top">
+      <div class="name">إقامة النسيم السكنية</div>
+      <div class="badge">تسليم فوري</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>شقق فاخرة F3 و F4 بعقد موثق</h1>
+        <p class="sub">موقف سيارات تحت الأرض &bull; قريبة من الترامواي</p>
+      </div>
+      <div class="pbox">
+        <div class="s">دفعة أولى من</div>
+        <div class="p nowrap">950 000 DA</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>هاتف: <span class="nowrap">023 84 19 50</span></span>
+      <span>درارية &bull; الجزائر العاصمة</span>
+    </div>
+  </div>
+
+  <!-- 22: Jerash Festival (JO Culture) -->
+  <div class="ad-landscape l-jerash">
+    <div class="top">
+      <div class="tag">مهرجان جرش للثقافة والفنون</div>
+      <div class="date">20–30 تموز</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>ليالي الطرب والموسيقى الأصيلة</h1>
+        <p class="sub">حفلات مسائية على المسرح الجنوبي الأثري</p>
+      </div>
+      <div class="tix">
+        <div class="s">التذاكر من</div>
+        <div class="p nowrap">10 JOD</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>مدينة جرش الأثرية &bull; الأردن</span>
+      <span>الدخول الساعة 8:00 مساءً</span>
+    </div>
+  </div>
+
+  <!-- 23: Marrakech Flea Market (MA Culture) -->
+  <div class="ad-landscape l-souk">
+    <div class="top">
+      <div class="name">سوق السبت العتيق</div>
+      <div class="free">الدخول مجاني</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>تحف، زرابي تقليدية وكتب نادرة</h1>
+        <p class="sub">أكثر من 80 عارضاً للحرف اليدوية والتراثية</p>
+      </div>
+      <div class="when">
+        <div class="b">كل سبت</div>
+        <div class="s">09:00 – 18:00</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>باب الخميس &bull; مراكش</span>
+      <span>شاي بالنعناع ترحيبي</span>
+    </div>
+  </div>
+
+  <!-- 24: Opera d'Alger (DZ Culture) -->
+  <div class="ad-landscape l-opera">
+    <div class="top">
+      <div class="name">أوبرا الجزائر بوعلام بسايح</div>
+      <div class="time">الجمعة 19:00</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>سهرة الموسيقى الأندلسية والمالوف</h1>
+        <p class="sub">بمشاركة الجوق الوطني للموسيقى الكلاسيكية</p>
+      </div>
+      <div class="tix">
+        <div class="s">سعر التذكرة</div>
+        <div class="p nowrap">1 000 DA</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>أولاد فايت &bull; الجزائر</span>
+      <span class="ltr">operaalger.dz</span>
+    </div>
+  </div>
+</div>
+
+<div id="portrait-grid">
+  <!-- P1: Panda (KSA) -->
+  <div class="ad-portrait p-panda">
+    <div class="logo">بنده Panda</div>
+    <div class="mid">
+      <h2>عروض نهاية الشهر</h2>
+      <div class="pbox">
+        <div class="sm">أرز بسمتي 10 كغ</div>
+        <div class="big nowrap">69 SAR</div>
+      </div>
+      <p class="desc">توفير يومي على كافة المواد الغذائية الطازجة.</p>
+    </div>
+    <div class="foot ltr">panda.com.sa</div>
+  </div>
+
+  <!-- P2: STC (KSA) -->
+  <div class="ad-portrait p-stc">
+    <div class="logo ltr">stc</div>
+    <div class="mid">
+      <h2>باقة مفوتر 5G بلا حدود</h2>
+      <div class="pbox">
+        <div class="sm">اشتراك شهري</div>
+        <div class="big nowrap">230 SAR</div>
+      </div>
+      <p class="desc">بيانات ومكالمات لا محدودة بأسرع شبكة 5G.</p>
+    </div>
+    <div class="foot ltr">stc.com.sa</div>
+  </div>
+
+  <!-- P3: Jarir Bookstore (KSA) -->
+  <div class="ad-portrait p-jarir">
+    <div class="logo">مكتبة جرير</div>
+    <div class="mid">
+      <h2>لابتوب للدراسة والعمل</h2>
+      <div class="pbox">
+        <div class="sm">ابتداءً من</div>
+        <div class="big nowrap">1 899 SAR</div>
+      </div>
+      <p class="desc">أقوى العروض على أجهزة الكمبيوتر والأجهزة اللوحية.</p>
+    </div>
+    <div class="foot ltr">jarir.com</div>
+  </div>
+
+  <!-- P4: Driving School (DZ Gritty Local) -->
+  <div class="ad-portrait p-ecole">
+    <div class="hdr">مدرسة النجاح للسياقة</div>
+    <div class="mid">
+      <h2>رخصة السياقة صنف ب</h2>
+      <div class="pbox">
+        <div class="sm">دورة كاملة</div>
+        <div class="big nowrap">18 000 DA</div>
+      </div>
+      <p class="desc">تكوين نظري وتطبيقي &bull; سيارات حديثة ومكيفة</p>
+    </div>
+    <div class="foot">
+      <div class="nowrap">0770 81 92 40</div>
+      <div>وهران &bull; وسط المدينة</div>
+    </div>
+  </div>
+
+  <!-- P5: ONCF Al Boraq (MA) -->
+  <div class="ad-portrait p-oncf">
+    <div class="logo">البراق ONCF</div>
+    <div class="mid">
+      <h2>طنجة – الدار البيضاء</h2>
+      <div class="pbox">
+        <div class="sm">تذكرة فائقة السرعة</div>
+        <div class="big nowrap">149 DH</div>
+      </div>
+      <p class="desc">سافر بسرعة 320 كم/س في راحة تامة خلال ساعتين.</p>
+    </div>
+    <div class="foot ltr">oncf.ma</div>
+  </div>
+
+  <!-- P6: Al-Sham Shawarma (KSA Local) -->
+  <div class="ad-portrait p-sham">
+    <div class="logo">مطعم الشام</div>
+    <div class="mid">
+      <h2>وجبة شاورما عربي دبل</h2>
+      <div class="pbox">
+        <div class="sm">مع بطاطا ومشروب</div>
+        <div class="big nowrap">18 SAR</div>
+      </div>
+      <p class="desc">مشويات على الفحم وتوصيل سريع لباب بيتك.</p>
+    </div>
+    <div class="foot">
+      <div>توصيل مجاني</div>
+      <div class="nowrap">050 482 1190</div>
+    </div>
+  </div>
+
+  <!-- P7: Emaar (UAE) -->
+  <div class="ad-portrait p-emaar">
+    <div class="logo">إعمار EMAAR</div>
+    <div class="mid">
+      <h2>شقق فاخرة بإطلالة بحرية</h2>
+      <div class="pbox">
+        <div class="sm">ابتداءً من</div>
+        <div class="big nowrap">1.4M AED</div>
+      </div>
+      <p class="desc">دبي هاربور &bull; خطة سداد مرنة بعد التسليم.</p>
+    </div>
+    <div class="foot ltr">emaar.com</div>
+  </div>
+
+  <!-- P8: Riyadh Season (KSA Culture) -->
+  <div class="ad-portrait p-riyadh">
+    <div class="logo">موسم الرياض</div>
+    <div class="mid">
+      <h2>بوليفارد وورلد</h2>
+      <div class="pbox">
+        <div class="sm">التذاكر من</div>
+        <div class="big nowrap">30 SAR</div>
+      </div>
+      <p class="desc">عروض عالمية حية وألعاب نارية يومياً.</p>
+    </div>
+    <div class="foot ltr">riyadhseason.com</div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,1148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>UK &amp; Ireland Street Posters (32-Ad Atlas)</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 2048px;
+    height: 2048px;
+    overflow: hidden;
+    background: #111;
+    font-family: 'Noto Sans', 'Liberation Sans', 'DejaVu Sans', sans-serif;
+  }
+  #landscape-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 512px);
+    grid-template-rows: repeat(6, 256px);
+    width: 2048px;
+    height: 1536px;
+  }
+  #portrait-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 256px);
+    grid-template-rows: 512px;
+    width: 2048px;
+    height: 512px;
+  }
+  .ad-landscape {
+    width: 512px;
+    height: 256px;
+    overflow: hidden;
+    position: relative;
+    padding: 14px 18px;
+  }
+  .ad-portrait {
+    width: 256px;
+    height: 512px;
+    overflow: hidden;
+    position: relative;
+    padding: 16px 14px;
+  }
+  .nowrap { white-space: nowrap; }
+  h1, h2, h3, p { margin: 0; line-height: 1.32; }
+  .ad-landscape *, .ad-portrait * { line-height: 1.32; }
+
+  /* L1: Tesco */
+  .l-tesco { background: #00539F; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-tesco .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-tesco .logo { background: #fff; color: #EE1C2E; font-weight: 900; font-size: 24px; letter-spacing: 1px; padding: 3px 12px; border-bottom: 4px solid #003A70; }
+  .l-tesco .badge { background: #FFD100; color: #003366; font-weight: 900; font-size: 13px; padding: 5px 10px; border-radius: 3px; text-transform: uppercase; }
+  .l-tesco .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-tesco h1 { font-size: 30px; line-height: 1.32; font-weight: 900; text-transform: uppercase; }
+  .l-tesco .sub { font-size: 14px; line-height: 1.32; color: #FFD100; font-weight: 700; margin-top: 4px; }
+  .l-tesco .burst { background: #FFD100; color: #003366; border: 4px solid #EE1C2E; padding: 8px 14px; text-align: center; flex-shrink: 0; }
+  .l-tesco .burst .now { font-size: 34px; font-weight: 900; line-height: 1.32; }
+  .l-tesco .burst .was { font-size: 12px; font-weight: 700; line-height: 1.32; }
+  .l-tesco .foot { font-size: 11px; color: #CBE2FF; display: flex; justify-content: space-between; }
+
+  /* L2: Sainsbury's */
+  .l-sainsburys { background: #FFF6EE; color: #2B1020; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #F06C00; }
+  .l-sainsburys .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-sainsburys .logo { font-size: 24px; font-weight: 900; color: #F06C00; letter-spacing: -0.5px; }
+  .l-sainsburys .nectar { background: #5B1F43; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 99px; }
+  .l-sainsburys .mid { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .l-sainsburys h1 { font-size: 26px; line-height: 1.32; font-weight: 900; color: #5B1F43; }
+  .l-sainsburys .desc { font-size: 14px; line-height: 1.32; margin-top: 4px; color: #4A303E; }
+  .l-sainsburys .price-circle { background: #5B1F43; color: #fff; border: 4px solid #F06C00; border-radius: 14px; padding: 10px 14px; text-align: center; flex-shrink: 0; }
+  .l-sainsburys .price-circle .big { font-size: 32px; font-weight: 900; color: #FFD200; line-height: 1.32; }
+  .l-sainsburys .price-circle .sm { font-size: 11px; line-height: 1.32; }
+  .l-sainsburys .foot { font-size: 11px; color: #6B5160; display: flex; justify-content: space-between; }
+
+  /* L3: Asda */
+  .l-asda { background: #68A51C; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-asda .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-asda .logo { font-size: 28px; font-weight: 900; letter-spacing: 2px; background: #fff; color: #3D6B09; padding: 2px 12px; border-radius: 4px; }
+  .l-asda .roll { background: #E31837; color: #fff; font-weight: 900; font-size: 15px; padding: 5px 12px; border-radius: 4px; text-transform: uppercase; }
+  .l-asda .mid { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  .l-asda h1 { font-size: 28px; line-height: 1.32; font-weight: 900; }
+  .l-asda .sub { font-size: 14px; line-height: 1.32; margin-top: 4px; color: #F5FFD9; font-weight: 600; }
+  .l-asda .tag { background: #FFE600; color: #1B3004; padding: 8px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-asda .tag .p { font-size: 34px; font-weight: 900; line-height: 1.32; }
+  .l-asda .tag .s { font-size: 12px; font-weight: 800; line-height: 1.32; }
+  .l-asda .foot { font-size: 11px; color: #E2F7C5; display: flex; justify-content: space-between; }
+
+  /* L4: EE */
+  .l-ee { background: #007B85; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-ee .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-ee .logo { width: 46px; height: 46px; border-radius: 50%; background: #FFE600; color: #007B85; font-weight: 900; font-size: 22px; display: flex; align-items: center; justify-content: center; }
+  .l-ee .pill { background: #004E55; color: #FFE600; font-size: 12px; font-weight: 800; padding: 5px 12px; border-radius: 99px; }
+  .l-ee .mid { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  .l-ee h1 { font-size: 27px; line-height: 1.32; font-weight: 900; }
+  .l-ee .sub { font-size: 14px; line-height: 1.32; color: #D1F7FA; margin-top: 4px; }
+  .l-ee .offer { background: #FFE600; color: #003E44; padding: 10px 14px; border-radius: 6px; text-align: right; flex-shrink: 0; }
+  .l-ee .offer .p { font-size: 28px; font-weight: 900; line-height: 1.32; }
+  .l-ee .offer .m { font-size: 12px; font-weight: 700; line-height: 1.32; }
+  .l-ee .foot { font-size: 12px; color: #FFE600; font-weight: 700; display: flex; justify-content: space-between; }
+
+  /* L5: Vodafone UK */
+  .l-vodafone { background: #E60000; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-vodafone .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-vodafone .brand { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 900; }
+  .l-vodafone .dot { width: 26px; height: 26px; border-radius: 50%; background: #fff; color: #E60000; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 900; }
+  .l-vodafone .tag { background: #111; color: #fff; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 3px; }
+  .l-vodafone .mid { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  .l-vodafone h1 { font-size: 28px; line-height: 1.32; font-weight: 900; }
+  .l-vodafone .sub { font-size: 14px; line-height: 1.32; color: #FFDADA; margin-top: 4px; }
+  .l-vodafone .box { background: #fff; color: #111; padding: 10px 14px; border-radius: 6px; text-align: center; flex-shrink: 0; }
+  .l-vodafone .box .p { font-size: 30px; font-weight: 900; color: #E60000; line-height: 1.32; }
+  .l-vodafone .box .m { font-size: 12px; font-weight: 700; line-height: 1.32; }
+  .l-vodafone .foot { font-size: 11px; color: #FFE5E5; display: flex; justify-content: space-between; }
+
+  /* L6: Eir (Ireland) */
+  .l-eir { background: #0C1E3C; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-left: 10px solid #FF5A00; }
+  .l-eir .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-eir .logo { font-size: 30px; font-weight: 900; color: #FF5A00; letter-spacing: -1px; }
+  .l-eir .ie-badge { background: #183462; color: #9BD0FF; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 4px; }
+  .l-eir .mid { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  .l-eir h1 { font-size: 26px; line-height: 1.32; font-weight: 900; }
+  .l-eir .sub { font-size: 14px; line-height: 1.32; color: #B8CBE8; margin-top: 4px; }
+  .l-eir .price { background: #FF5A00; color: #fff; padding: 10px 14px; border-radius: 6px; text-align: center; flex-shrink: 0; }
+  .l-eir .price .p { font-size: 28px; font-weight: 900; line-height: 1.32; }
+  .l-eir .price .m { font-size: 11px; font-weight: 700; line-height: 1.32; }
+  .l-eir .foot { font-size: 12px; color: #FF9A62; font-weight: 700; display: flex; justify-content: space-between; }
+
+  /* L7: B&Q */
+  .l-bq { background: #F36F21; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-bq .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-bq .logo { background: #fff; color: #F36F21; font-weight: 900; font-size: 26px; padding: 2px 12px; }
+  .l-bq .event { background: #1E1E1E; color: #FFE100; font-size: 12px; font-weight: 800; padding: 5px 10px; text-transform: uppercase; }
+  .l-bq .mid { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .l-bq h1 { font-size: 27px; line-height: 1.32; font-weight: 900; }
+  .l-bq .sub { font-size: 14px; line-height: 1.32; color: #FFF1E6; margin-top: 4px; }
+  .l-bq .pbox { background: #fff; color: #1E1E1E; padding: 8px 14px; text-align: center; border-bottom: 5px solid #1E1E1E; flex-shrink: 0; }
+  .l-bq .pbox .p { font-size: 32px; font-weight: 900; color: #F36F21; line-height: 1.32; }
+  .l-bq .pbox .s { font-size: 11px; font-weight: 700; line-height: 1.32; }
+  .l-bq .foot { font-size: 11px; color: #FFE5D4; display: flex; justify-content: space-between; }
+
+  /* L8: Halfords */
+  .l-halfords { background: #141414; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #FF6200; }
+  .l-halfords .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-halfords .logo { font-size: 24px; font-weight: 900; color: #FF6200; letter-spacing: 0.5px; text-transform: uppercase; }
+  .l-halfords .free { background: #FF6200; color: #111; font-weight: 900; font-size: 12px; padding: 4px 10px; border-radius: 3px; }
+  .l-halfords .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-halfords h1 { font-size: 26px; line-height: 1.32; font-weight: 900; }
+  .l-halfords .sub { font-size: 14px; line-height: 1.32; color: #CCCCCC; margin-top: 4px; }
+  .l-halfords .price { background: #262626; border: 2px solid #FF6200; padding: 8px 14px; text-align: center; border-radius: 6px; flex-shrink: 0; }
+  .l-halfords .price .from { font-size: 11px; color: #FF9D5C; font-weight: 700; line-height: 1.32; }
+  .l-halfords .price .p { font-size: 30px; font-weight: 900; color: #fff; line-height: 1.32; }
+  .l-halfords .foot { font-size: 11px; color: #999; display: flex; justify-content: space-between; }
+
+  /* L9: Boots */
+  .l-boots { background: #F4F8FF; color: #002664; display: flex; flex-direction: column; justify-content: space-between; border-left: 12px solid #003399; }
+  .l-boots .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-boots .logo { font-size: 28px; font-weight: 900; font-style: italic; color: #003399; }
+  .l-boots .adv { background: #E91E63; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 99px; }
+  .l-boots .mid { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  .l-boots h1 { font-size: 28px; line-height: 1.32; font-weight: 900; color: #003399; }
+  .l-boots .sub { font-size: 14px; line-height: 1.32; color: #3A527A; margin-top: 4px; }
+  .l-boots .deal { background: #003399; color: #fff; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-boots .deal .big { font-size: 26px; font-weight: 900; line-height: 1.32; color: #7CC6FF; }
+  .l-boots .deal .sm { font-size: 11px; font-weight: 700; line-height: 1.32; }
+  .l-boots .foot { font-size: 11px; color: #546B8F; display: flex; justify-content: space-between; }
+
+  /* L10: Mick's Tyres & MOT (Gritty Local) */
+  .l-micks { background: #FFE600; color: #111; display: flex; flex-direction: column; justify-content: space-between; border: 6px solid #111; padding: 10px 14px; }
+  .l-micks .top { display: flex; justify-content: space-between; align-items: center; background: #111; color: #FFE600; padding: 4px 10px; }
+  .l-micks .title { font-size: 20px; font-weight: 900; letter-spacing: 0.5px; }
+  .l-micks .loc { font-size: 12px; font-weight: 800; color: #fff; }
+  .l-micks .mid { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .l-micks h1 { font-size: 27px; line-height: 1.32; font-weight: 900; text-transform: uppercase; }
+  .l-micks .sub { font-size: 14px; line-height: 1.32; font-weight: 800; color: #B80000; margin-top: 4px; }
+  .l-micks .pbox { background: #D80000; color: #fff; padding: 8px 12px; text-align: center; flex-shrink: 0; }
+  .l-micks .pbox .l { font-size: 11px; font-weight: 800; line-height: 1.32; }
+  .l-micks .pbox .p { font-size: 28px; font-weight: 900; line-height: 1.32; }
+  .l-micks .foot { display: flex; justify-content: space-between; align-items: center; font-weight: 900; font-size: 15px; border-top: 3px solid #111; padding-top: 4px; }
+
+  /* L11: Redline Plumbing (Gritty Local) */
+  .l-plumbing { background: #F7F7F7; color: #162238; display: flex; flex-direction: column; justify-content: space-between; border: 5px solid #C8102E; padding: 12px 16px; }
+  .l-plumbing .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-plumbing .name { font-size: 21px; font-weight: 900; color: #C8102E; text-transform: uppercase; }
+  .l-plumbing .emerg { background: #C8102E; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 8px; }
+  .l-plumbing .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-plumbing h1 { font-size: 26px; line-height: 1.32; font-weight: 900; }
+  .l-plumbing .bullets { font-size: 13px; line-height: 1.32; font-weight: 700; color: #2D3F5E; margin-top: 4px; }
+  .l-plumbing .call { background: #162238; color: #FFD200; padding: 10px 14px; text-align: center; flex-shrink: 0; }
+  .l-plumbing .call .c1 { font-size: 11px; color: #fff; font-weight: 700; line-height: 1.32; }
+  .l-plumbing .call .c2 { font-size: 20px; font-weight: 900; line-height: 1.32; }
+  .l-plumbing .foot { font-size: 12px; font-weight: 700; color: #4A5B78; display: flex; justify-content: space-between; }
+
+  /* L12: Liam's NCT Pre-Check (Dublin Gritty Local) */
+  .l-nct { background: #0B4F28; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border: 4px solid #F4D03F; padding: 12px 16px; }
+  .l-nct .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-nct .name { font-size: 20px; font-weight: 900; color: #F4D03F; }
+  .l-nct .dub { background: #F4D03F; color: #0B4F28; font-size: 12px; font-weight: 900; padding: 3px 8px; }
+  .l-nct .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-nct h1 { font-size: 26px; line-height: 1.32; font-weight: 900; }
+  .l-nct .sub { font-size: 13px; line-height: 1.32; color: #D4F5DF; margin-top: 4px; }
+  .l-nct .pbox { background: #fff; color: #0B4F28; padding: 8px 14px; text-align: center; flex-shrink: 0; }
+  .l-nct .pbox .l { font-size: 11px; font-weight: 800; line-height: 1.32; }
+  .l-nct .pbox .p { font-size: 30px; font-weight: 900; line-height: 1.32; }
+  .l-nct .foot { font-size: 13px; font-weight: 800; color: #F4D03F; display: flex; justify-content: space-between; }
+
+  /* L13: BP */
+  .l-bp { background: #007F2D; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-bp .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-bp .brand { display: flex; align-items: center; gap: 10px; font-size: 28px; font-weight: 900; color: #FFCC00; }
+  .l-bp .pill { background: #FFCC00; color: #004D1B; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 99px; }
+  .l-bp .mid { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  .l-bp h1 { font-size: 27px; line-height: 1.32; font-weight: 900; }
+  .l-bp .sub { font-size: 14px; line-height: 1.32; color: #D1F7DC; margin-top: 4px; }
+  .l-bp .pts { background: #00571F; border: 2px solid #FFCC00; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-bp .pts .big { font-size: 26px; font-weight: 900; color: #FFCC00; line-height: 1.32; }
+  .l-bp .pts .sm { font-size: 11px; line-height: 1.32; }
+  .l-bp .foot { font-size: 11px; color: #C2F2D0; display: flex; justify-content: space-between; }
+
+  /* L14: National Rail */
+  .l-rail { background: #FFFFFF; color: #0D1B2A; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #D41C24; }
+  .l-rail .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-rail .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 900; color: #0D1B2A; }
+  .l-rail .save { background: #D41C24; color: #fff; font-size: 13px; font-weight: 900; padding: 4px 10px; border-radius: 3px; }
+  .l-rail .mid { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  .l-rail h1 { font-size: 27px; line-height: 1.32; font-weight: 900; }
+  .l-rail .sub { font-size: 14px; line-height: 1.32; color: #4A5A6E; margin-top: 4px; }
+  .l-rail .card { background: #0D1B2A; color: #fff; padding: 10px 14px; border-radius: 6px; text-align: center; flex-shrink: 0; }
+  .l-rail .card .p { font-size: 28px; font-weight: 900; color: #FFD100; line-height: 1.32; }
+  .l-rail .card .s { font-size: 11px; line-height: 1.32; }
+  .l-rail .foot { font-size: 11px; color: #5C6D82; display: flex; justify-content: space-between; }
+
+  /* L15: Ryanair */
+  .l-ryanair { background: #073590; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-ryanair .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-ryanair .logo { font-size: 24px; font-weight: 900; color: #F1C933; letter-spacing: 1px; }
+  .l-ryanair .sale { background: #F1C933; color: #073590; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 3px; text-transform: uppercase; }
+  .l-ryanair .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-ryanair h1 { font-size: 28px; line-height: 1.32; font-weight: 900; }
+  .l-ryanair .routes { font-size: 14px; line-height: 1.32; color: #B8D0FF; margin-top: 4px; font-weight: 600; }
+  .l-ryanair .fare { background: #F1C933; color: #073590; padding: 8px 14px; border-radius: 6px; text-align: center; flex-shrink: 0; }
+  .l-ryanair .fare .from { font-size: 11px; font-weight: 800; line-height: 1.32; }
+  .l-ryanair .fare .p { font-size: 32px; font-weight: 900; line-height: 1.32; }
+  .l-ryanair .foot { font-size: 11px; color: #9BB8F2; display: flex; justify-content: space-between; }
+
+  /* L16: Greggs */
+  .l-greggs { background: #005596; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #FDB913; }
+  .l-greggs .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-greggs .logo { background: #FDB913; color: #003B6B; font-weight: 900; font-size: 24px; padding: 3px 14px; letter-spacing: 1px; }
+  .l-greggs .time { font-size: 12px; font-weight: 800; color: #FDB913; text-transform: uppercase; }
+  .l-greggs .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-greggs h1 { font-size: 27px; line-height: 1.32; font-weight: 900; }
+  .l-greggs .sub { font-size: 14px; line-height: 1.32; color: #D4ECFF; margin-top: 4px; }
+  .l-greggs .pbox { background: #FDB913; color: #003B6B; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-greggs .pbox .p { font-size: 34px; font-weight: 900; line-height: 1.32; }
+  .l-greggs .pbox .s { font-size: 11px; font-weight: 800; line-height: 1.32; }
+  .l-greggs .foot { font-size: 11px; color: #B8DEFF; display: flex; justify-content: space-between; }
+
+  /* L17: Costa Coffee */
+  .l-costa { background: #6E0F27; color: #FFF8F2; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-costa .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-costa .logo { font-size: 23px; font-weight: 900; letter-spacing: 2px; border: 2px solid #FFF8F2; padding: 2px 10px; }
+  .l-costa .badge { background: #F2B705; color: #3D0715; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 99px; }
+  .l-costa .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-costa h1 { font-size: 26px; line-height: 1.32; font-weight: 900; }
+  .l-costa .sub { font-size: 14px; line-height: 1.32; color: #F5CFD8; margin-top: 4px; }
+  .l-costa .right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .l-costa .pbox { background: #FFF8F2; color: #6E0F27; padding: 8px 12px; border-radius: 8px; text-align: center; }
+  .l-costa .pbox .p { font-size: 30px; font-weight: 900; line-height: 1.32; }
+  .l-costa .pbox .s { font-size: 11px; font-weight: 700; line-height: 1.32; }
+  .l-costa .foot { font-size: 11px; color: #E5B2BE; display: flex; justify-content: space-between; }
+
+  /* L18: Supermac's (Ireland) */
+  .l-supermacs { background: #D91E2A; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-top: 8px solid #FFD100; }
+  .l-supermacs .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-supermacs .logo { font-size: 24px; font-weight: 900; color: #FFD100; font-style: italic; }
+  .l-supermacs .ie { background: #fff; color: #D91E2A; font-size: 12px; font-weight: 900; padding: 3px 10px; border-radius: 3px; }
+  .l-supermacs .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-supermacs h1 { font-size: 27px; line-height: 1.32; font-weight: 900; }
+  .l-supermacs .sub { font-size: 14px; line-height: 1.32; color: #FFE1E3; margin-top: 4px; }
+  .l-supermacs .pbox { background: #FFD100; color: #9E0E17; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  .l-supermacs .pbox .p { font-size: 32px; font-weight: 900; line-height: 1.32; }
+  .l-supermacs .pbox .s { font-size: 11px; font-weight: 800; line-height: 1.32; }
+  .l-supermacs .foot { font-size: 11px; color: #FFD1D4; display: flex; justify-content: space-between; }
+
+  /* L19: Barclays */
+  .l-barclays { background: #00395D; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-right: 12px solid #00AEEF; }
+  .l-barclays .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-barclays .logo { font-size: 22px; font-weight: 900; color: #00AEEF; letter-spacing: 2px; }
+  .l-barclays .tag { font-size: 12px; font-weight: 700; color: #8CE0FF; }
+  .l-barclays .mid { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  .l-barclays h1 { font-size: 26px; line-height: 1.32; font-weight: 900; }
+  .l-barclays .sub { font-size: 14px; line-height: 1.32; color: #B8DFEF; margin-top: 4px; }
+  .l-barclays .bonus { background: #00AEEF; color: #00233A; padding: 10px 14px; border-radius: 6px; text-align: center; flex-shrink: 0; }
+  .l-barclays .bonus .p { font-size: 32px; font-weight: 900; line-height: 1.32; }
+  .l-barclays .bonus .s { font-size: 11px; font-weight: 800; line-height: 1.32; }
+  .l-barclays .foot { font-size: 11px; color: #8FBAD1; display: flex; justify-content: space-between; }
+
+  /* L20: Bet365 */
+  .l-bet365 { background: #027B5B; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .l-bet365 .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-bet365 .logo { font-size: 26px; font-weight: 900; }
+  .l-bet365 .logo span { color: #FFDF1B; }
+  .l-bet365 .age { background: #111; color: #fff; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 3px; }
+  .l-bet365 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-bet365 h1 { font-size: 26px; line-height: 1.32; font-weight: 900; }
+  .l-bet365 .sub { font-size: 13px; line-height: 1.32; color: #C9F5E8; margin-top: 4px; }
+  .l-bet365 .offer { background: #FFDF1B; color: #013D2D; padding: 10px 14px; border-radius: 6px; text-align: center; flex-shrink: 0; }
+  .l-bet365 .offer .p { font-size: 28px; font-weight: 900; line-height: 1.32; }
+  .l-bet365 .offer .s { font-size: 11px; font-weight: 800; line-height: 1.32; }
+  .l-bet365 .foot { font-size: 10px; color: #B4EBDC; display: flex; justify-content: space-between; }
+
+  /* L21: Bank of Ireland */
+  .l-boi { background: #F5F7FA; color: #003A6B; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #004B87; }
+  .l-boi .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-boi .logo { font-size: 21px; font-weight: 900; color: #004B87; }
+  .l-boi .tag { background: #004B87; color: #fff; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 3px; }
+  .l-boi .mid { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  .l-boi h1 { font-size: 25px; line-height: 1.32; font-weight: 900; }
+  .l-boi .sub { font-size: 14px; line-height: 1.32; color: #3D5670; margin-top: 4px; }
+  .l-boi .rate { background: #004B87; color: #fff; padding: 10px 14px; border-radius: 6px; text-align: center; flex-shrink: 0; }
+  .l-boi .rate .p { font-size: 30px; font-weight: 900; color: #6BE0FF; line-height: 1.32; }
+  .l-boi .rate .s { font-size: 11px; line-height: 1.32; }
+  .l-boi .foot { font-size: 11px; color: #526A82; display: flex; justify-content: space-between; }
+
+  /* L22: BFI Southbank (Culture) */
+  .l-bfi { background: #EAE4DA; color: #1C1B1A; display: flex; flex-direction: column; justify-content: space-between; border-left: 10px solid #A61C24; }
+  .l-bfi .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-bfi .logo { font-size: 20px; font-weight: 900; letter-spacing: 2px; color: #A61C24; }
+  .l-bfi .dates { font-size: 13px; font-weight: 800; color: #1C1B1A; }
+  .l-bfi .mid { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  .l-bfi h1 { font-size: 28px; line-height: 1.32; font-weight: 900; letter-spacing: -0.5px; }
+  .l-bfi .sub { font-size: 14px; line-height: 1.32; color: #4B4640; margin-top: 4px; }
+  .l-bfi .tix { background: #1C1B1A; color: #EAE4DA; padding: 10px 14px; text-align: center; flex-shrink: 0; }
+  .l-bfi .tix .p { font-size: 26px; font-weight: 900; line-height: 1.32; color: #F5C26B; }
+  .l-bfi .tix .s { font-size: 11px; line-height: 1.32; }
+  .l-bfi .foot { font-size: 11px; color: #5C554E; display: flex; justify-content: space-between; }
+
+  /* L23: The Crown & Anchor (Local Pub Gig) */
+  .l-pub { background: #2D181B; color: #F6ECD9; display: flex; flex-direction: column; justify-content: space-between; border: 3px dashed #C78D4E; }
+  .l-pub .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-pub .venue { font-size: 19px; font-weight: 900; color: #F2B45C; text-transform: uppercase; letter-spacing: 1px; }
+  .l-pub .day { background: #C78D4E; color: #2D181B; font-size: 12px; font-weight: 900; padding: 3px 8px; }
+  .l-pub .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .l-pub h1 { font-size: 27px; line-height: 1.32; font-weight: 900; }
+  .l-pub .sub { font-size: 14px; line-height: 1.32; color: #DFC8AC; margin-top: 4px; }
+  .l-pub .entry { border: 2px solid #F2B45C; padding: 8px 14px; text-align: center; flex-shrink: 0; }
+  .l-pub .entry .p { font-size: 28px; font-weight: 900; color: #F2B45C; line-height: 1.32; }
+  .l-pub .entry .s { font-size: 11px; line-height: 1.32; }
+  .l-pub .foot { font-size: 12px; color: #C7A885; display: flex; justify-content: space-between; }
+
+  /* L24: Dublin Flea & Vinyl Market */
+  .l-flea { background: #1F4E5F; color: #F7F3E3; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #E09F3E; }
+  .l-flea .top { display: flex; justify-content: space-between; align-items: center; }
+  .l-flea .tag { font-size: 13px; font-weight: 900; color: #E09F3E; letter-spacing: 1px; text-transform: uppercase; }
+  .l-flea .free { background: #E09F3E; color: #1F4E5F; font-size: 12px; font-weight: 900; padding: 3px 10px; border-radius: 3px; }
+  .l-flea .mid { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  .l-flea h1 { font-size: 28px; line-height: 1.32; font-weight: 900; }
+  .l-flea .sub { font-size: 14px; line-height: 1.32; color: #CBE2E8; margin-top: 4px; }
+  .l-flea .when { background: #143642; border: 2px solid #E09F3E; padding: 8px 14px; text-align: center; flex-shrink: 0; }
+  .l-flea .when .b { font-size: 18px; font-weight: 900; color: #E09F3E; line-height: 1.32; }
+  .l-flea .when .s { font-size: 12px; line-height: 1.32; }
+  .l-flea .foot { font-size: 11px; color: #B4D2DB; display: flex; justify-content: space-between; }
+
+  /* P1: Dunnes Stores (Portrait 256x512) */
+  .p-dunnes { background: #1A1A1A; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #C59B27; }
+  .p-dunnes .logo { font-size: 22px; font-weight: 900; letter-spacing: 2px; color: #E8C55A; text-align: center; border-bottom: 1px solid #444; padding-bottom: 10px; }
+  .p-dunnes .mid { text-align: center; }
+  .p-dunnes h2 { font-size: 24px; line-height: 1.32; font-weight: 900; margin-bottom: 12px; }
+  .p-dunnes .voucher { background: #C59B27; color: #111; padding: 14px 10px; border-radius: 6px; margin: 12px 0; }
+  .p-dunnes .voucher .big { font-size: 36px; font-weight: 900; line-height: 1.32; }
+  .p-dunnes .voucher .sm { font-size: 14px; font-weight: 800; line-height: 1.32; margin-top: 4px; }
+  .p-dunnes .desc { font-size: 13px; line-height: 1.3; color: #CCC; }
+  .p-dunnes .foot { font-size: 11px; color: #AAA; text-align: center; line-height: 1.3; }
+
+  /* P2: Octopus Energy (Portrait) */
+  .p-octopus { background: #38006B; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .p-octopus .logo { font-size: 20px; font-weight: 900; color: #FF3898; text-align: center; }
+  .p-octopus .mid { text-align: center; }
+  .p-octopus h2 { font-size: 25px; line-height: 1.32; font-weight: 900; margin-top: 10px; }
+  .p-octopus .save { background: #FF3898; color: #fff; padding: 12px 10px; border-radius: 10px; margin: 14px 0; }
+  .p-octopus .save .sm { font-size: 12px; font-weight: 700; line-height: 1.32; }
+  .p-octopus .save .big { font-size: 32px; font-weight: 900; line-height: 1.32; }
+  .p-octopus .desc { font-size: 13px; line-height: 1.3; color: #E2C7FF; }
+  .p-octopus .foot { font-size: 12px; font-weight: 700; color: #FF8AC2; text-align: center; }
+
+  /* P3: Currys (Portrait) */
+  .p-currys { background: #4C12A1; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .p-currys .logo { font-size: 26px; font-weight: 900; color: #00E5FF; text-align: center; }
+  .p-currys .mid { text-align: center; }
+  .p-currys h2 { font-size: 24px; line-height: 1.32; font-weight: 900; margin: 10px 0; }
+  .p-currys .pbox { background: #fff; color: #111; padding: 12px 10px; border-radius: 8px; margin: 10px 0; }
+  .p-currys .pbox .sm { font-size: 12px; font-weight: 700; color: #4C12A1; line-height: 1.32; }
+  .p-currys .pbox .big { font-size: 36px; font-weight: 900; color: #4C12A1; line-height: 1.32; }
+  .p-currys .desc { font-size: 13px; line-height: 1.3; color: #D9C4FF; }
+  .p-currys .foot { font-size: 12px; font-weight: 700; color: #00E5FF; text-align: center; }
+
+  /* P4: Ace Driving School (Portrait Gritty Local) */
+  .p-driving { background: #FFF200; color: #111; display: flex; flex-direction: column; justify-content: space-between; border: 6px solid #D80000; padding: 12px 10px; }
+  .p-driving .hdr { background: #D80000; color: #fff; text-align: center; font-size: 18px; font-weight: 900; padding: 6px 4px; }
+  .p-driving .mid { text-align: center; }
+  .p-driving h2 { font-size: 24px; line-height: 1.32; font-weight: 900; margin: 10px 0; }
+  .p-driving .offer { background: #111; color: #FFF200; padding: 10px 8px; margin: 10px 0; }
+  .p-driving .offer .sm { font-size: 12px; font-weight: 700; line-height: 1.32; }
+  .p-driving .offer .big { font-size: 34px; font-weight: 900; line-height: 1.32; }
+  .p-driving .bullets { font-size: 13px; font-weight: 800; line-height: 1.3; }
+  .p-driving .foot { background: #D80000; color: #fff; padding: 8px 4px; text-align: center; font-size: 15px; font-weight: 900; line-height: 1.32; }
+
+  /* P5: Arnold Clark (Portrait) */
+  .p-arnold { background: #1B1D21; color: #fff; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 10px solid #FFD100; }
+  .p-arnold .logo { background: #FFD100; color: #111; font-size: 20px; font-weight: 900; text-align: center; padding: 6px; }
+  .p-arnold .mid { text-align: center; }
+  .p-arnold h2 { font-size: 24px; line-height: 1.32; font-weight: 900; margin: 10px 0; }
+  .p-arnold .pbox { background: #2D3138; border: 2px solid #FFD100; padding: 12px 10px; border-radius: 6px; margin: 10px 0; }
+  .p-arnold .pbox .sm { font-size: 12px; color: #FFD100; font-weight: 700; line-height: 1.32; }
+  .p-arnold .pbox .big { font-size: 30px; font-weight: 900; line-height: 1.32; }
+  .p-arnold .desc { font-size: 13px; line-height: 1.3; color: #C5CBD3; }
+  .p-arnold .foot { font-size: 11px; color: #9BA3AE; text-align: center; line-height: 1.3; }
+
+  /* P6: Guinness (Portrait) */
+  .p-guinness { background: #0E0E0E; color: #F5EEDB; display: flex; flex-direction: column; justify-content: space-between; border: 2px solid #C99700; }
+  .p-guinness .logo { font-size: 24px; font-weight: 900; letter-spacing: 3px; color: #C99700; text-align: center; }
+  .p-guinness .mid { text-align: center; }
+  .p-guinness h2 { font-size: 26px; line-height: 1.32; font-weight: 900; margin: 12px 0; }
+  .p-guinness .zero { border: 2px solid #C99700; color: #C99700; padding: 8px 10px; font-size: 15px; font-weight: 900; display: inline-block; margin-top: 8px; }
+  .p-guinness .foot { font-size: 11px; color: #B5A98A; text-align: center; line-height: 1.3; }
+
+  /* P7: Foxtons (Portrait) */
+  .p-foxtons { background: #006747; color: #fff; display: flex; flex-direction: column; justify-content: space-between; }
+  .p-foxtons .logo { font-size: 28px; font-weight: 900; letter-spacing: 2px; color: #E2C044; text-align: center; border-bottom: 2px solid #E2C044; padding-bottom: 8px; }
+  .p-foxtons .mid { text-align: center; }
+  .p-foxtons h2 { font-size: 24px; line-height: 1.32; font-weight: 900; margin-bottom: 10px; }
+  .p-foxtons .box { background: #fff; color: #006747; padding: 12px 10px; margin: 12px 0; }
+  .p-foxtons .box .big { font-size: 32px; font-weight: 900; line-height: 1.32; }
+  .p-foxtons .box .sm { font-size: 12px; font-weight: 800; line-height: 1.32; }
+  .p-foxtons .desc { font-size: 13px; line-height: 1.3; color: #D4F0E5; }
+  .p-foxtons .foot { font-size: 12px; font-weight: 700; color: #E2C044; text-align: center; line-height: 1.3; }
+
+  /* P8: Royal Albert Hall (Portrait Culture) */
+  .p-rah { background: #7A1228; color: #FAF3E3; display: flex; flex-direction: column; justify-content: space-between; border: 4px double #E5C16C; }
+  .p-rah .venue { font-size: 14px; font-weight: 800; letter-spacing: 2px; color: #E5C16C; text-align: center; text-transform: uppercase; }
+  .p-rah .mid { text-align: center; }
+  .p-rah h2 { font-size: 27px; line-height: 1.32; font-weight: 900; margin: 8px 0; }
+  .p-rah .date { font-size: 15px; font-weight: 800; color: #E5C16C; margin: 8px 0; }
+  .p-rah .tix { background: #FAF3E3; color: #7A1228; padding: 10px 8px; margin: 10px 0; }
+  .p-rah .tix .sm { font-size: 11px; font-weight: 800; line-height: 1.32; }
+  .p-rah .tix .big { font-size: 28px; font-weight: 900; line-height: 1.32; }
+  .p-rah .foot { font-size: 11px; color: #EADBC0; text-align: center; line-height: 1.3; }
+</style>
+</head>
+<body>
+<div id="landscape-grid">
+  <!-- 1: Tesco -->
+  <div class="ad-landscape l-tesco">
+    <div class="top">
+      <div class="logo">TESCO</div>
+      <div class="badge">Clubcard Prices</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>The Classic Meal Deal</h1>
+        <p class="sub">Main + Snack + Drink &bull; Over 10M combinations</p>
+      </div>
+      <div class="burst">
+        <div class="now nowrap">£3.60</div>
+        <div class="was">Regular <span class="nowrap">£4.00</span></div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Clubcard required. Selected stores.</span>
+      <span>tesco.com</span>
+    </div>
+  </div>
+
+  <!-- 2: Sainsbury's -->
+  <div class="ad-landscape l-sainsburys">
+    <div class="top">
+      <div class="logo">Sainsbury's</div>
+      <div class="nectar">Nectar Prices</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Taste the Difference</h1>
+        <p class="desc">West Country Vintage Cheddar 320g &amp; Sourdough</p>
+      </div>
+      <div class="price-circle">
+        <div class="big nowrap">£2.75</div>
+        <div class="sm">Without Nectar <span class="nowrap">£3.65</span></div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Subject to availability.</span>
+      <span>sainsburys.co.uk</span>
+    </div>
+  </div>
+
+  <!-- 3: Asda -->
+  <div class="ad-landscape l-asda">
+    <div class="top">
+      <div class="logo">ASDA</div>
+      <div class="roll">Rollback</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>British Roast Chicken</h1>
+        <p class="sub">Extra Large Whole Bird 1.9kg &bull; Fresh Daily</p>
+      </div>
+      <div class="tag">
+        <div class="p nowrap">£4.50</div>
+        <div class="s">Save <span class="nowrap">£1.50</span></div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>In-store &amp; online while stocks last.</span>
+      <span>asda.com</span>
+    </div>
+  </div>
+
+  <!-- 4: EE -->
+  <div class="ad-landscape l-ee">
+    <div class="top">
+      <div class="logo">EE</div>
+      <div class="pill">UK's No.1 5G Network</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Full Fibre 900 Mbps</h1>
+        <p class="sub">Wi-Fi 7 Smart Hub &bull; Zero setup fee</p>
+      </div>
+      <div class="offer">
+        <div class="p nowrap">£29.99</div>
+        <div class="m">per month / 24m</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Call <span class="nowrap">0800 079 8586</span></span>
+      <span>ee.co.uk/broadband</span>
+    </div>
+  </div>
+
+  <!-- 5: Vodafone UK -->
+  <div class="ad-landscape l-vodafone">
+    <div class="top">
+      <div class="brand"><span class="dot">&rdquo;</span> vodafone</div>
+      <div class="tag">Pro II Broadband</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Unbreakable Wi-Fi</h1>
+        <p class="sub">Automatic 4G/5G backup &bull; Superfast Fibre</p>
+      </div>
+      <div class="box">
+        <div class="p nowrap">£28</div>
+        <div class="m">a month</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>24-month plan. CPI+3.9% annual rise.</span>
+      <span>vodafone.co.uk</span>
+    </div>
+  </div>
+
+  <!-- 6: Eir (Ireland) -->
+  <div class="ad-landscape l-eir">
+    <div class="top">
+      <div class="logo">eir</div>
+      <div class="ie-badge">Ireland's 5G &amp; Fibre</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>1Gb Fibre + Unlimited 5G</h1>
+        <p class="sub">Bundle mobile &amp; home broadband across Ireland</p>
+      </div>
+      <div class="price">
+        <div class="p nowrap">€34.99</div>
+        <div class="m">per month for 12m</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Freephone <span class="nowrap">1800 245 400</span></span>
+      <span>eir.ie</span>
+    </div>
+  </div>
+
+  <!-- 7: B&Q -->
+  <div class="ad-landscape l-bq">
+    <div class="top">
+      <div class="logo">B&amp;Q</div>
+      <div class="event">Spring Paint Event</div>
+    </div>
+    <div class="mid">
+      <svg width="56" height="56" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect x="10" y="10" width="38" height="18" rx="4" fill="#FFF"/>
+        <path d="M48 19H54V32H30V40" stroke="#1E1E1E" stroke-width="5" stroke-linecap="round"/>
+        <rect x="25" y="40" width="10" height="18" rx="3" fill="#1E1E1E"/>
+      </svg>
+      <div>
+        <h1>Dulux 5L Matt Emulsion</h1>
+        <p class="sub">Pure Brilliant White &amp; 40+ shades</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">£22.00</div>
+        <div class="s">Was <span class="nowrap">£28.00</span></div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Click &amp; Collect in 1 hour.</span>
+      <span>diy.com</span>
+    </div>
+  </div>
+
+  <!-- 8: Halfords -->
+  <div class="ad-landscape l-halfords">
+    <div class="top">
+      <div class="logo">halfords</div>
+      <div class="free">Free 5-Point Car Check</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Nextbase Dash Cam + Fit</h1>
+        <p class="sub">Fitted by our experts in-store today</p>
+      </div>
+      <div class="price">
+        <div class="from">FROM</div>
+        <div class="p nowrap">£79.00</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Over 400 garages &amp; stores nationwide.</span>
+      <span>halfords.com</span>
+    </div>
+  </div>
+
+  <!-- 9: Boots -->
+  <div class="ad-landscape l-boots">
+    <div class="top">
+      <div class="logo">Boots</div>
+      <div class="adv">Advantage Card</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Vitamins &amp; Sun Care</h1>
+        <p class="sub">Mix &amp; match across 200+ No7 &amp; Soltan lines</p>
+      </div>
+      <div class="deal">
+        <div class="big">3 FOR 2</div>
+        <div class="sm">Cheapest item free</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Order before 8pm for next-day collection.</span>
+      <span>boots.com</span>
+    </div>
+  </div>
+
+  <!-- 10: Mick's Tyres & MOT -->
+  <div class="ad-landscape l-micks">
+    <div class="top">
+      <div class="title">MICK'S TYRES &amp; MOT</div>
+      <div class="loc">MANCHESTER M4</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Class 4 MOT While U Wait</h1>
+        <p class="sub">New &amp; Part-Worn Tyres from <span class="nowrap">£29.95</span></p>
+      </div>
+      <div class="pbox">
+        <div class="l">MOT TEST</div>
+        <div class="p nowrap">£39.95</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>TEL: <span class="nowrap">0161 834 9921</span></span>
+      <span>Unit 4, Oldham Rd</span>
+    </div>
+  </div>
+
+  <!-- 11: Redline Plumbing -->
+  <div class="ad-landscape l-plumbing">
+    <div class="top">
+      <div class="name">Redline Plumbing &amp; Heating</div>
+      <div class="emerg">24/7 EMERGENCY</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Boiler Breakdown?</h1>
+        <p class="bullets">No Call-Out Fee &bull; Gas Safe Reg &bull; 1hr Response</p>
+      </div>
+      <div class="call">
+        <div class="c1">FREEPHONE / LONDON</div>
+        <div class="c2 nowrap">020 7946 0812</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>All London Boroughs Covered</span>
+      <span>redlineplumbing.co.uk</span>
+    </div>
+  </div>
+
+  <!-- 12: Liam's NCT Pre-Check (Dublin) -->
+  <div class="ad-landscape l-nct">
+    <div class="top">
+      <div class="name">LIAM'S NCT &amp; EXHAUSTS</div>
+      <div class="dub">DUBLIN 12</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>NCT Fail? Same-Day Fix!</h1>
+        <p class="sub">Brakes, Headlight Alignment &amp; Emissions</p>
+      </div>
+      <div class="pbox">
+        <div class="l">FULL CHECK</div>
+        <div class="p nowrap">€35</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>CALL <span class="nowrap">01 452 8819</span></span>
+      <span>Naas Rd, Inchicore</span>
+    </div>
+  </div>
+
+  <!-- 13: BP -->
+  <div class="ad-landscape l-bp">
+    <div class="top">
+      <div class="brand">
+        <svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true">
+          <circle cx="20" cy="20" r="18" fill="#FFCC00"/>
+          <circle cx="20" cy="20" r="11" fill="#78BE20"/>
+          <circle cx="20" cy="20" r="5" fill="#FFF"/>
+        </svg>
+        bp
+      </div>
+      <div class="pill">BPme Rewards</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Double Points on Ultimate</h1>
+        <p class="sub">Plus Wild Bean Café Barista Coffee &amp; Pastry</p>
+      </div>
+      <div class="pts">
+        <div class="big">2X PTS</div>
+        <div class="sm">Scan BPme App</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Participating UK forecourts.</span>
+      <span>bp.com/en_gb</span>
+    </div>
+  </div>
+
+  <!-- 14: National Rail -->
+  <div class="ad-landscape l-rail">
+    <div class="top">
+      <div class="brand">
+        <svg width="36" height="22" viewBox="0 0 48 28" fill="none" aria-hidden="true">
+          <path d="M2 8H46M2 20H46M14 2L30 8L18 20L34 26" stroke="#D41C24" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        National Rail
+      </div>
+      <div class="save">SAVE 1/3 ON FARES</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Two Together Railcard</h1>
+        <p class="sub">Save 1/3 on Standard &amp; First Class off-peak travel</p>
+      </div>
+      <div class="card">
+        <div class="p nowrap">£30</div>
+        <div class="s">for 1 year</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Valid after 9:30am Mon–Fri &amp; all weekend.</span>
+      <span>nationalrail.co.uk</span>
+    </div>
+  </div>
+
+  <!-- 15: Ryanair -->
+  <div class="ad-landscape l-ryanair">
+    <div class="top">
+      <div class="logo">RYANAIR</div>
+      <div class="sale">Flash Seat Sale</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Fly Europe This Autumn</h1>
+        <p class="routes">Dublin &bull; Malaga &bull; Faro &bull; Milan</p>
+      </div>
+      <div class="fare">
+        <div class="from">FARES FROM</div>
+        <div class="p nowrap">£19.99</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Book by midnight Sunday. T&amp;Cs apply.</span>
+      <span>ryanair.com</span>
+    </div>
+  </div>
+
+  <!-- 16: Greggs -->
+  <div class="ad-landscape l-greggs">
+    <div class="top">
+      <div class="logo">GREGGS</div>
+      <div class="time">Served Until 11am</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Bacon Roll + Regular Coffee</h1>
+        <p class="sub">Freshly baked rolls &amp; Fairtrade Flat White or Tea</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">£2.85</div>
+        <div class="s">Breakfast Deal</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Earn rewards in the Greggs App.</span>
+      <span>greggs.co.uk</span>
+    </div>
+  </div>
+
+  <!-- 17: Costa Coffee -->
+  <div class="ad-landscape l-costa">
+    <div class="top">
+      <div class="logo">COSTA</div>
+      <div class="badge">Morning Combo</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Flat White &amp; Croissant</h1>
+        <p class="sub">Handcrafted Signature Roast &amp; all-butter pastry</p>
+      </div>
+      <div class="right">
+        <svg width="42" height="46" viewBox="0 0 42 46" fill="none" aria-hidden="true">
+          <path d="M7 14H35L31 42H11L7 14Z" fill="#FFF8F2"/>
+          <rect x="5" y="9" width="32" height="5" rx="2" fill="#F2B705"/>
+          <circle cx="21" cy="27" r="5" fill="#6E0F27"/>
+        </svg>
+        <div class="pbox">
+          <div class="p nowrap">£4.95</div>
+          <div class="s">Until 11:30am</div>
+        </div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Free syrup shot with Costa Club.</span>
+      <span>costa.co.uk</span>
+    </div>
+  </div>
+
+  <!-- 18: Supermac's (Ireland) -->
+  <div class="ad-landscape l-supermacs">
+    <div class="top">
+      <div class="logo">Supermac's</div>
+      <div class="ie">100% Irish Beef</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Fresh 5oz Beef Burger Meal</h1>
+        <p class="sub">Served with hand-cut chips &amp; regular drink</p>
+      </div>
+      <div class="pbox">
+        <div class="p nowrap">€9.50</div>
+        <div class="s">Full Meal</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Over 100 restaurants across Ireland.</span>
+      <span>supermacs.ie</span>
+    </div>
+  </div>
+
+  <!-- 19: Barclays -->
+  <div class="ad-landscape l-barclays">
+    <div class="top">
+      <div class="logo">BARCLAYS</div>
+      <div class="tag">Current Account Switch</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Switch to Barclays Bank</h1>
+        <p class="sub">Join Blue Rewards &amp; Apple TV+ included</p>
+      </div>
+      <div class="bonus">
+        <div class="p nowrap">£175</div>
+        <div class="s">Cash Bonus</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>UK residents 18+. Eligibility criteria apply.</span>
+      <span>barclays.co.uk</span>
+    </div>
+  </div>
+
+  <!-- 20: Bet365 -->
+  <div class="ad-landscape l-bet365">
+    <div class="top">
+      <div class="logo">bet<span>365</span></div>
+      <div class="age">18+ BeGambleAware</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Premier League Weekend</h1>
+        <p class="sub">New Customers: Bet <span class="nowrap">£10</span> &amp; Get</p>
+      </div>
+      <div class="offer">
+        <div class="p nowrap">£30</div>
+        <div class="s">in Free Bets</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Min deposit £5. Gamble responsibly.</span>
+      <span>bet365.com</span>
+    </div>
+  </div>
+
+  <!-- 21: Bank of Ireland -->
+  <div class="ad-landscape l-boi">
+    <div class="top">
+      <div class="logo">Bank of Ireland</div>
+      <div class="tag">First-Time Buyers</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>4-Year Fixed Green Mortgage</h1>
+        <p class="sub">Plus 2% Cashback on drawdown for BER A/B homes</p>
+      </div>
+      <div class="rate">
+        <div class="p">3.65%</div>
+        <div class="s">APRC 3.9%</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Lending criteria apply. ROI properties.</span>
+      <span>bankofireland.com</span>
+    </div>
+  </div>
+
+  <!-- 22: BFI Southbank -->
+  <div class="ad-landscape l-bfi">
+    <div class="top">
+      <div class="logo">BFI SOUTHBANK</div>
+      <div class="dates">14–30 NOVEMBER</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>British Noir: Shadow &amp; Fog</h1>
+        <p class="sub">35mm Restorations &bull; Waterloo, London SE1</p>
+      </div>
+      <div class="tix">
+        <div class="p nowrap">£12.50</div>
+        <div class="s">Members <span class="nowrap">£10</span></div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Book online or at Box Office</span>
+      <span>bfi.org.uk</span>
+    </div>
+  </div>
+
+  <!-- 23: The Crown & Anchor (Pub Gig) -->
+  <div class="ad-landscape l-pub">
+    <div class="top">
+      <div class="venue">The Crown &amp; Anchor</div>
+      <div class="day">EVERY FRIDAY</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Live Indie &amp; Folk Sessions</h1>
+        <p class="sub">3 Local Bands &bull; Real Ales on Tap &bull; Doors 8pm</p>
+      </div>
+      <div class="entry">
+        <div class="p nowrap">£5</div>
+        <div class="s">Free before 9pm</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Camden High St, NW1</span>
+      <span>Tel: <span class="nowrap">020 7485 2190</span></span>
+    </div>
+  </div>
+
+  <!-- 24: Dublin Flea & Vinyl Market -->
+  <div class="ad-landscape l-flea">
+    <div class="top">
+      <div class="tag">Dublin Flea &amp; Vinyl Market</div>
+      <div class="free">FREE ENTRY</div>
+    </div>
+    <div class="mid">
+      <div>
+        <h1>Vintage, Records &amp; Crafts</h1>
+        <p class="sub">60+ Independent Stalls &bull; Street Food Courtyard</p>
+      </div>
+      <div class="when">
+        <div class="b">LAST SUNDAY</div>
+        <div class="s">11am – 5pm</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Digital Depot, Thomas St, Dublin 8</span>
+      <span>dublinflea.ie</span>
+    </div>
+  </div>
+</div>
+
+<div id="portrait-grid">
+  <!-- P1: Dunnes Stores (Ireland) -->
+  <div class="ad-portrait p-dunnes">
+    <div class="logo">DUNNES STORES</div>
+    <div class="mid">
+      <h2>Fresh Irish Food &amp; Bakery</h2>
+      <div class="voucher">
+        <div class="big nowrap">SAVE €10</div>
+        <div class="sm">off every <span class="nowrap">€50</span> spent</div>
+      </div>
+      <p class="desc">Use your Shop &amp; Save vouchers in-store &amp; online across Ireland.</p>
+    </div>
+    <div class="foot">
+      <div><span class="nowrap">01 667 8900</span></div>
+      <div>dunnesstores.com</div>
+    </div>
+  </div>
+
+  <!-- P2: Octopus Energy -->
+  <div class="ad-portrait p-octopus">
+    <div class="logo">octopus energy</div>
+    <div class="mid">
+      <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <circle cx="32" cy="26" r="16" fill="#FF3898"/>
+        <circle cx="26" cy="24" r="3" fill="#fff"/>
+        <circle cx="38" cy="24" r="3" fill="#fff"/>
+        <path d="M16 40C16 48 22 54 22 54M27 42V56M37 42V56M48 40C48 48 42 54 42 54" stroke="#FF3898" stroke-width="5" stroke-linecap="round"/>
+      </svg>
+      <h2>100% Green Electricity</h2>
+      <div class="save">
+        <div class="sm">SAVE UP TO</div>
+        <div class="big nowrap">£180/yr</div>
+      </div>
+      <p class="desc">Which? Recommended Provider 7 years running. No exit fees.</p>
+    </div>
+    <div class="foot">octopus.energy</div>
+  </div>
+
+  <!-- P3: Currys -->
+  <div class="ad-portrait p-currys">
+    <div class="logo">Currys</div>
+    <div class="mid">
+      <h2>55" 4K QLED Smart TVs</h2>
+      <div class="pbox">
+        <div class="sm">STARTING FROM</div>
+        <div class="big nowrap">£349</div>
+      </div>
+      <p class="desc">Price Promise &bull; Free Next-Day Delivery &amp; Recycling</p>
+    </div>
+    <div class="foot">currys.co.uk</div>
+  </div>
+
+  <!-- P4: Ace Driving School -->
+  <div class="ad-portrait p-driving">
+    <div class="hdr">ACE DRIVING SCHOOL</div>
+    <div class="mid">
+      <svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true">
+        <rect x="4" y="4" width="48" height="48" rx="6" fill="#FFF" stroke="#D80000" stroke-width="4"/>
+        <path d="M18 14V42H38" stroke="#D80000" stroke-width="8" stroke-linecap="square" fill="none"/>
+      </svg>
+      <h2>PASS FIRST TIME!</h2>
+      <div class="offer">
+        <div class="sm">FIRST 2 HOURS</div>
+        <div class="big nowrap">£45</div>
+      </div>
+      <p class="bullets">Manual &amp; Automatic<br>DVSA Approved</p>
+    </div>
+    <div class="foot">
+      <div class="nowrap">0800 112 4490</div>
+      <div style="font-size:11px;">acedriving.co.uk</div>
+    </div>
+  </div>
+
+  <!-- P5: Arnold Clark -->
+  <div class="ad-portrait p-arnold">
+    <div class="logo">Arnold Clark</div>
+    <div class="mid">
+      <h2>Over 20,000 Used Cars</h2>
+      <div class="pbox">
+        <div class="sm">FINANCE FROM</div>
+        <div class="big nowrap">£189/mo</div>
+      </div>
+      <p class="desc">0% Deposit Options &bull; 2-Year Warranty Included</p>
+    </div>
+    <div class="foot">
+      <div>Representative 10.9% APR</div>
+      <div>arnoldclark.com</div>
+    </div>
+  </div>
+
+  <!-- P6: Guinness -->
+  <div class="ad-portrait p-guinness">
+    <div class="logo">GUINNESS</div>
+    <div class="mid">
+      <svg width="56" height="68" viewBox="0 0 56 68" fill="none" aria-hidden="true">
+        <path d="M14 14C14 8 42 8 42 18C42 36 30 50 18 56V14Z" stroke="#C99700" stroke-width="4"/>
+        <path d="M22 14V52M28 14V46M34 15V38" stroke="#C99700" stroke-width="2"/>
+      </svg>
+      <h2>Lovely Day for a Guinness</h2>
+      <div class="zero">NOW IN 0.0%</div>
+    </div>
+    <div class="foot">
+      <div>Enjoy Sensibly</div>
+      <div>guinness.com</div>
+    </div>
+  </div>
+
+  <!-- P7: Foxtons -->
+  <div class="ad-portrait p-foxtons">
+    <div class="logo">FOXTONS</div>
+    <div class="mid">
+      <h2>London's Property Experts</h2>
+      <div class="box">
+        <div class="big">0%</div>
+        <div class="sm">VALUATION FEE</div>
+      </div>
+      <p class="desc">New Homes, Sales &amp; Lettings across Greater London.</p>
+    </div>
+    <div class="foot">
+      <div class="nowrap">020 7973 2000</div>
+      <div>foxtons.co.uk</div>
+    </div>
+  </div>
+
+  <!-- P8: Royal Albert Hall -->
+  <div class="ad-portrait p-rah">
+    <div class="venue">Royal Albert Hall</div>
+    <div class="mid">
+      <h2>Classical Spectacular</h2>
+      <div class="date">SAT 22 NOV &bull; 19:30</div>
+      <div class="tix">
+        <div class="sm">TICKETS FROM</div>
+        <div class="big nowrap">£28.00</div>
+      </div>
+      <p style="font-size:12px; line-height:1.3;">Royal Philharmonic Orchestra &amp; Choir</p>
+    </div>
+    <div class="foot">
+      <div>Kensington Gore, SW7</div>
+      <div>royalalberthall.com</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="UTF-8">
+<title>BG Street Billboards &amp; City-Lights</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 2048px;
+    height: 2048px;
+    overflow: hidden;
+    background: #111;
+    font-family: 'Noto Sans', 'Montserrat', 'Liberation Sans', sans-serif;
+  }
+
+  #landscape-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 512px);
+    grid-template-rows: repeat(6, 256px);
+    width: 2048px;
+    height: 1536px;
+  }
+
+  #portrait-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 256px);
+    grid-template-rows: 512px;
+    width: 2048px;
+    height: 512px;
+  }
+
+  .ad-landscape {
+    width: 512px;
+    height: 256px;
+    overflow: hidden;
+    box-sizing: border-box;
+    position: relative;
+  }
+
+  .ad-portrait {
+    width: 256px;
+    height: 512px;
+    overflow: hidden;
+    box-sizing: border-box;
+    position: relative;
+  }
+
+  .price-nw { white-space: nowrap; }
+
+  /* L1: Kaufland */
+  #bg-l1 { background: #e10915; color: #fff; display: flex; flex-direction: column; justify-content: space-between; padding: 14px 18px; }
+  #bg-l1 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l1 .logo { background: #fff; color: #e10915; font-weight: 900; font-size: 20px; padding: 4px 12px; letter-spacing: 0.5px; }
+  #bg-l1 .tag { background: #ffed00; color: #111; font-weight: 900; font-size: 13px; padding: 4px 10px; }
+  #bg-l1 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #bg-l1 h1 { margin: 0; font-size: 28px; line-height: 1.34; font-weight: 900; }
+  #bg-l1 .sub { font-size: 13px; line-height: 1.34; margin-top: 6px; color: #ffeaea; }
+  #bg-l1 .price-box { background: #ffed00; color: #111; padding: 10px 14px; text-align: center; transform: rotate(-2deg); box-shadow: 4px 4px 0 #111; }
+  #bg-l1 .price-box .big { font-size: 34px; font-weight: 900; line-height: 1.34; }
+  #bg-l1 .price-box .dual { font-size: 12px; font-weight: 700; margin-top: 2px; }
+  #bg-l1 .foot { font-size: 11px; color: #ffd4d4; display: flex; justify-content: space-between; }
+
+  /* L2: Billa */
+  #bg-l2 { background: #fff6d1; color: #1a1a1a; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #f7c600; padding: 12px 18px; }
+  #bg-l2 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l2 .logo { background: #e30613; color: #ffed00; font-weight: 900; font-size: 22px; padding: 4px 14px; letter-spacing: 1px; }
+  #bg-l2 .badge { background: #2e7d32; color: #fff; font-weight: 800; font-size: 12px; padding: 4px 10px; border-radius: 3px; }
+  #bg-l2 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l2 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; color: #c4000c; }
+  #bg-l2 p { margin: 6px 0 0; font-size: 13px; line-height: 1.34; color: #333; }
+  #bg-l2 .burst { background: #e30613; color: #fff; border-radius: 50%; width: 118px; height: 118px; display: flex; flex-direction: column; align-items: center; justify-content: center; flex-shrink: 0; border: 3px dashed #ffed00; }
+  #bg-l2 .burst .p { font-size: 26px; font-weight: 900; line-height: 1.34; }
+  #bg-l2 .burst .u { font-size: 11px; margin-top: 2px; }
+  #bg-l2 .foot { font-size: 11px; color: #555; display: flex; justify-content: space-between; border-top: 1px solid #e0d4a0; padding-top: 6px; }
+
+  /* L3: Lidl BG */
+  #bg-l3 { background: #0050aa; color: #fff; display: flex; flex-direction: column; justify-content: space-between; padding: 14px 18px; border-bottom: 8px solid #fff000; }
+  #bg-l3 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l3 .logo { width: 52px; height: 52px; border-radius: 50%; background: #fff000; color: #0050aa; font-weight: 900; font-size: 15px; display: flex; align-items: center; justify-content: center; border: 3px solid #e60a14; }
+  #bg-l3 .plus { background: #e60a14; color: #fff; font-weight: 900; font-size: 13px; padding: 5px 12px; }
+  #bg-l3 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l3 h1 { margin: 0; font-size: 28px; line-height: 1.34; font-weight: 900; color: #fff000; }
+  #bg-l3 .desc { font-size: 13px; line-height: 1.34; margin-top: 5px; }
+  #bg-l3 .price { background: #fff; color: #0050aa; padding: 10px 14px; font-weight: 900; font-size: 30px; line-height: 1.34; border-left: 6px solid #e60a14; }
+  #bg-l3 .foot { font-size: 11px; color: #cfe3ff; display: flex; justify-content: space-between; }
+
+  /* L4: Vivacom */
+  #bg-l4 { background: linear-gradient(125deg, #ff5000 0%, #c83200 60%, #3b0d54 100%); color: #fff; padding: 16px 20px; display: flex; flex-direction: column; justify-content: space-between; }
+  #bg-l4 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l4 .brand { font-size: 22px; font-weight: 900; letter-spacing: 1px; }
+  #bg-l4 .pill { background: #fff; color: #ff5000; font-weight: 900; font-size: 12px; padding: 4px 10px; border-radius: 14px; }
+  #bg-l4 h1 { margin: 0; font-size: 30px; line-height: 1.34; font-weight: 900; }
+  #bg-l4 .row { display: flex; justify-content: space-between; align-items: flex-end; }
+  #bg-l4 .feats { font-size: 13px; line-height: 1.35; color: #ffe5d6; }
+  #bg-l4 .rate { background: rgba(0,0,0,0.35); padding: 8px 14px; border-radius: 6px; text-align: right; }
+  #bg-l4 .rate .val { font-size: 28px; font-weight: 900; line-height: 1.34; }
+  #bg-l4 .rate .per { font-size: 11px; color: #ffd4bd; }
+  #bg-l4 .foot { font-size: 11px; color: #ffd4bd; display: flex; justify-content: space-between; }
+
+  /* L5: A1 Bulgaria */
+  #bg-l5 { background: #141414; color: #fff; padding: 16px 20px; display: flex; flex-direction: column; justify-content: space-between; border-left: 12px solid #da291c; }
+  #bg-l5 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l5 .a1 { background: #da291c; color: #fff; font-weight: 900; font-size: 22px; padding: 4px 12px; }
+  #bg-l5 .speed { color: #ff6b60; font-weight: 800; font-size: 14px; }
+  #bg-l5 .mid { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+  #bg-l5 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-l5 .sub { font-size: 13px; line-height: 1.3; color: #ccc; margin-top: 6px; }
+  #bg-l5 .box { background: #da291c; padding: 10px 16px; text-align: center; flex-shrink: 0; }
+  #bg-l5 .box .p { font-size: 28px; font-weight: 900; line-height: 1.34; }
+  #bg-l5 .box .m { font-size: 11px; }
+  #bg-l5 .foot { font-size: 11px; color: #999; display: flex; justify-content: space-between; }
+
+  /* L6: Yettel */
+  #bg-l6 { background: #002340; color: #fff; padding: 16px 20px; display: flex; flex-direction: column; justify-content: space-between; }
+  #bg-l6 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l6 .brand { color: #b4ff00; font-weight: 900; font-size: 24px; letter-spacing: 0.5px; }
+  #bg-l6 .tag { border: 1.5px solid #b4ff00; color: #b4ff00; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 12px; }
+  #bg-l6 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l6 h1 { margin: 0; font-size: 27px; line-height: 1.34; font-weight: 900; }
+  #bg-l6 .sub { font-size: 13px; line-height: 1.3; color: #b9d4ea; margin-top: 6px; }
+  #bg-l6 .cta { background: #b4ff00; color: #002340; padding: 10px 14px; border-radius: 8px; text-align: center; font-weight: 900; }
+  #bg-l6 .cta .p { font-size: 26px; line-height: 1.34; }
+  #bg-l6 .cta .u { font-size: 11px; }
+  #bg-l6 .foot { font-size: 11px; color: #8fb3d1; display: flex; justify-content: space-between; }
+
+  /* L7: Praktiker */
+  #bg-l7 { background: #004f9f; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #ffdc00; }
+  #bg-l7 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l7 .logo { background: #ffdc00; color: #004f9f; font-weight: 900; font-size: 20px; padding: 4px 12px; }
+  #bg-l7 .promo { font-size: 13px; font-weight: 800; color: #ffdc00; }
+  #bg-l7 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #bg-l7 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-l7 .sub { font-size: 13px; line-height: 1.34; color: #dcebff; margin-top: 6px; }
+  #bg-l7 .price { background: #e30613; color: #fff; padding: 10px 14px; font-weight: 900; font-size: 28px; line-height: 1.34; border: 2px solid #ffdc00; }
+  #bg-l7 .foot { font-size: 11px; color: #cde2ff; display: flex; justify-content: space-between; }
+
+  /* L8: Mr.Bricolage */
+  #bg-l8 { background: #f2f2f2; color: #1d1d1b; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-top: 8px solid #e2001a; }
+  #bg-l8 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l8 .logo { background: #e2001a; color: #fff; font-weight: 900; font-size: 18px; padding: 5px 12px; }
+  #bg-l8 .cat { background: #2d2d2d; color: #fff; font-size: 12px; font-weight: 700; padding: 4px 10px; }
+  #bg-l8 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l8 h1 { margin: 0; font-size: 25px; line-height: 1.34; font-weight: 900; }
+  #bg-l8 .sub { font-size: 13px; line-height: 1.34; color: #444; margin-top: 6px; }
+  #bg-l8 .pbox { background: #ffdd00; color: #111; padding: 10px 14px; font-weight: 900; font-size: 28px; line-height: 1.34; border-bottom: 4px solid #e2001a; }
+  #bg-l8 .foot { font-size: 11px; color: #555; display: flex; justify-content: space-between; }
+
+  /* L9: Technopolis */
+  #bg-l9 { background: linear-gradient(135deg, #0b1b3a 0%, #0d3b75 100%); color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  #bg-l9 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l9 .logo { color: #00d2ff; font-weight: 900; font-size: 20px; letter-spacing: 0.8px; }
+  #bg-l9 .badge { background: #ff3b30; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 10px; }
+  #bg-l9 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #bg-l9 h1 { margin: 0; font-size: 25px; line-height: 1.34; font-weight: 900; }
+  #bg-l9 .sub { font-size: 13px; line-height: 1.34; color: #b7d7ff; margin-top: 6px; }
+  #bg-l9 .price { background: #ffed00; color: #0b1b3a; padding: 10px 14px; font-weight: 900; font-size: 28px; line-height: 1.34; border-radius: 4px; }
+  #bg-l9 .foot { font-size: 11px; color: #9fc4f0; display: flex; justify-content: space-between; }
+
+  /* L10: Tire change (Gritty) */
+  #bg-l10 { background: #1e1e1e; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border: 4px solid #ff9900; }
+  #bg-l10 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l10 .city { background: #ff9900; color: #111; font-weight: 900; font-size: 13px; padding: 3px 10px; }
+  #bg-l10 .hrs { color: #ff9900; font-weight: 800; font-size: 12px; }
+  #bg-l10 h1 { margin: 0; font-size: 28px; line-height: 1.34; font-weight: 900; color: #ff9900; }
+  #bg-l10 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l10 .list { font-size: 13px; line-height: 1.3; color: #ddd; }
+  #bg-l10 .tel { background: #fff; color: #111; padding: 8px 12px; font-weight: 900; font-size: 20px; line-height: 1.34; text-align: center; }
+  #bg-l10 .foot { font-size: 12px; color: #ccc; display: flex; justify-content: space-between; }
+
+  /* L11: Auto Service (Gritty) */
+  #bg-l11 { background: #b71c1c; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  #bg-l11 .top { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #ffd54f; padding-bottom: 6px; }
+  #bg-l11 .name { font-weight: 900; font-size: 20px; color: #ffd54f; }
+  #bg-l11 .city { font-size: 13px; font-weight: 800; }
+  #bg-l11 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-l11 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l11 .svc { font-size: 13px; line-height: 1.3; color: #ffe5e5; }
+  #bg-l11 .phone { background: #ffd54f; color: #111; font-weight: 900; font-size: 21px; line-height: 1.34; padding: 8px 12px; }
+  #bg-l11 .foot { font-size: 12px; color: #ffcccc; display: flex; justify-content: space-between; }
+
+  /* L12: Furniture */
+  #bg-l12 { background: #2c241e; color: #f5ece2; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-left: 10px solid #c88a4b; }
+  #bg-l12 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l12 .brand { color: #e2a76f; font-weight: 900; font-size: 18px; }
+  #bg-l12 .tag { background: #c88a4b; color: #111; font-size: 12px; font-weight: 800; padding: 3px 10px; }
+  #bg-l12 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #bg-l12 h1 { margin: 0; font-size: 25px; line-height: 1.34; font-weight: 900; }
+  #bg-l12 .sub { font-size: 13px; line-height: 1.34; color: #d6c5b3; margin-top: 6px; }
+  #bg-l12 .p { background: #f5ece2; color: #2c241e; padding: 8px 14px; font-weight: 900; font-size: 22px; line-height: 1.34; flex-shrink: 0; }
+  #bg-l12 .foot { font-size: 12px; color: #c8b6a2; display: flex; justify-content: space-between; }
+
+  /* L13: Lukoil */
+  #bg-l13 { background: #d40000; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  #bg-l13 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l13 .logo { background: #fff; color: #d40000; font-weight: 900; font-size: 20px; padding: 4px 14px; letter-spacing: 1px; }
+  #bg-l13 .ecto { font-size: 14px; font-weight: 800; color: #ffd2d2; }
+  #bg-l13 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l13 h1 { margin: 0; font-size: 28px; line-height: 1.34; font-weight: 900; }
+  #bg-l13 .sub { font-size: 13px; line-height: 1.34; margin-top: 6px; color: #ffe5e5; }
+  #bg-l13 .disc { background: #fff; color: #d40000; padding: 10px 14px; font-weight: 900; font-size: 26px; line-height: 1.34; text-align: center; }
+  #bg-l13 .foot { font-size: 11px; color: #ffcccc; display: flex; justify-content: space-between; }
+
+  /* L14: OMV */
+  #bg-l14 { background: #003a70; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-top: 8px solid #00a651; }
+  #bg-l14 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l14 .logo { font-weight: 900; font-size: 24px; color: #00c4ff; letter-spacing: 1px; }
+  #bg-l14 .viva { background: #00a651; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 10px; }
+  #bg-l14 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l14 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-l14 .sub { font-size: 13px; line-height: 1.34; color: #cce6ff; margin-top: 6px; }
+  #bg-l14 .pts { background: #00a651; color: #fff; padding: 10px 14px; font-weight: 900; font-size: 20px; line-height: 1.34; text-align: center; }
+  #bg-l14 .foot { font-size: 11px; color: #9ec8f0; display: flex; justify-content: space-between; }
+
+  /* L15: EKO */
+  #bg-l15 { background: #fff; color: #00338d; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #e30613; }
+  #bg-l15 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l15 .logo { background: #00338d; color: #fff; font-weight: 900; font-size: 20px; padding: 4px 14px; }
+  #bg-l15 .tag { color: #e30613; font-weight: 900; font-size: 13px; }
+  #bg-l15 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l15 h1 { margin: 0; font-size: 27px; line-height: 1.34; font-weight: 900; }
+  #bg-l15 .sub { font-size: 13px; line-height: 1.34; color: #333; margin-top: 6px; }
+  #bg-l15 .save { background: #e30613; color: #fff; padding: 10px 14px; font-weight: 900; font-size: 24px; line-height: 1.34; }
+  #bg-l15 .foot { font-size: 11px; color: #555; display: flex; justify-content: space-between; }
+
+  /* L16: Happy Bar & Grill */
+  #bg-l16 { background: #a80016; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border: 3px solid #f5c542; }
+  #bg-l16 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l16 .logo { color: #f5c542; font-weight: 900; font-size: 20px; }
+  #bg-l16 .hrs { background: #f5c542; color: #111; font-weight: 800; font-size: 12px; padding: 3px 10px; }
+  #bg-l16 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l16 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-l16 .sub { font-size: 13px; line-height: 1.34; color: #ffe5e8; margin-top: 6px; }
+  #bg-l16 .p { background: #f5c542; color: #a80016; padding: 10px 14px; font-weight: 900; font-size: 28px; line-height: 1.34; border-radius: 6px; }
+  #bg-l16 .foot { font-size: 11px; color: #ffd4d8; display: flex; justify-content: space-between; }
+
+  /* L17: Kamenitza */
+  #bg-l17 { background: #0c4427; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 6px solid #d4af37; }
+  #bg-l17 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l17 .logo { color: #d4af37; font-weight: 900; font-size: 21px; letter-spacing: 1px; }
+  #bg-l17 .yr { font-size: 12px; color: #d4af37; font-weight: 700; }
+  #bg-l17 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l17 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-l17 .sub { font-size: 13px; line-height: 1.34; color: #c7e6d4; margin-top: 6px; }
+  #bg-l17 .p { background: #d4af37; color: #0c4427; padding: 10px 14px; font-weight: 900; font-size: 28px; line-height: 1.34; }
+  #bg-l17 .foot { font-size: 11px; color: #a7d4bb; display: flex; justify-content: space-between; }
+
+  /* L18: Local Bakery */
+  #bg-l18 { background: #fdf3e1; color: #3d2514; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-top: 8px solid #8c4a1c; }
+  #bg-l18 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l18 .brand { font-weight: 900; font-size: 19px; color: #8c4a1c; }
+  #bg-l18 .tag { background: #8c4a1c; color: #fff; font-size: 12px; font-weight: 700; padding: 3px 10px; }
+  #bg-l18 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l18 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-l18 .sub { font-size: 13px; line-height: 1.34; color: #5e3c23; margin-top: 6px; }
+  #bg-l18 .combo { background: #d95d1e; color: #fff; padding: 10px 14px; font-weight: 900; font-size: 27px; line-height: 1.34; border-radius: 6px; }
+  #bg-l18 .foot { font-size: 11px; color: #6e4e37; display: flex; justify-content: space-between; }
+
+  /* L19: DSK Bank */
+  #bg-l19 { background: #007a3e; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  #bg-l19 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l19 .logo { background: #fff; color: #007a3e; font-weight: 900; font-size: 19px; padding: 4px 12px; }
+  #bg-l19 .grp { font-size: 12px; color: #c8f2dc; font-weight: 700; }
+  #bg-l19 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l19 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-l19 .sub { font-size: 13px; line-height: 1.34; color: #d6f7e6; margin-top: 6px; }
+  #bg-l19 .rate { background: #ffed00; color: #00572c; padding: 10px 14px; font-weight: 900; font-size: 24px; line-height: 1.34; text-align: center; }
+  #bg-l19 .foot { font-size: 11px; color: #b7ebd0; display: flex; justify-content: space-between; }
+
+  /* L20: Winbet */
+  #bg-l20 { background: #101010; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-top: 6px solid #e30613; }
+  #bg-l20 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l20 .logo { color: #e30613; font-weight: 900; font-size: 24px; letter-spacing: 1px; }
+  #bg-l20 .age { background: #333; color: #ffd700; font-weight: 900; font-size: 12px; padding: 3px 8px; border: 1px solid #ffd700; }
+  #bg-l20 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l20 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; color: #ffd700; }
+  #bg-l20 .sub { font-size: 13px; line-height: 1.34; color: #ddd; margin-top: 6px; }
+  #bg-l20 .btn { background: #e30613; color: #fff; padding: 10px 14px; font-weight: 900; font-size: 16px; line-height: 1.34; }
+  #bg-l20 .foot { font-size: 10px; color: #aaa; display: flex; justify-content: space-between; }
+
+  /* L21: Efbet */
+  #bg-l21 { background: #0c1f3f; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 6px solid #ffd000; }
+  #bg-l21 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l21 .logo { background: #ffd000; color: #0c1f3f; font-weight: 900; font-size: 21px; padding: 3px 12px; }
+  #bg-l21 .live { background: #d91e18; color: #fff; font-size: 12px; font-weight: 800; padding: 3px 10px; }
+  #bg-l21 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l21 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-l21 .sub { font-size: 13px; line-height: 1.34; color: #c9daf5; margin-top: 6px; }
+  #bg-l21 .odds { background: #ffd000; color: #0c1f3f; padding: 10px 14px; font-weight: 900; font-size: 18px; line-height: 1.34; }
+  #bg-l21 .foot { font-size: 10px; color: #9cb8e3; display: flex; justify-content: space-between; }
+
+  /* L22: Concert Arena Armeec */
+  #bg-l22 { background: #1a1128; color: #f4edf9; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-left: 10px solid #ff4081; }
+  #bg-l22 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l22 .tag { background: #ff4081; color: #fff; font-size: 12px; font-weight: 900; padding: 3px 10px; }
+  #bg-l22 .date { color: #ff9ec0; font-weight: 800; font-size: 13px; }
+  #bg-l22 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l22 h1 { margin: 0; font-size: 27px; line-height: 1.34; font-weight: 900; }
+  #bg-l22 .sub { font-size: 13px; line-height: 1.34; color: #d4c4e3; margin-top: 6px; }
+  #bg-l22 .tix { background: #fff; color: #1a1128; padding: 10px 14px; font-weight: 900; font-size: 22px; line-height: 1.34; text-align: center; }
+  #bg-l22 .foot { font-size: 11px; color: #b8a3cc; display: flex; justify-content: space-between; }
+
+  /* L23: Kino Arena */
+  #bg-l23 { background: #111927; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-top: 6px solid #00a8e8; }
+  #bg-l23 .top { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l23 .logo { color: #00a8e8; font-weight: 900; font-size: 20px; }
+  #bg-l23 .imax { background: #00a8e8; color: #111; font-weight: 900; font-size: 12px; padding: 3px 10px; }
+  #bg-l23 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #bg-l23 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-l23 .sub { font-size: 13px; line-height: 1.34; color: #b8cbe0; margin-top: 6px; }
+  #bg-l23 .p { background: #ff5722; color: #fff; padding: 10px 14px; font-weight: 900; font-size: 24px; line-height: 1.34; }
+  #bg-l23 .foot { font-size: 11px; color: #8ea9c7; display: flex; justify-content: space-between; }
+
+  /* L24: National Theatre Ivan Vazov */
+  #bg-l24 { background: #f4efe6; color: #2b1d14; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border: 3px solid #7c2529; }
+  #bg-l24 .top { display: flex; justify-content: space-between; align-items: center; border-bottom: 1.5px solid #7c2529; padding-bottom: 6px; }
+  #bg-l24 .inst { color: #7c2529; font-weight: 900; font-size: 15px; }
+  #bg-l24 .season { font-size: 12px; font-weight: 800; color: #555; }
+  #bg-l24 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; color: #7c2529; }
+  #bg-l24 .sub { font-size: 13px; line-height: 1.3; color: #44332a; }
+  #bg-l24 .foot { font-size: 11px; color: #5c463b; display: flex; justify-content: space-between; }
+
+  /* ================= PORTRAITS (256x512) ================= */
+  /* P1: Fantastico */
+  #bg-p1 { background: #0e4f2e; color: #fff; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #ff7900; }
+  #bg-p1 .logo { background: #ff7900; color: #fff; font-weight: 900; font-size: 20px; padding: 6px 10px; text-align: center; }
+  #bg-p1 h2 { margin: 0; font-size: 28px; line-height: 1.34; font-weight: 900; }
+  #bg-p1 .sub { font-size: 13px; line-height: 1.3; color: #d1f0df; }
+  #bg-p1 .price-card { background: #fff; color: #0e4f2e; padding: 14px; text-align: center; border-radius: 6px; }
+  #bg-p1 .price-card .big { font-size: 34px; font-weight: 900; line-height: 1.34; color: #d94800; }
+  #bg-p1 .price-card .dual { font-size: 12px; font-weight: 700; margin-top: 4px; }
+  #bg-p1 .foot { font-size: 11px; color: #b5e0c9; text-align: center; line-height: 1.35; }
+
+  /* P2: Electrohold Energy */
+  #bg-p2 { background: #0a2d4d; color: #fff; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 10px solid #2ecc71; }
+  #bg-p2 .brand { color: #2ecc71; font-weight: 900; font-size: 18px; letter-spacing: 0.5px; }
+  #bg-p2 h2 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-p2 .box { background: rgba(46,204,113,0.16); border: 2px solid #2ecc71; padding: 12px; border-radius: 6px; }
+  #bg-p2 .box .k { font-size: 12px; color: #a3f7c4; font-weight: 700; }
+  #bg-p2 .box .v { font-size: 24px; font-weight: 900; line-height: 1.34; margin-top: 4px; }
+  #bg-p2 .foot { font-size: 12px; color: #b8d8f5; line-height: 1.35; }
+
+  /* P3: Zora Electronics */
+  #bg-p3 { background: #fff; color: #111; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border-top: 12px solid #d50000; }
+  #bg-p3 .logo { background: #d50000; color: #fff; font-weight: 900; font-size: 24px; padding: 6px 12px; text-align: center; letter-spacing: 2px; }
+  #bg-p3 h2 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-p3 .spec { font-size: 13px; line-height: 1.35; color: #444; }
+  #bg-p3 .pbox { background: #ffed00; color: #111; padding: 12px; text-align: center; border: 2px solid #111; }
+  #bg-p3 .pbox .big { font-size: 30px; font-weight: 900; line-height: 1.34; }
+  #bg-p3 .foot { font-size: 11px; color: #555; text-align: center; line-height: 1.3; }
+
+  /* P4: Moving / Hamali (Gritty) */
+  #bg-p4 { background: #ffca00; color: #111; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border: 5px solid #111; }
+  #bg-p4 .top { background: #111; color: #ffca00; font-weight: 900; font-size: 14px; padding: 6px; text-align: center; }
+  #bg-p4 h2 { margin: 0; font-size: 27px; line-height: 1.34; font-weight: 900; text-align: center; }
+  #bg-p4 ul { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.45; font-weight: 700; }
+  #bg-p4 .tel { background: #d50000; color: #fff; padding: 12px 8px; text-align: center; font-weight: 900; font-size: 22px; line-height: 1.34; }
+  #bg-p4 .foot { font-size: 12px; font-weight: 800; text-align: center; }
+
+  /* P5: BDZ Rail */
+  #bg-p5 { background: #003882; color: #fff; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 10px solid #ffd200; }
+  #bg-p5 .logo { background: #ffd200; color: #003882; font-weight: 900; font-size: 24px; padding: 6px 12px; text-align: center; }
+  #bg-p5 h2 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #bg-p5 .route { background: rgba(255,255,255,0.12); padding: 12px; font-size: 14px; line-height: 1.4; border-left: 4px solid #ffd200; }
+  #bg-p5 .p { font-size: 30px; font-weight: 900; color: #ffd200; line-height: 1.34; }
+  #bg-p5 .foot { font-size: 11px; color: #c7ddff; line-height: 1.35; }
+
+  /* P6: Shumensko Beer */
+  #bg-p6 { background: #1d2951; color: #fff; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border: 3px solid #d4a12a; }
+  #bg-p6 .top { text-align: center; color: #d4a12a; font-weight: 900; font-size: 20px; letter-spacing: 1px; }
+  #bg-p6 h2 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; text-align: center; }
+  #bg-p6 .mug { display: flex; justify-content: center; }
+  #bg-p6 .p { background: #d4a12a; color: #1d2951; padding: 10px; text-align: center; font-weight: 900; font-size: 30px; line-height: 1.34; }
+  #bg-p6 .foot { font-size: 11px; color: #d6c596; text-align: center; line-height: 1.3; }
+
+  /* P7: Real Estate New Build */
+  #bg-p7 { background: #1c2826; color: #f4f1ea; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #c9a25e; }
+  #bg-p7 .tag { color: #c9a25e; font-weight: 800; font-size: 13px; letter-spacing: 0.6px; }
+  #bg-p7 h2 { margin: 0; font-size: 24px; line-height: 1.34; font-weight: 900; }
+  #bg-p7 .det { font-size: 13px; line-height: 1.4; color: #d7d2c8; }
+  #bg-p7 .price { background: #c9a25e; color: #1c2826; padding: 12px; font-weight: 900; text-align: center; }
+  #bg-p7 .price .v { font-size: 22px; line-height: 1.34; }
+  #bg-p7 .price .s { font-size: 12px; margin-top: 2px; }
+  #bg-p7 .foot { font-size: 12px; color: #c9a25e; line-height: 1.35; }
+
+  /* P8: Varna Jazz Fest */
+  #bg-p8 { background: #f2e8d5; color: #1c1917; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border: 4px solid #1c1917; }
+  #bg-p8 .top { background: #c84b31; color: #fff; font-weight: 900; font-size: 13px; padding: 6px 10px; text-align: center; }
+  #bg-p8 h2 { margin: 0; font-size: 29px; line-height: 1.34; font-weight: 900; color: #1c1917; }
+  #bg-p8 .venue { font-size: 14px; line-height: 1.35; font-weight: 700; color: #444; }
+  #bg-p8 .free { border: 2px solid #c84b31; color: #c84b31; padding: 8px; text-align: center; font-weight: 900; font-size: 16px; line-height: 1.34; }
+  #bg-p8 .foot { font-size: 12px; color: #555; text-align: center; line-height: 1.35; }
+</style>
+</head>
+<body>
+  <div id="landscape-grid">
+    <!-- L1: Kaufland -->
+    <div id="bg-l1" class="ad-landscape">
+      <div class="top"><span class="logo">Kaufland</span><span class="tag">СУПЕР СЕДМИЦА</span></div>
+      <div class="mid">
+        <div>
+          <h1>ПРЯСНО СВИНСКО<br>БОН ФИЛЕ</h1>
+          <div class="sub">Охладено, 1 кг • Само с Kaufland Card<br>Валидност: Пон – Нед</div>
+        </div>
+        <div class="price-box">
+          <div class="big price-nw">9,99 лв.</div>
+          <div class="dual price-nw">5,11 €</div>
+        </div>
+      </div>
+      <div class="foot"><span>kaufland.bg</span><span>0800 12 220 • Всички хипермаркети</span></div>
+    </div>
+
+    <!-- L2: Billa -->
+    <div id="bg-l2" class="ad-landscape">
+      <div class="top"><span class="logo">BILLA</span><span class="badge">СЕГА В BILLA</span></div>
+      <div class="mid">
+        <div>
+          <h1>КРАВЕ СИРЕНЕ<br>БДС 400 Г</h1>
+          <div class="sub">Българско мляко • 16,23 лв./кг</div>
+        </div>
+        <div class="burst">
+          <div class="p price-nw">6,49 лв.</div>
+          <div class="u price-nw">3,32 €</div>
+        </div>
+      </div>
+      <div class="foot"><span>billa.bg</span><span>0700 120 10 • До изчерпване</span></div>
+    </div>
+
+    <!-- L3: Lidl BG -->
+    <div id="bg-l3" class="ad-landscape">
+      <div class="top"><div class="logo">LIDL</div><span class="plus">LIDL ПЛЮС ОФЕРТА</span></div>
+      <div class="mid">
+        <div>
+          <h1>КАФЕ НА ЗЪРНА<br>BELLAROM 500 Г</h1>
+          <div class="desc">100% Арабика • Ароматно изпичане</div>
+        </div>
+        <div class="price price-nw">11,99 лв.</div>
+      </div>
+      <div class="foot"><span>lidl.bg</span><span>0800 14 141 • Само в приложението</span></div>
+    </div>
+
+    <!-- L4: Vivacom -->
+    <div id="bg-l4" class="ad-landscape">
+      <div class="top"><span class="brand">VIVACOM</span><span class="pill">5G МРЕЖА №1</span></div>
+      <h1>UNLIMITED 100 ЗА ВСИЧКИ</h1>
+      <div class="row">
+        <div class="feats">• Неограничени минути и MB<br>• Безплатен достъп до EON TV</div>
+        <div class="rate">
+          <div class="val price-nw">29,99 лв.</div>
+          <div class="per">на месец (24 м.)</div>
+        </div>
+      </div>
+      <div class="foot"><span>vivacom.bg</span><span>087 123 • Условия в магазините</span></div>
+    </div>
+
+    <!-- L5: A1 Bulgaria -->
+    <div id="bg-l5" class="ad-landscape">
+      <div class="top"><span class="a1">A1</span><span class="speed">ДО 1000 Mbps ОПТИКА</span></div>
+      <div class="mid">
+        <div>
+          <h1>БЪРЗ ДОМАШЕН<br>ИНТЕРНЕТ + ТВ</h1>
+          <div class="sub">Над 200 канала и Wi-Fi 6 рутер</div>
+        </div>
+        <div class="box">
+          <div class="p price-nw">24,90 лв.</div>
+          <div class="m">на месец</div>
+        </div>
+      </div>
+      <div class="foot"><span>a1.bg</span><span>088 123 • Национално покритие</span></div>
+    </div>
+
+    <!-- L6: Yettel -->
+    <div id="bg-l6" class="ad-landscape">
+      <div class="top"><span class="brand">Yettel.</span><span class="tag">ЗЛАТЕН СЕРТИФИКАТ</span></div>
+      <div class="mid">
+        <div>
+          <h1>TOTAL UNLIMITED<br>СМАРТ ПЛАН</h1>
+          <div class="sub">Пълна скорост в 5G + роуминг в ЕС</div>
+        </div>
+        <div class="cta">
+          <div class="p price-nw">32,99 лв.</div>
+          <div class="u">на месец</div>
+        </div>
+      </div>
+      <div class="foot"><span>yettel.bg</span><span>089 123 • Провери покритие</span></div>
+    </div>
+
+    <!-- L7: Praktiker -->
+    <div id="bg-l7" class="ad-landscape">
+      <div class="top"><span class="logo">PRAKTIKER</span><span class="promo">ПРОЛЕТЕН РЕМОНТ</span></div>
+      <div class="mid">
+        <div>
+          <h1>АКУМУЛАТОРЕН<br>ВИНТОВЕРТ 18V</h1>
+          <div class="sub">2 батерии Li-Ion + куфар и накрайници</div>
+        </div>
+        <div class="price price-nw">119,00 лв.</div>
+      </div>
+      <div class="foot"><span>praktiker.bg</span><span>0700 10 203 • София, Пловдив, Варна</span></div>
+    </div>
+
+    <!-- L8: Mr.Bricolage -->
+    <div id="bg-l8" class="ad-landscape">
+      <div class="top"><span class="logo">Mr.Bricolage</span><span class="cat">ГРАДИНА И ТЕРАСА</span></div>
+      <div class="mid">
+        <div>
+          <h1>РАТАНОВ КОМПЛЕКТ<br>МАСА + 2 СТОЛА</h1>
+          <div class="sub">Устойчив на UV лъчи и дъжд</div>
+        </div>
+        <div class="pbox price-nw">189,90 лв.</div>
+      </div>
+      <div class="foot"><span>mr-bricolage.bg</span><span>0700 88 111 • Безплатно взимане</span></div>
+    </div>
+
+    <!-- L9: Technopolis -->
+    <div id="bg-l9" class="ad-landscape">
+      <div class="top"><span class="logo">TECHNOPOLIS</span><span class="badge">0% ЛИХВА</span></div>
+      <div class="mid">
+        <div>
+          <h1>4K QLED SMART TV<br>55 ИНЧА (139 СМ)</h1>
+          <div class="sub">Dolby Vision • 120 Hz • 3 г. гаранция</div>
+        </div>
+        <div class="price price-nw">799,00 лв.</div>
+      </div>
+      <div class="foot"><span>technopolis.bg</span><span>0700 123 40 • Бърза доставка</span></div>
+    </div>
+
+    <!-- L10: Tire change -->
+    <div id="bg-l10" class="ad-landscape">
+      <div class="top"><span class="city">СОФИЯ • МЛАДОСТ</span><span class="hrs">Пон–Съб 08:30–19:00</span></div>
+      <h1>СМЯНА НА ГУМИ БЕЗ ЧАКАНЕ</h1>
+      <div class="mid">
+        <div class="list">• Демонтаж, монтаж и баланс<br>• Изправяне на джанти • Хотел за гуми<br>• от <strong class="price-nw">15,00 лв.</strong> / брой</div>
+        <div class="tel">088 742 3190</div>
+      </div>
+      <div class="foot"><span>бул. Ал. Малинов 45</span><span>gumimladost.bg</span></div>
+    </div>
+
+    <!-- L11: Auto Service -->
+    <div id="bg-l11" class="ad-landscape">
+      <div class="top"><span class="name">АВТОСЕРВИЗ „ТРАКИЯ“</span><span class="city">ПЛОВДИВ</span></div>
+      <h1>ГТП • ДИАГНОСТИКА • СПИРАЧКИ</h1>
+      <div class="mid">
+        <div class="svc">• Смяна на масло и филтри от <strong class="price-nw">45,00 лв.</strong><br>• Ремонт на ходова част и съединители<br>• Зареждане на автоклиматици</div>
+        <div class="phone">088 519 4402</div>
+      </div>
+      <div class="foot"><span>ул. Кукленско шосе 18</span><span>serviz-trakia.bg</span></div>
+    </div>
+
+    <!-- L12: Furniture -->
+    <div id="bg-l12" class="ad-landscape">
+      <div class="top"><span class="brand">МЕБЕЛИ „РОДОПИ“</span><span class="tag">ПО ПОРЪЧКА</span></div>
+      <div class="mid">
+        <div>
+          <h1>КУХНИ И ГАРДЕРОБИ<br>С 3D ПРОЕКТ</h1>
+          <div class="sub">Безплатен оглед в София и Пловдив • Монтаж до 15 дни</div>
+        </div>
+        <div class="p price-nw">от 490 лв.</div>
+      </div>
+      <div class="foot"><span>02 944 1820</span><span>mebeli-rodopi.bg</span></div>
+    </div>
+
+    <!-- L13: Lukoil -->
+    <div id="bg-l13" class="ad-landscape">
+      <div class="top"><span class="logo">LUKOIL</span><span class="ecto">ECTO PLUS • ECTO DIESEL</span></div>
+      <div class="mid">
+        <div>
+          <h1>ЧИСТ ДВИГАТЕЛ<br>И ПО-НИСЪК РАЗХОД</h1>
+          <div class="sub">С карта ЛУКОЙЛ Клуб всеки ден</div>
+        </div>
+        <div class="disc price-nw">-0,12 лв./л</div>
+      </div>
+      <div class="foot"><span>lukoil.bg</span><span>0700 11 500 • Над 220 обекта</span></div>
+    </div>
+
+    <!-- L14: OMV -->
+    <div id="bg-l14" class="ad-landscape">
+      <div class="top"><span class="logo">OMV</span><span class="viva">VIVA КАФЕ И ЗАКУСКА</span></div>
+      <div class="mid">
+        <div>
+          <h1>OMV MAXXMOTION<br>ПРЕМИУМ ГОРИВА</h1>
+          <div class="sub">Максимална защита при студ и горещина</div>
+        </div>
+        <div class="pts">ДВОЙНИ<br>ТОЧКИ</div>
+      </div>
+      <div class="foot"><span>omv.bg</span><span>02 937 0100 • OMV MyStation</span></div>
+    </div>
+
+    <!-- L15: EKO -->
+    <div id="bg-l15" class="ad-landscape">
+      <div class="top"><span class="logo">EKO</span><span class="tag">EKO RACING 100</span></div>
+      <div class="mid">
+        <div>
+          <h1>ПЪЛНА МОЩНОСТ<br>ПО ВСЕКИ ПЪТ</h1>
+          <div class="sub">ЕКО Smile карта — отстъпка на колонка</div>
+        </div>
+        <div class="save price-nw">-0,10 лв./л</div>
+      </div>
+      <div class="foot"><span>ekobulgaria.bg</span><span>0700 12 100 • Денонощни бензиностанции</span></div>
+    </div>
+
+    <!-- L16: Happy Bar & Grill -->
+    <div id="bg-l16" class="ad-landscape">
+      <div class="top"><span class="logo">Happy Bar &amp; Grill</span><span class="hrs">11:30 – 15:00</span></div>
+      <div class="mid">
+        <div>
+          <h1>ОБЕДНО МЕНЮ<br>СУПА + ОСНОВНО</h1>
+          <div class="sub">Всеки делничен ден в ресторантите и с доставка</div>
+        </div>
+        <div class="p price-nw">14,90 лв.</div>
+      </div>
+      <div class="foot"><span>happy.bg</span><span>0700 20 888 • София, Варна, Пловдив, Бургас</span></div>
+    </div>
+
+    <!-- L17: Kamenitza -->
+    <div id="bg-l17" class="ad-landscape">
+      <div class="top"><span class="logo">КАМЕНИЦА</span><span class="yr">ОТ 1881 Г.</span></div>
+      <div class="mid">
+        <div>
+          <h1>СЪБЕРИ КОМПАНИЯТА<br>С КЛАСИЧЕСКИ ВКУС</h1>
+          <div class="sub">Кен 500 мл • В избрани магазини</div>
+        </div>
+        <div class="p price-nw">2,19 лв.</div>
+      </div>
+      <div class="foot"><span>kamenitza.bg</span><span>Консумирайте отговорно • 18+</span></div>
+    </div>
+
+    <!-- L18: Local Bakery -->
+    <div id="bg-l18" class="ad-landscape">
+      <div class="top"><span class="brand">ПЕКАРНА „ЗЛАТНО ЖИТО“</span><span class="tag">СОФИЯ • ЦЕНТЪР</span></div>
+      <div class="mid">
+        <div>
+          <h1>ТОПЛА БАНИЦА<br>+ ДОМАШЕН АЙРЯН</h1>
+          <div class="sub">Изпечена на място всяко утро от 06:30 ч.</div>
+        </div>
+        <div class="combo price-nw">4,50 лв.</div>
+      </div>
+      <div class="foot"><span>ул. Граф Игнатиев 22</span><span>02 981 4410</span></div>
+    </div>
+
+    <!-- L19: DSK Bank -->
+    <div id="bg-l19" class="ad-landscape">
+      <div class="top"><span class="logo">БАНКА ДСК</span><span class="grp">OTP GROUP</span></div>
+      <div class="mid">
+        <div>
+          <h1>ИПОТЕЧЕН КРЕДИТ<br>ЗА ТВОЯ НОВ ДОМ</h1>
+          <div class="sub">Бързо одобрение • Без такса оценка</div>
+        </div>
+        <div class="rate">
+          <div class="price-nw">от 2,55%</div>
+          <div style="font-size:11px;">ГОДИШНА ЛИХВА</div>
+        </div>
+      </div>
+      <div class="foot"><span>dskbank.bg</span><span>0700 10 375 • ГПР 2,84%</span></div>
+    </div>
+
+    <!-- L20: Winbet -->
+    <div id="bg-l20" class="ad-landscape">
+      <div class="top"><span class="logo">WINBET</span><span class="age">18+</span></div>
+      <div class="mid">
+        <div>
+          <h1>СПОРТНИ ЗАЛОЗИ<br>И НАЧАЛЕН БОНУС</h1>
+          <div class="sub">Всички дербита от efbet Лига на живо</div>
+        </div>
+        <div class="btn">ИГРАЙ СЕГА</div>
+      </div>
+      <div class="foot"><span>winbet.bg</span><span>Хазартът носи риск от зависимост • 18+</span></div>
+    </div>
+
+    <!-- L21: Efbet -->
+    <div id="bg-l21" class="ad-landscape">
+      <div class="top"><span class="logo">efbet</span><span class="live">НА ЖИВО</span></div>
+      <div class="mid">
+        <div>
+          <h1>ВИСОКИ КОЕФИЦИЕНТИ<br>ВСЕКИ УИКЕНД</h1>
+          <div class="sub">Футбол, тенис, баскетбол • Бързо изплащане</div>
+        </div>
+        <div class="odds">ТОП<br>МАЧОВЕ</div>
+      </div>
+      <div class="foot"><span>efbet.bg</span><span>Лицензиран оператор • Играй отговорно 18+</span></div>
+    </div>
+
+    <!-- L22: Concert -->
+    <div id="bg-l22" class="ad-landscape">
+      <div class="top"><span class="tag">КОНЦЕРТ НА ЖИВО</span><span class="date">14 НОЕМВРИ • 20:00 Ч.</span></div>
+      <div class="mid">
+        <div>
+          <h1>НОЩ НА РОКА<br>АРЕНА СОФИЯ</h1>
+          <div class="sub">Специални гости • Вратите отварят в 18:30 ч.</div>
+        </div>
+        <div class="tix"><span style="font-size:11px;display:block;">БИЛЕТИ ОТ</span><span class="price-nw">45,00 лв.</span></div>
+      </div>
+      <div class="foot"><span>eventim.bg</span><span>02 987 1010 • Ограничени места</span></div>
+    </div>
+
+    <!-- L23: Kino Arena -->
+    <div id="bg-l23" class="ad-landscape">
+      <div class="top"><span class="logo">КИНО АРЕНА</span><span class="imax">IMAX 3D</span></div>
+      <div class="mid">
+        <div>
+          <h1>ГОЛЯМАТА ПРЕМИЕРА<br>ТОЗИ ПЕТЪК</h1>
+          <div class="sub">Кристален звук и картина • Онлайн резервация</div>
+        </div>
+        <div class="p price-nw">16,50 лв.</div>
+      </div>
+      <div class="foot"><span>kinoarena.bg</span><span>София, Пловдив, Варна, Стара Загора</span></div>
+    </div>
+
+    <!-- L24: National Theatre -->
+    <div id="bg-l24" class="ad-landscape">
+      <div class="top"><span class="inst">НАРОДЕН ТЕАТЪР „ИВАН ВАЗОВ“</span><span class="season">СЕЗОН 2026/27</span></div>
+      <h1>ПРЕМИЕРНИ ПОСТАНОВЛЕНИЯ<br>НА ГОЛЯМА СЦЕНА</h1>
+      <div class="sub">Билети на касите на театъра и онлайн • Студентско намаление</div>
+      <div class="foot"><span>София, ул. Дякон Игнатий 5</span><span>nationaltheatre.bg • 02 987 4070</span></div>
+    </div>
+  </div>
+
+  <div id="portrait-grid">
+    <!-- P1: Fantastico -->
+    <div id="bg-p1" class="ad-portrait">
+      <div class="logo">ФАНТАСТИКО</div>
+      <h2>СВЕЖИ ПЛОДОВЕ<br>И ЗЕЛЕНЧУЦИ</h2>
+      <div class="sub">Българска реколта • Всеки ден в нашите супермаркети</div>
+      <div class="price-card">
+        <div style="font-size:12px;font-weight:800;">ДОМАТИ РОЗОВИ 1 КГ</div>
+        <div class="big price-nw">3,99 лв.</div>
+        <div class="dual price-nw">2,04 €</div>
+      </div>
+      <div class="foot">fantastico.bg<br>0700 11 404 • София и региона</div>
+    </div>
+
+    <!-- P2: Electrohold -->
+    <div id="bg-p2" class="ad-portrait">
+      <div class="brand">ЕЛЕКТРОХОЛД</div>
+      <h2>ЗЕЛЕНА ЕНЕРГИЯ<br>ЗА ВАШИЯ БИЗНЕС</h2>
+      <div class="box">
+        <div class="k">ФИКСИРАНА ЦЕНА</div>
+        <div class="v">100% ВЕИ</div>
+      </div>
+      <div style="font-size:13px;line-height:1.4;color:#cde4fa;">Гъвкави договори за малки и средни предприятия без скрити такси.</div>
+      <div class="foot">electrohold.bg<br>0700 10 010</div>
+    </div>
+
+    <!-- P3: Zora -->
+    <div id="bg-p3" class="ad-portrait">
+      <div class="logo">ЗОРА</div>
+      <h2>ИНВЕРТОРЕН<br>КЛИМАТИК 12 BTU</h2>
+      <div class="spec">• Енергиен клас A++<br>• Wi-Fi управление<br>• 5 години гаранция<br>• Безплатен преглед</div>
+      <div class="pbox">
+        <div class="big price-nw">849,00 лв.</div>
+        <div style="font-size:11px;font-weight:700;" class="price-nw">434,09 €</div>
+      </div>
+      <div class="foot">zora.bg • 0700 15 200</div>
+    </div>
+
+    <!-- P4: Moving (Gritty) -->
+    <div id="bg-p4" class="ad-portrait">
+      <div class="top">ВАРНА • СОФИЯ • БУРГАС</div>
+      <h2>ХАМАЛИ И<br>ПРЕМЕСТВАНЕ</h2>
+      <ul>
+        <li>Жилища и офиси</li>
+        <li>Опаковане и монтаж</li>
+        <li>Извозване на стари мебели</li>
+        <li>Работа в почивни дни</li>
+      </ul>
+      <div class="tel">088 930 7711</div>
+      <div class="foot">hamali-varna.bg • Оглед безплатно</div>
+    </div>
+
+    <!-- P5: BDZ -->
+    <div id="bg-p5" class="ad-portrait">
+      <div class="logo">БДЖ</div>
+      <h2>БЪРЗ ВЛАК<br>СОФИЯ – БУРГАС</h2>
+      <div class="route">Климатизирани вагони<br>Ежедневни курсове<br>Онлайн билети без опашка</div>
+      <div>
+        <div style="font-size:12px;">ДВУПОСОЧЕН ОТ</div>
+        <div class="p price-nw">36,40 лв.</div>
+      </div>
+      <div class="foot">bdz.bg<br>02 931 1111</div>
+    </div>
+
+    <!-- P6: Shumensko -->
+    <div id="bg-p6" class="ad-portrait">
+      <div class="top">ШУМЕНСКО 1882</div>
+      <h2>ИСТИНСКОТО<br>БЪЛГАРСКО<br>ПИВО</h2>
+      <div class="mug">
+        <svg width="72" height="90" viewBox="0 0 72 90">
+          <rect x="14" y="22" width="38" height="60" rx="6" fill="#e6a817" stroke="#fff" stroke-width="3"/>
+          <path d="M52 34 H62 A6 6 0 0 1 68 40 V62 A6 6 0 0 1 62 68 H52" fill="none" stroke="#fff" stroke-width="4"/>
+          <circle cx="24" cy="18" r="10" fill="#fff"/>
+          <circle cx="36" cy="14" r="12" fill="#fff"/>
+          <circle cx="46" cy="20" r="9" fill="#fff"/>
+        </svg>
+      </div>
+      <div class="p price-nw">1,99 лв.</div>
+      <div class="foot">shumensko.bg<br>Консумирайте с мярка • 18+</div>
+    </div>
+
+    <!-- P7: Real Estate New Build -->
+    <div id="bg-p7" class="ad-portrait">
+      <div class="tag">НОВО СТРОИТЕЛСТВО • СОФИЯ</div>
+      <h2>ЖК „КРЪСТОВА<br>ВАДА“ – ЮГ</h2>
+      <div class="det">• 2-стайни и 3-стайни апартаменти<br>• До метростанция Витоша<br>• Акт 16 до края на годината</div>
+      <div class="price">
+        <div class="v price-nw">от 1 850 €/м²</div>
+        <div class="s price-nw">3 618 лв./м²</div>
+      </div>
+      <div class="foot">088 210 5544<br>krastovavada-home.bg</div>
+    </div>
+
+    <!-- P8: Varna Jazz Fest -->
+    <div id="bg-p8" class="ad-portrait">
+      <div class="top">22–25 АВГУСТ</div>
+      <h2>ВАРНА<br>ДЖАЗ<br>ФЕСТ</h2>
+      <div class="venue">Морска градина<br>Лятна сцена • 20:30 ч.<br>Международни гости</div>
+      <div class="free">ВХОД СВОБОДЕН</div>
+      <div class="foot">varnajazz.bg<br>С подкрепата на Община Варна</div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,1362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>North America Street Billboards &amp; City-Lights</title>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 2048px;
+    height: 2048px;
+    overflow: hidden;
+    background: #111111;
+    font-family: 'Inter', 'Noto Sans', 'Liberation Sans', sans-serif;
+    line-height: 1.15;
+  }
+
+  #landscape-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 512px);
+    grid-template-rows: repeat(6, 256px);
+    width: 2048px;
+    height: 1536px;
+  }
+
+  #portrait-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 256px);
+    grid-template-rows: 512px;
+    width: 2048px;
+    height: 512px;
+  }
+
+  .ad-landscape {
+    width: 512px;
+    height: 256px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .ad-portrait {
+    width: 256px;
+    height: 512px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .nowrap, .price {
+    white-space: nowrap;
+  }
+
+  /* L1: Walmart (US) */
+  #na-l1 {
+    background: #0071ce;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #ffc220;
+  }
+  #na-l1 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l1 .brand { font-size: 28px; font-weight: 900; color: #ffffff; }
+  #na-l1 .spark { color: #ffc220; }
+  #na-l1 .badge { background: #ffc220; color: #111111; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 20px; }
+  #na-l1 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l1 .h { font-size: 26px; font-weight: 900; line-height: 1.1; }
+  #na-l1 .s { font-size: 13px; color: #dbeafe; margin-top: 4px; font-weight: 600; }
+  #na-l1 .deals { display: flex; gap: 8px; flex-shrink: 0; }
+  #na-l1 .deal { background: #ffffff; color: #111111; border-radius: 8px; padding: 8px 12px; text-align: center; min-width: 108px; }
+  #na-l1 .dn { font-size: 11px; font-weight: 800; color: #333; }
+  #na-l1 .dp { font-size: 24px; font-weight: 900; color: #0071ce; margin-top: 2px; }
+  #na-l1 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #ffc220; font-weight: 800; }
+
+  /* L2: Target (US) */
+  #na-l2 {
+    background: #ffffff;
+    color: #111111;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-left: 12px solid #cc0000;
+  }
+  #na-l2 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l2 .brand { font-size: 28px; font-weight: 900; color: #cc0000; letter-spacing: -0.5px; }
+  #na-l2 .pill { background: #cc0000; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 14px; }
+  #na-l2 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l2 .h { font-size: 27px; font-weight: 900; line-height: 1.22; }
+  #na-l2 .s { font-size: 13px; color: #555; margin-top: 4px; font-weight: 600; }
+  #na-l2 .tag { background: #cc0000; color: #ffffff; padding: 10px 16px; border-radius: 10px; text-align: center; flex-shrink: 0; }
+  #na-l2 .tn { font-size: 12px; font-weight: 700; }
+  #na-l2 .tp { font-size: 26px; font-weight: 900; margin-top: 2px; }
+  #na-l2 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #666; font-weight: 700; }
+
+  /* L3: No Frills (CA) */
+  #na-l3 {
+    background: #ffe100;
+    color: #111111;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 4px solid #111111;
+  }
+  #na-l3 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l3 .brand { font-size: 26px; font-weight: 900; background: #111; color: #ffe100; padding: 2px 10px; }
+  #na-l3 .ca { font-size: 12px; font-weight: 900; border: 2px solid #111; padding: 3px 8px; }
+  #na-l3 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l3 .h { font-size: 26px; font-weight: 900; line-height: 1.1; }
+  #na-l3 .s { font-size: 13px; color: #222; margin-top: 4px; font-weight: 700; }
+  #na-l3 .pbox { background: #111111; color: #ffe100; padding: 10px 14px; border-radius: 6px; text-align: center; flex-shrink: 0; }
+  #na-l3 .pn { font-size: 12px; color: #fff; font-weight: 700; }
+  #na-l3 .pp { font-size: 23px; font-weight: 900; margin-top: 2px; }
+  #na-l3 .foot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; }
+
+  /* L4: T-Mobile (US) */
+  #na-l4 {
+    background: #111111;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 8px solid #e20074;
+  }
+  #na-l4 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l4 .brand { font-size: 27px; font-weight: 900; color: #e20074; }
+  #na-l4 .badge { background: #e20074; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #na-l4 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l4 .h { font-size: 26px; font-weight: 900; line-height: 1.1; }
+  #na-l4 .s { font-size: 13px; color: #d1d5db; margin-top: 4px; }
+  #na-l4 .pbox { background: #e20074; color: #ffffff; padding: 10px 16px; border-radius: 10px; text-align: center; flex-shrink: 0; }
+  #na-l4 .pv { font-size: 28px; font-weight: 900; }
+  #na-l4 .pu { font-size: 12px; font-weight: 700; }
+  #na-l4 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #9ca3af; font-weight: 700; }
+
+  /* L5: Verizon (US) */
+  #na-l5 {
+    background: #000000;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #cd040b;
+  }
+  #na-l5 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l5 .brand { font-size: 28px; font-weight: 900; letter-spacing: -0.5px; }
+  #na-l5 .v { color: #cd040b; }
+  #na-l5 .tag { border: 1px solid #cd040b; color: #ff5c62; font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 4px; }
+  #na-l5 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l5 .h { font-size: 25px; font-weight: 900; line-height: 1.1; }
+  #na-l5 .s { font-size: 13px; color: #cbd5e1; margin-top: 4px; }
+  #na-l5 .pbox { background: #ffffff; color: #000000; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l5 .pl { font-size: 11px; font-weight: 800; color: #cd040b; }
+  #na-l5 .pv { font-size: 26px; font-weight: 900; margin-top: 2px; }
+  #na-l5 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #94a3b8; font-weight: 700; }
+
+  /* L6: AT&T (US) */
+  #na-l6 {
+    background: linear-gradient(135deg, #003865 0%, #0072ce 100%);
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #na-l6 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l6 .brand { font-size: 27px; font-weight: 900; color: #ffffff; }
+  #na-l6 .chip { background: #00a8e0; color: #00203a; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 12px; }
+  #na-l6 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l6 .h { font-size: 26px; font-weight: 900; line-height: 1.1; }
+  #na-l6 .s { font-size: 13px; color: #bae6fd; margin-top: 4px; }
+  #na-l6 .pbox { background: #ffffff; color: #003865; padding: 10px 14px; border-radius: 10px; text-align: center; flex-shrink: 0; }
+  #na-l6 .pv { font-size: 26px; font-weight: 900; }
+  #na-l6 .pu { font-size: 11px; font-weight: 800; }
+  #na-l6 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #bae6fd; font-weight: 700; }
+
+  /* L7: The Home Depot (US) */
+  #na-l7 {
+    background: #f96302;
+    color: #ffffff;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 5px solid #111111;
+  }
+  #na-l7 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l7 .brand { font-size: 22px; font-weight: 900; background: #111; color: #fff; padding: 4px 10px; }
+  #na-l7 .tag { background: #ffffff; color: #f96302; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #na-l7 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l7 .h { font-size: 26px; font-weight: 900; line-height: 1.1; }
+  #na-l7 .s { font-size: 13px; color: #fff3e6; margin-top: 4px; font-weight: 700; }
+  #na-l7 .deals { display: flex; gap: 8px; flex-shrink: 0; }
+  #na-l7 .d { background: #111111; color: #ffffff; padding: 8px 12px; border-radius: 6px; text-align: center; }
+  #na-l7 .dn { font-size: 11px; color: #fdba74; font-weight: 700; }
+  #na-l7 .dp { font-size: 22px; font-weight: 900; margin-top: 2px; }
+  #na-l7 .foot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; }
+
+  /* L8: Lowe's (US) */
+  #na-l8 {
+    background: #004990;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 6px solid #ffffff;
+  }
+  #na-l8 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l8 .brand { font-size: 28px; font-weight: 900; letter-spacing: 0.5px; }
+  #na-l8 .tag { background: #ef4444; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #na-l8 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l8 .h { font-size: 25px; font-weight: 900; line-height: 1.1; }
+  #na-l8 .s { font-size: 13px; color: #dbeafe; margin-top: 4px; }
+  #na-l8 .pbox { background: #ffffff; color: #004990; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l8 .pn { font-size: 11px; font-weight: 800; color: #333; }
+  #na-l8 .pp { font-size: 24px; font-weight: 900; margin-top: 2px; }
+  #na-l8 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #bfdbfe; font-weight: 700; }
+
+  /* L9: Best Buy (US) */
+  #na-l9 {
+    background: #0046be;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #na-l9 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l9 .brand { background: #fff200; color: #111111; font-size: 22px; font-weight: 900; padding: 4px 10px; }
+  #na-l9 .tag { border: 2px solid #fff200; color: #fff200; font-size: 12px; font-weight: 900; padding: 3px 9px; }
+  #na-l9 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l9 .h { font-size: 25px; font-weight: 900; line-height: 1.1; }
+  #na-l9 .s { font-size: 13px; color: #dbeafe; margin-top: 4px; }
+  #na-l9 .pbox { background: #fff200; color: #111111; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l9 .pn { font-size: 11px; font-weight: 800; }
+  #na-l9 .pp { font-size: 24px; font-weight: 900; margin-top: 2px; }
+  #na-l9 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #fff200; font-weight: 700; }
+
+  /* L10: AutoZone (US) */
+  #na-l10 {
+    background: #141414;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-left: 12px solid #ff6b00;
+  }
+  #na-l10 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l10 .brand { font-size: 26px; font-weight: 900; color: #ff6b00; }
+  #na-l10 .free { background: #e11d48; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #na-l10 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l10 .h { font-size: 23px; font-weight: 900; line-height: 1.12; }
+  #na-l10 .s { font-size: 13px; color: #d4d4d8; margin-top: 4px; }
+  #na-l10 .pbox { background: #ff6b00; color: #111; padding: 9px 13px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l10 .pn { font-size: 11px; font-weight: 800; }
+  #na-l10 .pp { font-size: 23px; font-weight: 900; margin-top: 2px; }
+  #na-l10 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #a1a1aa; font-weight: 700; }
+
+  /* L11: Morgan & Morgan Injury Lawyers (US) */
+  #na-l11 {
+    background: #0b1f3a;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 4px solid #f59e0b;
+  }
+  #na-l11 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l11 .brand { font-size: 22px; font-weight: 900; color: #f59e0b; }
+  #na-l11 .tag { background: #dc2626; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 9px; border-radius: 4px; }
+  #na-l11 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l11 .h { font-size: 26px; font-weight: 900; line-height: 1.1; }
+  #na-l11 .s { font-size: 13px; color: #fde68a; margin-top: 4px; font-weight: 700; }
+  #na-l11 .call { background: #f59e0b; color: #0b1f3a; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l11 .cl { font-size: 11px; font-weight: 900; }
+  #na-l11 .cn { font-size: 19px; font-weight: 900; margin-top: 2px; }
+  #na-l11 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #cbd5e1; font-weight: 700; }
+
+  /* L12: Sunset Ford Route 66 (US) */
+  #na-l12 {
+    background: #ffffff;
+    color: #111111;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 8px solid #1d4ed8;
+    border-bottom: 8px solid #dc2626;
+  }
+  #na-l12 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l12 .brand { font-size: 24px; font-weight: 900; color: #1d4ed8; }
+  #na-l12 .exit { background: #dc2626; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #na-l12 .mid { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  #na-l12 .h { font-size: 24px; font-weight: 900; line-height: 1.1; color: #dc2626; }
+  #na-l12 .s { font-size: 13px; color: #333; margin-top: 4px; font-weight: 700; }
+  #na-l12 .pbox { background: #1d4ed8; color: #ffffff; padding: 9px 13px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l12 .pn { font-size: 11px; font-weight: 800; color: #fde047; }
+  #na-l12 .pp { font-size: 23px; font-weight: 900; margin-top: 2px; }
+  #na-l12 .foot { display: flex; justify-content: space-between; font-size: 13px; font-weight: 900; color: #111; }
+
+  /* L13: Chevron (US) */
+  #na-l13 {
+    background: linear-gradient(135deg, #0054a6 0%, #002d5c 100%);
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 6px solid #e31837;
+  }
+  #na-l13 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l13 .brand { font-size: 27px; font-weight: 900; }
+  #na-l13 .tech { background: #e31837; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #na-l13 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l13 .h { font-size: 24px; font-weight: 900; line-height: 1.12; }
+  #na-l13 .s { font-size: 13px; color: #bfdbfe; margin-top: 4px; }
+  #na-l13 .pbox { background: #ffffff; color: #002d5c; padding: 9px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l13 .pn { font-size: 11px; font-weight: 800; color: #e31837; }
+  #na-l13 .pp { font-size: 25px; font-weight: 900; margin-top: 2px; }
+  #na-l13 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #93c5fd; font-weight: 700; }
+
+  /* L14: Shell (US) */
+  #na-l14 {
+    background: #fbce07;
+    color: #111111;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 8px solid #dd1d21;
+  }
+  #na-l14 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l14 .brand { font-size: 28px; font-weight: 900; color: #dd1d21; }
+  #na-l14 .vp { background: #dd1d21; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #na-l14 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l14 .h { font-size: 25px; font-weight: 900; line-height: 1.1; }
+  #na-l14 .s { font-size: 13px; color: #333; margin-top: 4px; font-weight: 700; }
+  #na-l14 .pbox { background: #dd1d21; color: #ffffff; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l14 .pn { font-size: 11px; font-weight: 800; color: #fbce07; }
+  #na-l14 .pp { font-size: 24px; font-weight: 900; margin-top: 2px; }
+  #na-l14 .foot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; }
+
+  /* L15: Enterprise Rent-A-Car (US) */
+  #na-l15 {
+    background: #007a33;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #na-l15 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l15 .brand { font-size: 25px; font-weight: 900; letter-spacing: 0.5px; }
+  #na-l15 .tag { background: #ffffff; color: #007a33; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #na-l15 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l15 .h { font-size: 25px; font-weight: 900; line-height: 1.1; }
+  #na-l15 .s { font-size: 13px; color: #d1fae5; margin-top: 4px; }
+  #na-l15 .pbox { background: #111111; color: #ffffff; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l15 .pn { font-size: 11px; color: #86efac; font-weight: 800; }
+  #na-l15 .pp { font-size: 23px; font-weight: 900; margin-top: 2px; }
+  #na-l15 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #d1fae5; font-weight: 700; }
+
+  /* L16: McDonald's (US) */
+  #na-l16 {
+    background: #da291c;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #na-l16 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l16 .brand { font-size: 28px; font-weight: 900; color: #ffc72c; }
+  #na-l16 .tag { background: #ffc72c; color: #da291c; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 12px; }
+  #na-l16 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l16 .h { font-size: 27px; font-weight: 900; line-height: 1.1; }
+  #na-l16 .s { font-size: 13px; color: #ffe4e1; margin-top: 4px; font-weight: 700; }
+  #na-l16 .pbox { background: #ffc72c; color: #111111; padding: 10px 16px; border-radius: 10px; text-align: center; flex-shrink: 0; }
+  #na-l16 .pn { font-size: 12px; font-weight: 900; }
+  #na-l16 .pp { font-size: 28px; font-weight: 900; color: #da291c; margin-top: 2px; }
+  #na-l16 .foot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; }
+
+  /* L17: Subway (US) */
+  #na-l17 {
+    background: #008c15;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #ffc600;
+  }
+  #na-l17 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l17 .brand { font-size: 28px; font-weight: 900; color: #ffc600; letter-spacing: 0.5px; }
+  #na-l17 .tag { background: #ffffff; color: #008c15; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #na-l17 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l17 .h { font-size: 25px; font-weight: 900; line-height: 1.1; }
+  #na-l17 .s { font-size: 13px; color: #dcfce7; margin-top: 4px; }
+  #na-l17 .pbox { background: #ffc600; color: #111111; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l17 .pn { font-size: 11px; font-weight: 800; }
+  #na-l17 .pp { font-size: 25px; font-weight: 900; margin-top: 2px; }
+  #na-l17 .foot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; }
+
+  /* L18: Tim Hortons (CA) */
+  #na-l18 {
+    background: #c8102e;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #na-l18 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l18 .brand { font-size: 26px; font-weight: 900; color: #f5efe6; }
+  #na-l18 .ca { background: #f5efe6; color: #c8102e; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 12px; }
+  #na-l18 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l18 .h { font-size: 24px; font-weight: 900; line-height: 1.12; }
+  #na-l18 .s { font-size: 13px; color: #ffe4e6; margin-top: 4px; }
+  #na-l18 .pbox { background: #f5efe6; color: #c8102e; padding: 10px 14px; border-radius: 10px; text-align: center; flex-shrink: 0; }
+  #na-l18 .pn { font-size: 11px; font-weight: 800; color: #333; }
+  #na-l18 .pp { font-size: 23px; font-weight: 900; margin-top: 2px; }
+  #na-l18 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #ffe4e6; font-weight: 700; }
+
+  /* L19: Progressive (US) */
+  #na-l19 {
+    background: #ffffff;
+    color: #003865;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 8px solid #0070c0;
+  }
+  #na-l19 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l19 .brand { font-size: 25px; font-weight: 900; color: #0070c0; letter-spacing: 0.5px; }
+  #na-l19 .tag { background: #0070c0; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #na-l19 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l19 .h { font-size: 25px; font-weight: 900; line-height: 1.1; }
+  #na-l19 .s { font-size: 13px; color: #475569; margin-top: 4px; font-weight: 600; }
+  #na-l19 .pbox { background: #0070c0; color: #ffffff; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l19 .pn { font-size: 11px; font-weight: 800; color: #bae6fd; }
+  #na-l19 .pp { font-size: 24px; font-weight: 900; margin-top: 2px; }
+  #na-l19 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #475569; font-weight: 700; }
+
+  /* L20: GEICO (US) */
+  #na-l20 {
+    background: #003366;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #6cc24a;
+  }
+  #na-l20 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l20 .brand { font-size: 28px; font-weight: 900; letter-spacing: 1px; }
+  #na-l20 .tag { background: #6cc24a; color: #052e16; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #na-l20 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l20 .h { font-size: 24px; font-weight: 900; line-height: 1.12; }
+  #na-l20 .s { font-size: 13px; color: #bfdbfe; margin-top: 4px; }
+  #na-l20 .pbox { background: #ffffff; color: #003366; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l20 .pn { font-size: 11px; font-weight: 800; color: #15803d; }
+  #na-l20 .pp { font-size: 24px; font-weight: 900; margin-top: 2px; }
+  #na-l20 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #93c5fd; font-weight: 700; }
+
+  /* L21: Powerball State Lottery (US) */
+  #na-l21 {
+    background: linear-gradient(135deg, #991b1b 0%, #111111 100%);
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 4px solid #fbbf24;
+  }
+  #na-l21 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l21 .brand { font-size: 24px; font-weight: 900; color: #fbbf24; letter-spacing: 1px; }
+  #na-l21 .tag { background: #ffffff; color: #991b1b; font-size: 12px; font-weight: 900; padding: 4px 9px; border-radius: 12px; }
+  #na-l21 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l21 .h { font-size: 22px; font-weight: 900; line-height: 1.12; }
+  #na-l21 .jackpot { font-size: 36px; font-weight: 900; color: #fbbf24; margin-top: 2px; }
+  #na-l21 .pbox { background: #fbbf24; color: #111111; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l21 .pn { font-size: 11px; font-weight: 800; }
+  #na-l21 .pp { font-size: 23px; font-weight: 900; margin-top: 2px; }
+  #na-l21 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #fde68a; font-weight: 700; }
+
+  /* L22: 101.5 FM The Eagle Classic Rock (US) */
+  #na-l22 {
+    background: #18181b;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-left: 10px solid #f97316;
+  }
+  #na-l22 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l22 .brand { font-size: 25px; font-weight: 900; color: #f97316; }
+  #na-l22 .live { background: #dc2626; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 9px; border-radius: 4px; }
+  #na-l22 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l22 .h { font-size: 26px; font-weight: 900; line-height: 1.1; }
+  #na-l22 .s { font-size: 13px; color: #d4d4d8; margin-top: 4px; }
+  #na-l22 .dial { background: #27272a; border: 2px solid #f97316; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l22 .dn { font-size: 11px; color: #fdba74; font-weight: 800; }
+  #na-l22 .dp { font-size: 26px; font-weight: 900; color: #ffffff; }
+  #na-l22 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #a1a1aa; font-weight: 700; }
+
+  /* L23: AMC Theatres (US) */
+  #na-l23 {
+    background: #1a0508;
+    color: #ffffff;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 6px solid #e11d48;
+  }
+  #na-l23 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l23 .brand { font-size: 25px; font-weight: 900; color: #e11d48; }
+  #na-l23 .imax { background: #fbbf24; color: #111; font-size: 12px; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
+  #na-l23 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l23 .h { font-size: 25px; font-weight: 900; line-height: 1.1; }
+  #na-l23 .s { font-size: 13px; color: #fda4af; margin-top: 4px; }
+  #na-l23 .pbox { background: #e11d48; color: #ffffff; padding: 10px 14px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l23 .pn { font-size: 11px; font-weight: 800; }
+  #na-l23 .pp { font-size: 25px; font-weight: 900; margin-top: 2px; }
+  #na-l23 .foot { display: flex; justify-content: space-between; font-size: 12px; color: #fecdd3; font-weight: 700; }
+
+  /* L24: Calgary Stampede (CA) */
+  #na-l24 {
+    background: #f5ebd6;
+    color: #3b1d0e;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 5px solid #991b1b;
+  }
+  #na-l24 .top { display: flex; justify-content: space-between; align-items: center; }
+  #na-l24 .brand { font-size: 22px; font-weight: 900; color: #991b1b; }
+  #na-l24 .date { background: #991b1b; color: #fff; font-size: 12px; font-weight: 900; padding: 4px 9px; border-radius: 4px; }
+  #na-l24 .mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  #na-l24 .h { font-size: 23px; font-weight: 900; line-height: 1.12; }
+  #na-l24 .s { font-size: 13px; color: #78350f; margin-top: 4px; font-weight: 700; }
+  #na-l24 .pbox { background: #991b1b; color: #ffffff; padding: 9px 13px; border-radius: 8px; text-align: center; flex-shrink: 0; }
+  #na-l24 .pn { font-size: 11px; color: #fde68a; font-weight: 800; }
+  #na-l24 .pp { font-size: 21px; font-weight: 900; margin-top: 2px; }
+  #na-l24 .foot { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; color: #78350f; }
+
+  /* ================= PORTRAIT CARDS (8 x 256x512) ================= */
+
+  /* P1: Kroger (US) */
+  #na-p1 {
+    background: #0054a6;
+    color: #ffffff;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #facc15;
+  }
+  #na-p1 .brand { font-size: 30px; font-weight: 900; text-align: center; }
+  #na-p1 .tag { background: #facc15; color: #111; font-size: 12px; font-weight: 900; text-align: center; padding: 6px; border-radius: 4px; }
+  #na-p1 .h { font-size: 24px; font-weight: 900; text-align: center; line-height: 1.15; }
+  #na-p1 .card { background: #ffffff; color: #111; border-radius: 10px; padding: 14px 10px; text-align: center; }
+  #na-p1 .cn { font-size: 14px; font-weight: 800; color: #333; }
+  #na-p1 .cp { font-size: 28px; font-weight: 900; color: #0054a6; margin-top: 4px; }
+  #na-p1 .foot { font-size: 12px; text-align: center; color: #dbeafe; font-weight: 700; }
+
+  /* P2: Rogers (CA) */
+  #na-p2 {
+    background: #da291c;
+    color: #ffffff;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #na-p2 .brand { font-size: 28px; font-weight: 900; text-align: center; letter-spacing: 1px; }
+  #na-p2 .gb { background: rgba(0,0,0,0.22); border: 2px solid #fff; border-radius: 12px; padding: 14px 10px; text-align: center; }
+  #na-p2 .gnum { font-size: 40px; font-weight: 900; }
+  #na-p2 .gtxt { font-size: 13px; font-weight: 800; }
+  #na-p2 .h { font-size: 22px; font-weight: 900; text-align: center; line-height: 1.15; }
+  #na-p2 .pbox { background: #ffffff; color: #da291c; border-radius: 10px; padding: 12px; text-align: center; }
+  #na-p2 .pv { font-size: 24px; font-weight: 900; }
+  #na-p2 .pu { font-size: 12px; font-weight: 800; color: #333; }
+  #na-p2 .foot { font-size: 12px; text-align: center; font-weight: 800; }
+
+  /* P3: Canadian Tire (CA) */
+  #na-p3 {
+    background: #141414;
+    color: #ffffff;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #e31837;
+    border-bottom: 10px solid #00843d;
+  }
+  #na-p3 .brand { font-size: 22px; font-weight: 900; color: #e31837; text-align: center; }
+  #na-p3 .tag { background: #00843d; color: #fff; font-size: 12px; font-weight: 900; text-align: center; padding: 6px; border-radius: 4px; }
+  #na-p3 .h { font-size: 23px; font-weight: 900; text-align: center; line-height: 1.15; }
+  #na-p3 .pbox { background: #ffffff; color: #111111; border-radius: 10px; padding: 14px 10px; text-align: center; }
+  #na-p3 .pn { font-size: 13px; font-weight: 800; }
+  #na-p3 .pp { font-size: 24px; font-weight: 900; color: #e31837; margin-top: 4px; }
+  #na-p3 .foot { font-size: 12px; text-align: center; color: #d4d4d8; font-weight: 700; }
+
+  /* P4: Jerry's 24/7 Towing & Tires (US) */
+  #na-p4 {
+    background: #facc15;
+    color: #111111;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 5px solid #111111;
+  }
+  #na-p4 .top { background: #111; color: #facc15; font-size: 13px; font-weight: 900; text-align: center; padding: 6px; }
+  #na-p4 .brand { font-size: 25px; font-weight: 900; text-align: center; line-height: 1.12; }
+  #na-p4 .list { font-size: 15px; font-weight: 900; text-align: center; line-height: 1.4; }
+  #na-p4 .pbox { background: #dc2626; color: #ffffff; padding: 12px; border-radius: 8px; text-align: center; }
+  #na-p4 .pl { font-size: 12px; font-weight: 800; }
+  #na-p4 .pv { font-size: 26px; font-weight: 900; margin-top: 2px; }
+  #na-p4 .tel { font-size: 17px; font-weight: 900; text-align: center; }
+
+  /* P5: Petro-Canada (CA) */
+  #na-p5 {
+    background: #ffffff;
+    color: #111111;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 12px solid #d52b1e;
+  }
+  #na-p5 .brand { font-size: 23px; font-weight: 900; color: #d52b1e; text-align: center; }
+  #na-p5 .h { font-size: 23px; font-weight: 900; text-align: center; line-height: 1.15; }
+  #na-p5 .pts { background: #fef2f2; border: 2px solid #d52b1e; border-radius: 10px; padding: 12px; text-align: center; }
+  #na-p5 .pt1 { font-size: 14px; font-weight: 900; color: #d52b1e; }
+  #na-p5 .pt2 { font-size: 12px; color: #444; margin-top: 4px; font-weight: 700; }
+  #na-p5 .pbox { background: #d52b1e; color: #ffffff; padding: 12px; border-radius: 10px; text-align: center; }
+  #na-p5 .pl { font-size: 12px; font-weight: 800; }
+  #na-p5 .pv { font-size: 24px; font-weight: 900; margin-top: 2px; }
+  #na-p5 .foot { font-size: 12px; text-align: center; color: #555; font-weight: 800; }
+
+  /* P6: Route 66 Diner (US) */
+  #na-p6 {
+    background: #0f766e;
+    color: #fffbeb;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 5px solid #f43f5e;
+  }
+  #na-p6 .top { background: #f43f5e; color: #fff; font-size: 13px; font-weight: 900; text-align: center; padding: 6px; border-radius: 4px; }
+  #na-p6 .brand { font-size: 26px; font-weight: 900; text-align: center; color: #fde047; line-height: 1.12; }
+  #na-p6 .h { font-size: 18px; font-weight: 800; text-align: center; line-height: 1.3; }
+  #na-p6 .pbox { background: #fffbeb; color: #0f766e; padding: 12px; border-radius: 10px; text-align: center; }
+  #na-p6 .pl { font-size: 12px; font-weight: 900; color: #f43f5e; }
+  #na-p6 .pv { font-size: 28px; font-weight: 900; margin-top: 2px; }
+  #na-p6 .foot { font-size: 13px; text-align: center; font-weight: 900; color: #fde047; }
+
+  /* P7: Chase Bank (US) */
+  #na-p7 {
+    background: #117aca;
+    color: #ffffff;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #na-p7 .brand { font-size: 28px; font-weight: 900; text-align: center; letter-spacing: 2px; }
+  #na-p7 .h { font-size: 23px; font-weight: 900; text-align: center; line-height: 1.15; }
+  #na-p7 .s { font-size: 13px; text-align: center; color: #dbeafe; }
+  #na-p7 .pbox { background: #ffffff; color: #117aca; border-radius: 10px; padding: 14px 10px; text-align: center; }
+  #na-p7 .pl { font-size: 12px; font-weight: 800; color: #333; }
+  #na-p7 .pv { font-size: 30px; font-weight: 900; margin-top: 4px; }
+  #na-p7 .foot { font-size: 12px; text-align: center; color: #dbeafe; font-weight: 700; }
+
+  /* P8: County Fair & Rodeo (US) */
+  #na-p8 {
+    background: #fef3c7;
+    color: #1e3a8a;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 5px solid #b91c1c;
+  }
+  #na-p8 .top { background: #b91c1c; color: #fff; font-size: 13px; font-weight: 900; text-align: center; padding: 6px; }
+  #na-p8 .brand { font-size: 26px; font-weight: 900; text-align: center; line-height: 1.12; }
+  #na-p8 .h { font-size: 16px; font-weight: 800; text-align: center; color: #78350f; line-height: 1.3; }
+  #na-p8 .pbox { background: #1e3a8a; color: #ffffff; padding: 12px; border-radius: 8px; text-align: center; }
+  #na-p8 .pl { font-size: 12px; color: #fde68a; font-weight: 800; }
+  #na-p8 .pv { font-size: 26px; font-weight: 900; margin-top: 2px; }
+  #na-p8 .foot { font-size: 12px; text-align: center; font-weight: 900; color: #b91c1c; }
+</style>
+</head>
+<body>
+
+<div id="landscape-grid">
+  <!-- L1: Walmart (US) -->
+  <div class="ad-landscape" id="na-l1">
+    <div class="top">
+      <div class="brand">Walmart <span class="spark">✳</span></div>
+      <div class="badge">ROLLBACKS</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">SAVE MONEY. LIVE BETTER.</div>
+        <div class="s">Everyday low prices in store &amp; pickup</div>
+      </div>
+      <div class="deals">
+        <div class="deal">
+          <div class="dn">Rotisserie Chicken</div>
+          <div class="dp price">$4.97</div>
+        </div>
+        <div class="deal">
+          <div class="dn">Ground Beef 1 lb</div>
+          <div class="dp price">$3.94</div>
+        </div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Free Pickup Today</span>
+      <span>walmart.com</span>
+    </div>
+  </div>
+
+  <!-- L2: Target (US) -->
+  <div class="ad-landscape" id="na-l2">
+    <div class="top">
+      <div class="brand">◎ TARGET</div>
+      <div class="pill">WEEKLY DEAL DROP</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">EXPECT MORE. PAY LESS.</div>
+        <div class="s">Same-day Drive Up ready in 2 hours</div>
+      </div>
+      <div class="tag">
+        <div class="tn">Tide Pods 42ct</div>
+        <div class="tp price">$11.99</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Save 5% with Target Circle Card</span>
+      <span>target.com</span>
+    </div>
+  </div>
+
+  <!-- L3: No Frills (CA) -->
+  <div class="ad-landscape" id="na-l3">
+    <div class="top">
+      <div class="brand">NO FRILLS</div>
+      <div class="ca">CANADA</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">WON'T BE BEAT ON GROCERIES!</div>
+        <div class="s">Fresh Ontario produce &amp; pantry staples</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">Gala Apples 3 lb</div>
+        <div class="pp price">CAD $3.97</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>PC Optimum Points</span>
+      <span>nofrills.ca</span>
+    </div>
+  </div>
+
+  <!-- L4: T-Mobile (US) -->
+  <div class="ad-landscape" id="na-l4">
+    <div class="top">
+      <div class="brand">T·Mobile</div>
+      <div class="badge">5G HOME INTERNET</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">UNLIMITED 5G WI-FI</div>
+        <div class="s">No annual contract • Price Lock guarantee</div>
+      </div>
+      <div class="pbox">
+        <div class="pv price">$50/mo</div>
+        <div class="pu">with AutoPay</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>1-800-866-2453</span>
+      <span>t-mobile.com</span>
+    </div>
+  </div>
+
+  <!-- L5: Verizon (US) -->
+  <div class="ad-landscape" id="na-l5">
+    <div class="top">
+      <div class="brand">verizon<span class="v">✓</span></div>
+      <div class="tag">5G ULTRA WIDEBAND</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">MOST RELIABLE 5G NETWORK</div>
+        <div class="s">Switch today and get a 5G phone on us</div>
+      </div>
+      <div class="pbox">
+        <div class="pl">UNLIMITED PLAN</div>
+        <div class="pv price">$65/mo</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>1-800-922-0204</span>
+      <span>verizon.com</span>
+    </div>
+  </div>
+
+  <!-- L6: AT&T (US) -->
+  <div class="ad-landscape" id="na-l6">
+    <div class="top">
+      <div class="brand">AT&amp;T</div>
+      <div class="chip">1 GIG FIBER</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">SYMMETRICAL FIBER SPEEDS</div>
+        <div class="s">No equipment fees • No data caps</div>
+      </div>
+      <div class="pbox">
+        <div class="pv price">$80/mo</div>
+        <div class="pu">plus taxes</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>1-800-288-2020</span>
+      <span>att.com</span>
+    </div>
+  </div>
+
+  <!-- L7: The Home Depot (US) -->
+  <div class="ad-landscape" id="na-l7">
+    <div class="top">
+      <div class="brand">THE HOME DEPOT</div>
+      <div class="tag">SPRING BLACK FRIDAY</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">HOW DOERS GET MORE DONE</div>
+        <div class="s">Tools, lumber &amp; outdoor living savings</div>
+      </div>
+      <div class="deals">
+        <div class="d">
+          <div class="dn">5 Bags Mulch</div>
+          <div class="dp price">$10.00</div>
+        </div>
+        <div class="d">
+          <div class="dn">20V Drill Kit</div>
+          <div class="dp price">$99.00</div>
+        </div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Open Daily 6 AM – 10 PM</span>
+      <span>homedepot.com</span>
+    </div>
+  </div>
+
+  <!-- L8: Lowe's (US) -->
+  <div class="ad-landscape" id="na-l8">
+    <div class="top">
+      <div class="brand">LOWE'S</div>
+      <div class="tag">SPRINGFEST</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">UPGRADE YOUR BACKYARD</div>
+        <div class="s">Free local delivery on grills &amp; patio sets</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">4-Burner Gas Grill</div>
+        <div class="pp price">$249.00</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>1-800-445-6937</span>
+      <span>lowes.com</span>
+    </div>
+  </div>
+
+  <!-- L9: Best Buy (US) -->
+  <div class="ad-landscape" id="na-l9">
+    <div class="top">
+      <div class="brand">BEST BUY</div>
+      <div class="tag">48-HOUR SALE</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">BIG SCREEN TECH SAVINGS</div>
+        <div class="s">4K Smart TVs, laptops &amp; gaming gear</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">65" 4K UHD TV</div>
+        <div class="pp price">$379.99</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Geek Squad Protection</span>
+      <span>bestbuy.com</span>
+    </div>
+  </div>
+
+  <!-- L10: AutoZone (US) -->
+  <div class="ad-landscape" id="na-l10">
+    <div class="top">
+      <div class="brand">AutoZone</div>
+      <div class="free">FREE BATTERY TEST</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">GET IN THE ZONE</div>
+        <div class="s">Free check engine light &amp; alternator check</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">Duralast Gold</div>
+        <div class="pp price">$189.99</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>1-800-288-6966</span>
+      <span>autozone.com</span>
+    </div>
+  </div>
+
+  <!-- L11: Morgan & Morgan Injury Lawyers (US) -->
+  <div class="ad-landscape" id="na-l11">
+    <div class="top">
+      <div class="brand">MORGAN &amp; MORGAN</div>
+      <div class="tag">INJURY LAWYERS</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">HURT IN A CAR WRECK?</div>
+        <div class="s">For The People • Fee Free Unless We Win</div>
+      </div>
+      <div class="call">
+        <div class="cl">CALL 24/7</div>
+        <div class="cn nowrap">1-800-555-0199</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>$0 Upfront Cost</span>
+      <span>forthepeople.com</span>
+    </div>
+  </div>
+
+  <!-- L12: Sunset Ford Route 66 (US) -->
+  <div class="ad-landscape" id="na-l12">
+    <div class="top">
+      <div class="brand">SUNSET FORD</div>
+      <div class="exit">EXIT 42 • HWY 66</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">NO CREDIT? NO PROBLEM!</div>
+        <div class="s">$0 Down • Drive home a new truck today</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">F-150 LEASE</div>
+        <div class="pp price">$389/mo</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span class="nowrap">1-800-555-0142</span>
+      <span>sunsetford66.com</span>
+    </div>
+  </div>
+
+  <!-- L13: Chevron (US) -->
+  <div class="ad-landscape" id="na-l13">
+    <div class="top">
+      <div class="brand">Chevron</div>
+      <div class="tech">WITH TECHRON</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">CLEANS YOUR ENGINE</div>
+        <div class="s">ExtraMile snacks, cold drinks &amp; clean restrooms</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">REGULAR UNLEADED</div>
+        <div class="pp price">$3.49/gal</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Save with Chevron Rewards</span>
+      <span>chevron.com</span>
+    </div>
+  </div>
+
+  <!-- L14: Shell (US) -->
+  <div class="ad-landscape" id="na-l14">
+    <div class="top">
+      <div class="brand">Shell</div>
+      <div class="vp">V-POWER NITRO+</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">FUEL REWARDS INSTANT SAVINGS</div>
+        <div class="s">Unbeatable protection against gunk &amp; corrosion</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">GOLD STATUS</div>
+        <div class="pp price">$0.10/gal OFF</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Next Right • Exit 14</span>
+      <span>shell.com</span>
+    </div>
+  </div>
+
+  <!-- L15: Enterprise Rent-A-Car (US) -->
+  <div class="ad-landscape" id="na-l15">
+    <div class="top">
+      <div class="brand">enterprise</div>
+      <div class="tag">WE'LL PICK YOU UP</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">WEEKEND RENTAL SPECIAL</div>
+        <div class="s">Clean, reliable sedans &amp; SUVs near you</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">STARTING AT</div>
+        <div class="pp price">$39.99/day</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>1-800-261-7331</span>
+      <span>enterprise.com</span>
+    </div>
+  </div>
+
+  <!-- L16: McDonald's (US) -->
+  <div class="ad-landscape" id="na-l16">
+    <div class="top">
+      <div class="brand">M McDonald's</div>
+      <div class="tag">DRIVE-THRU OPEN</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">2 FOR $6 MIX &amp; MATCH</div>
+        <div class="s">Big Mac®, Quarter Pounder® or 10pc McNuggets®</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">PICK ANY 2</div>
+        <div class="pp price">$6.00</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>i'm lovin' it®</span>
+      <span>mcdonalds.com</span>
+    </div>
+  </div>
+
+  <!-- L17: Subway (US) -->
+  <div class="ad-landscape" id="na-l17">
+    <div class="top">
+      <div class="brand">SUBWAY</div>
+      <div class="tag">EAT FRESH</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">FRESHLY SLICED FOOTLONG</div>
+        <div class="s">Includes chips and 20oz fountain drink</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">COMBO MEAL</div>
+        <div class="pp price">$9.99</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Order Ahead in the App</span>
+      <span>subway.com</span>
+    </div>
+  </div>
+
+  <!-- L18: Tim Hortons (CA) -->
+  <div class="ad-landscape" id="na-l18">
+    <div class="top">
+      <div class="brand">Tim Hortons.</div>
+      <div class="ca">ALWAYS FRESH</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">DOUBLE DOUBLE &amp; TIMBITS®</div>
+        <div class="s">Iced Capp® &amp; Bagel Breakfast Combo</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">MORNING COMBO</div>
+        <div class="pp price">CAD $5.99</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Drive-Thru Ahead</span>
+      <span>timhortons.ca</span>
+    </div>
+  </div>
+
+  <!-- L19: Progressive (US) -->
+  <div class="ad-landscape" id="na-l19">
+    <div class="top">
+      <div class="brand">PROGRESSIVE</div>
+      <div class="tag">HOME + AUTO</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">BUNDLE &amp; SAVE BIG</div>
+        <div class="s">Name Your Price® Tool • Fast 24/7 Claims</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">AVG. SAVINGS</div>
+        <div class="pp price">$750/yr</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>1-800-776-4737</span>
+      <span>progressive.com</span>
+    </div>
+  </div>
+
+  <!-- L20: GEICO (US) -->
+  <div class="ad-landscape" id="na-l20">
+    <div class="top">
+      <div class="brand">GEICO</div>
+      <div class="tag">15 MINUTES</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">SAVE 15% ON CAR INSURANCE</div>
+        <div class="s">Trusted by millions of drivers nationwide</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">PLANS FROM</div>
+        <div class="pp price">$49/mo</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>1-800-861-8380</span>
+      <span>geico.com</span>
+    </div>
+  </div>
+
+  <!-- L21: Powerball State Lottery (US) -->
+  <div class="ad-landscape" id="na-l21">
+    <div class="top">
+      <div class="brand">POWERBALL</div>
+      <div class="tag">TONIGHT'S DRAWING</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">ESTIMATED JACKPOT</div>
+        <div class="jackpot price">$420 MILLION</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">TICKET</div>
+        <div class="pp price">$2.00</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Must be 18+ to Play</span>
+      <span>powerball.com</span>
+    </div>
+  </div>
+
+  <!-- L22: 101.5 FM The Eagle (US) -->
+  <div class="ad-landscape" id="na-l22">
+    <div class="top">
+      <div class="brand">THE EAGLE 101.5 FM</div>
+      <div class="live">ON AIR 24/7</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">NON-STOP CLASSIC ROCK</div>
+        <div class="s">Commercial-free morning drive 6–10 AM</div>
+      </div>
+      <div class="dial">
+        <div class="dn">TUNE IN</div>
+        <div class="dp">101.5</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Request Line: 1-800-555-1015</span>
+      <span>1015eagle.com</span>
+    </div>
+  </div>
+
+  <!-- L23: AMC Theatres (US) -->
+  <div class="ad-landscape" id="na-l23">
+    <div class="top">
+      <div class="brand">AMC THEATRES</div>
+      <div class="imax">IMAX • DOLBY</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">DISCOUNT TUESDAYS</div>
+        <div class="s">Every movie, every showtime for Stubs members</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">TICKETS</div>
+        <div class="pp price">$7.00</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Reserve Recliner Seats</span>
+      <span>amctheatres.com</span>
+    </div>
+  </div>
+
+  <!-- L24: Calgary Stampede (CA) -->
+  <div class="ad-landscape" id="na-l24">
+    <div class="top">
+      <div class="brand">CALGARY STAMPEDE</div>
+      <div class="date">JULY 4–13</div>
+    </div>
+    <div class="mid">
+      <div>
+        <div class="h">GREATEST OUTDOOR SHOW</div>
+        <div class="s">Rodeo, Chuckwagon Races &amp; Live Concerts</div>
+      </div>
+      <div class="pbox">
+        <div class="pn">DAY PASS</div>
+        <div class="pp price">CAD $25.00</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Stampede Park • Calgary, AB</span>
+      <span>calgarystampede.ca</span>
+    </div>
+  </div>
+</div>
+
+<div id="portrait-grid">
+  <!-- P1: Kroger (US) -->
+  <div class="ad-portrait" id="na-p1">
+    <div class="brand">Kroger</div>
+    <div class="tag">FRESH FOR EVERYONE</div>
+    <div class="h">WEEKEND PRODUCE SPECIAL</div>
+    <div class="card">
+      <div class="cn">Hass Avocados (4-Pack)</div>
+      <div class="cp price">$5.00</div>
+    </div>
+    <div class="card">
+      <div class="cn">Strawberries 16 oz</div>
+      <div class="cp price">$2.99</div>
+    </div>
+    <div class="foot">kroger.com</div>
+  </div>
+
+  <!-- P2: Rogers (CA) -->
+  <div class="ad-portrait" id="na-p2">
+    <div class="brand">ROGERS</div>
+    <div class="gb">
+      <div class="gnum">100</div>
+      <div class="gtxt">GB CANADA-WIDE 5G</div>
+    </div>
+    <div class="h">CANADA'S LARGEST 5G NETWORK</div>
+    <div class="pbox">
+      <div class="pv price">CAD $65</div>
+      <div class="pu">per month</div>
+    </div>
+    <div class="foot">rogers.ca • 1-888-764-3771</div>
+  </div>
+
+  <!-- P3: Canadian Tire (CA) -->
+  <div class="ad-portrait" id="na-p3">
+    <div class="brand">CANADIAN TIRE</div>
+    <div class="tag">WEEKLY FLYER</div>
+    <div class="h">MASTERCRAFT 100-PC TOOL SET</div>
+    <div class="pbox">
+      <div class="pn">SAVE 50% THIS WEEK</div>
+      <div class="pp price">CAD $89.99</div>
+    </div>
+    <div class="foot">canadiantire.ca</div>
+  </div>
+
+  <!-- P4: Jerry's 24/7 Towing & Tires (US) -->
+  <div class="ad-portrait" id="na-p4">
+    <div class="top">24/7 ROADSIDE</div>
+    <div class="brand">JERRY'S TOWING &amp; TIRES</div>
+    <div class="list">FLAT TIRES<br>JUMP STARTS<br>LOCKOUTS<br>HEAVY TOWING</div>
+    <div class="pbox">
+      <div class="pl">HOOKUP FROM</div>
+      <div class="pv price">$65.00</div>
+    </div>
+    <div class="tel nowrap">1-800-555-0177</div>
+  </div>
+
+  <!-- P5: Petro-Canada (CA) -->
+  <div class="ad-portrait" id="na-p5">
+    <div class="brand">PETRO-CANADA</div>
+    <div class="h">CANADA'S FUEL STOP</div>
+    <div class="pts">
+      <div class="pt1">2X PETRO-POINTS</div>
+      <div class="pt2">On every fill-up this weekend</div>
+    </div>
+    <div class="pbox">
+      <div class="pl">SUPERCLEAN WASH</div>
+      <div class="pv price">CAD $12.99</div>
+    </div>
+    <div class="foot">petro-canada.ca</div>
+  </div>
+
+  <!-- P6: Route 66 Diner (US) -->
+  <div class="ad-portrait" id="na-p6">
+    <div class="top">OPEN 24 HOURS</div>
+    <div class="brand">ROUTE 66 DINER</div>
+    <div class="h">PANCAKES<br>BURGERS<br>FRESH PIE</div>
+    <div class="pbox">
+      <div class="pl">TRUCKER BREAKFAST</div>
+      <div class="pv price">$9.95</div>
+    </div>
+    <div class="foot">EXIT 118 • NEXT RIGHT</div>
+  </div>
+
+  <!-- P7: Chase Bank (US) -->
+  <div class="ad-portrait" id="na-p7">
+    <div class="brand">CHASE</div>
+    <div class="h">TOTAL CHECKING® BONUS</div>
+    <div class="s">Open an account with qualifying direct deposit</div>
+    <div class="pbox">
+      <div class="pl">NEW CUSTOMER BONUS</div>
+      <div class="pv price">$300.00</div>
+    </div>
+    <div class="foot">chase.com • Member FDIC</div>
+  </div>
+
+  <!-- P8: County Fair & Rodeo (US) -->
+  <div class="ad-portrait" id="na-p8">
+    <div class="top">FRI – SUN</div>
+    <div class="brand">COUNTY FAIR &amp; RODEO</div>
+    <div class="h">LIVE COUNTRY MUSIC<br>CARNIVAL RIDES<br>BBQ &amp; RODEO</div>
+    <div class="pbox">
+      <div class="pl">GATE ADMISSION</div>
+      <div class="pv price">$12.00</div>
+    </div>
+    <div class="foot">FAIRGROUNDS • EXIT 19</div>
+  </div>
+</div>
+
+</body>
+</html>

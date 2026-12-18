@@ -1975,7 +1975,7 @@ def _merge_cdae_dict_meshes(m1, m2):
 
 
 def _build_street_life_and_signboards(md, frame, cell_keys, box, near_roads, items, walks, ground_fn,
-                                      centre, tile_key, out_dir, vfs_dir, de_faces_map):
+                                      centre, tile_key, out_dir, vfs_dir, de_faces_map, country_code=None):
     """Build Session B2 batched street_life (billboards, CLPs, bus shelters, cafes, place global brands)
     and per-tile local_signboards mesh + DDS textures."""
     import local_signboards
@@ -2071,7 +2071,7 @@ def _build_street_life_and_signboards(md, frame, cell_keys, box, near_roads, ite
         elif isinstance(it, (list, tuple)) and len(it) >= 3 and isinstance(it[1], (int, float)) and isinstance(it[2], (int, float)):
             poles_xy.append((float(it[1]), float(it[2])))
 
-    region_id = region_packs.resolve_region_pack(centre[0], centre[1]).id
+    region_id = region_packs.resolve_region_pack(centre[0], centre[1], country_code=country_code).id
     sl_res = street_life.build_tile_street_life(
         roads=near_roads,
         bus_stops=bus_stops,
@@ -2079,6 +2079,7 @@ def _build_street_life_and_signboards(md, frame, cell_keys, box, near_roads, ite
         buildings_list=buildings_list,
         ground_fn=ground_fn,
         region_id=region_id,
+        country_code=country_code,
         poles=poles_xy,
         tile_bbox=(x0, y0, x1, y1),
         frame=frame,
@@ -2764,6 +2765,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             P.streetlife, P.signboards = _build_street_life_and_signboards(
                 _s.md, frame, cell_keys, box, near_roads, items, walks, _sl_gfn,
                 centre, _tkey, out_dir, vfs_dir, de_faces_map,
+                country_code=frontage_country or country,
             )
         except Exception as _sl_ex:
             log.warning("street_life/local_signboards: tile %s_%s: %s: %s", tx, ty, type(_sl_ex).__name__, _sl_ex)

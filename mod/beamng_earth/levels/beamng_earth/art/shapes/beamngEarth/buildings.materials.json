@@ -1172,5 +1172,205 @@
       {}
     ],
     "translucent": false
+  },
+  "bne_posters_de": {
+    "name": "bne_posters_de",
+    "mapTo": "bne_posters_de",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e91a4f10-9c2d-5b6e-a102-7b4d2c8e9101",
+    "Stages": [
+      {
+        "baseColorMap": "/art/earth/posters/bne_posters_de_b.dds",
+        "emissiveMap": "/art/earth/posters/bne_posters_e.dds",
+        "emissiveFactor": [0.9, 0.88, 0.84],
+        "roughnessFactor": 0.42,
+        "metallicFactor": 0.02,
+        "baseColorFactor": [1, 1, 1, 1],
+        "vertColor": true
+      },
+      {}, {}, {}
+    ],
+    "translucent": false
+  },
+  "bne_posters_at_ch": {
+    "name": "bne_posters_at_ch",
+    "mapTo": "bne_posters_at_ch",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e91a4f10-9c2d-5b6e-a102-7b4d2c8e9102",
+    "Stages": [
+      {
+        "baseColorMap": "/art/earth/posters/bne_posters_at_ch_b.dds",
+        "emissiveMap": "/art/earth/posters/bne_posters_e.dds",
+        "emissiveFactor": [0.9, 0.88, 0.84],
+        "roughnessFactor": 0.42,
+        "metallicFactor": 0.02,
+        "baseColorFactor": [1, 1, 1, 1],
+        "vertColor": true
+      },
+      {}, {}, {}
+    ],
+    "translucent": false
+  },
+  "bne_posters_bg": {
+    "name": "bne_posters_bg",
+    "mapTo": "bne_posters_bg",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e91a4f10-9c2d-5b6e-a102-7b4d2c8e9103",
+    "Stages": [
+      {
+        "baseColorMap": "/art/earth/posters/bne_posters_bg_b.dds",
+        "emissiveMap": "/art/earth/posters/bne_posters_e.dds",
+        "emissiveFactor": [0.9, 0.88, 0.84],
+        "roughnessFactor": 0.42,
+        "metallicFactor": 0.02,
+        "baseColorFactor": [1, 1, 1, 1],
+        "vertColor": true
+      },
+      {}, {}, {}
+    ],
+    "translucent": false
+  },
+  "bne_posters_eu_west": {
+    "name": "bne_posters_eu_west",
+    "mapTo": "bne_posters_eu_west",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e91a4f10-9c2d-5b6e-a102-7b4d2c8e9104",
+    "Stages": [
+      {
+        "baseColorMap": "/art/earth/posters/bne_posters_eu_west_b.dds",
+        "emissiveMap": "/art/earth/posters/bne_posters_e.dds",
+        "emissiveFactor": [0.9, 0.88, 0.84],
+        "roughnessFactor": 0.42,
+        "metallicFactor": 0.02,
+        "baseColorFactor": [1, 1, 1, 1],
+        "vertColor": true
+      },
+      {}, {}, {}
+    ],
+    "translucent": false
+  },
+  "bne_posters_uk_ie": {
+    "name": "bne_posters_uk_ie",
+    "mapTo": "bne_posters_uk_ie",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e91a4f10-9c2d-5b6e-a102-7b4d2c8e9105",
+    "Stages": [
+      {
+        "baseColorMap": "/art/earth/posters/bne_posters_uk_ie_b.dds",
+        "emissiveMap": "/art/earth/posters/bne_posters_e.dds",
+        "emissiveFactor": [0.9, 0.88, 0.84],
+        "roughnessFactor": 0.42,
+        "metallicFactor": 0.02,
+        "baseColorFactor": [1, 1, 1, 1],
+        "vertColor": true
+      },
+      {}, {}, {}
+    ],
+    "translucent": false
+  },
+  "bne_posters_mena": {
+    "name": "bne_posters_mena",
+    "mapTo": "bne_posters_mena",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e91a4f10-9c2d-5b6e-a102-7b4d2c8e9106",
+    "Stages": [
+      {
+        "baseColorMap": "/art/earth/posters/bne_posters_mena_b.dds",
+        "emissiveMap": "/art/earth/posters/bne_posters_e.dds",
+        "emissiveFactor": [0.9, 0.88, 0.84],
+        "roughnessFactor": 0.42,
+        "metallicFactor": 0.02,
+        "baseColorFactor": [1, 1, 1, 1],
+        "vertColor": true
+      },
+      {}, {}, {}
+    ],
+    "translucent": false
+  },
+  "bne_posters_central_asia": {
+    "name": "bne_posters_central_asia",
+    "mapTo": "bne_posters_central_asia",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e91a4f10-9c2d-5b6e-a102-7b4d2c8e9107",
+    "Stages": [
+      {
+        "baseColorMap": "/art/earth/posters/bne_posters_central_asia_b.dds",
+        "emissiveMap": "/art/earth/posters/bne_posters_e.dds",
+        "emissiveFactor": [0.9, 0.88, 0.84],
+        "roughnessFactor": 0.42,
+        "metallicFactor": 0.02,
+        "baseColorFactor": [1, 1, 1, 1],
+        "vertColor": true
+      },
+      {}, {}, {}
+    ],
+    "translucent": false
+  },
+  "bne_posters_na": {
+    "name": "bne_posters_na",
+    "mapTo": "bne_posters_na",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e91a4f10-9c2d-5b6e-a102-7b4d2c8e9108",
+    "Stages": [
+      {
+        "baseColorMap": "/art/earth/posters/bne_posters_na_b.dds",
+        "emissiveMap": "/art/earth/posters/bne_posters_e.dds",
+        "emissiveFactor": [0.9, 0.88, 0.84],
+        "roughnessFactor": 0.42,
+        "metallicFactor": 0.02,
+        "baseColorFactor": [1, 1, 1, 1],
+        "vertColor": true
+      },
+      {}, {}, {}
+    ],
+    "translucent": false
+  },
+  "bne_posters_latam": {
+    "name": "bne_posters_latam",
+    "mapTo": "bne_posters_latam",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e91a4f10-9c2d-5b6e-a102-7b4d2c8e9109",
+    "Stages": [
+      {
+        "baseColorMap": "/art/earth/posters/bne_posters_latam_b.dds",
+        "emissiveMap": "/art/earth/posters/bne_posters_e.dds",
+        "emissiveFactor": [0.9, 0.88, 0.84],
+        "roughnessFactor": 0.42,
+        "metallicFactor": 0.02,
+        "baseColorFactor": [1, 1, 1, 1],
+        "vertColor": true
+      },
+      {}, {}, {}
+    ],
+    "translucent": false
+  },
+  "bne_posters_east_asia": {
+    "name": "bne_posters_east_asia",
+    "mapTo": "bne_posters_east_asia",
+    "class": "Material",
+    "version": 1.5,
+    "persistentId": "e91a4f10-9c2d-5b6e-a102-7b4d2c8e9110",
+    "Stages": [
+      {
+        "baseColorMap": "/art/earth/posters/bne_posters_east_asia_b.dds",
+        "emissiveMap": "/art/earth/posters/bne_posters_e.dds",
+        "emissiveFactor": [0.9, 0.88, 0.84],
+        "roughnessFactor": 0.42,
+        "metallicFactor": 0.02,
+        "baseColorFactor": [1, 1, 1, 1],
+        "vertColor": true
+      },
+      {}, {}, {}
+    ],
+    "translucent": false
   }
 }

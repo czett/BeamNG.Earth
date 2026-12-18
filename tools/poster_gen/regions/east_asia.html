@@ -1,0 +1,2106 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>East Asia Street Billboards &amp; City-Lights (2048x2048)</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 2048px;
+    height: 2048px;
+    overflow: hidden;
+    background: #111;
+    font-family: 'Noto Sans CJK JP', 'Noto Sans CJK KR', 'Noto Sans CJK TC', 'Noto Sans', sans-serif;
+  }
+
+  #landscape-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 512px);
+    grid-template-rows: repeat(6, 256px);
+    width: 2048px;
+    height: 1536px;
+  }
+
+  #portrait-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 256px);
+    grid-template-rows: 512px;
+    width: 2048px;
+    height: 512px;
+  }
+
+  .ad-landscape {
+    width: 512px;
+    height: 256px;
+    overflow: hidden;
+    box-sizing: border-box;
+    position: relative;
+  }
+
+  .ad-portrait {
+    width: 256px;
+    height: 512px;
+    overflow: hidden;
+    box-sizing: border-box;
+    position: relative;
+  }
+
+  .nowrap {
+    white-space: nowrap;
+  }
+
+  /* 1. 7-Eleven (JP) */
+  #ea-seven {
+    background: #ffffff;
+    color: #1a1a1a;
+    border-top: 10px solid #008061;
+    border-bottom: 10px solid #f58220;
+    padding: 14px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-seven .left { width: 295px; }
+  #ea-seven .brand {
+    display: inline-block;
+    background: #e31937;
+    color: #fff;
+    font-weight: 900;
+    font-size: 15px;
+    padding: 3px 10px;
+    letter-spacing: 0.8px;
+    margin-bottom: 8px;
+    line-height: 1.4;
+  }
+  #ea-seven .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.4;
+    color: #111;
+  }
+  #ea-seven .sub {
+    margin-top: 8px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #008061;
+    line-height: 1.4;
+  }
+  #ea-seven .url {
+    margin-top: 6px;
+    font-size: 12px;
+    color: #555;
+    font-weight: 700;
+    line-height: 1.4;
+  }
+  #ea-seven .price-card {
+    background: #fef3c7;
+    border: 3px solid #f58220;
+    border-radius: 12px;
+    padding: 14px 16px;
+    text-align: center;
+    width: 145px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-seven .price {
+    font-size: 36px;
+    font-weight: 900;
+    color: #e31937;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-seven .tax {
+    font-size: 11px;
+    font-weight: 700;
+    color: #444;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 2. Lawson (JP) */
+  #ea-lawson {
+    background: #0068b7;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-lawson .left { width: 295px; }
+  #ea-lawson .brand {
+    background: #fff;
+    color: #0068b7;
+    display: inline-block;
+    font-weight: 900;
+    font-size: 16px;
+    padding: 3px 12px;
+    border-radius: 4px;
+    letter-spacing: 1px;
+    line-height: 1.4;
+  }
+  #ea-lawson .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-lawson .sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: #fde047;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-lawson .url {
+    font-size: 12px;
+    color: #bae6fd;
+    font-weight: 700;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-lawson .badge {
+    background: #e11d48;
+    color: #fff;
+    border-radius: 12px;
+    padding: 14px 16px;
+    text-align: center;
+    width: 145px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-lawson .price {
+    font-size: 34px;
+    font-weight: 900;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-lawson .lbl {
+    font-size: 12px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 3. E-Mart (KR) */
+  #ea-emart {
+    background: #ffb800;
+    color: #18181b;
+    border-bottom: 10px solid #18181b;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-emart .left { width: 290px; }
+  #ea-emart .brand {
+    background: #18181b;
+    color: #ffb800;
+    display: inline-block;
+    font-size: 18px;
+    font-weight: 900;
+    padding: 3px 12px;
+    border-radius: 4px;
+    line-height: 1.4;
+  }
+  #ea-emart .h1 {
+    font-size: 27px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-emart .sub {
+    font-size: 13px;
+    font-weight: 800;
+    color: #7f1d1d;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-emart .url {
+    font-size: 12px;
+    font-weight: 800;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-emart .box {
+    background: #dc2626;
+    color: #fff;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 155px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-emart .price {
+    font-size: 30px;
+    font-weight: 900;
+    color: #fef08a;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-emart .unit {
+    font-size: 12px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 4. SoftBank (JP) */
+  #ea-softbank {
+    background: #f8fafc;
+    color: #0f172a;
+    border-left: 14px solid #64748b;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-softbank .left { width: 295px; }
+  #ea-softbank .brand {
+    font-size: 24px;
+    font-weight: 900;
+    letter-spacing: 0.5px;
+    color: #334155;
+    line-height: 1.4;
+  }
+  #ea-softbank .h1 {
+    font-size: 25px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-softbank .sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: #475569;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-softbank .card {
+    background: #0f172a;
+    color: #fff;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 150px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-softbank .price {
+    font-size: 28px;
+    font-weight: 900;
+    color: #38bdf8;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-softbank .lbl {
+    font-size: 11px;
+    font-weight: 700;
+    margin-top: 4px;
+    color: #cbd5e1;
+    line-height: 1.4;
+  }
+
+  /* 5. NTT Docomo (JP) */
+  #ea-docomo {
+    background: #cc0033;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-docomo .left { width: 290px; }
+  #ea-docomo .brand {
+    font-size: 22px;
+    font-weight: 900;
+    letter-spacing: 0.5px;
+    line-height: 1.4;
+  }
+  #ea-docomo .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-docomo .sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffe4e6;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-docomo .card {
+    background: #fff;
+    color: #cc0033;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 155px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-docomo .price {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-docomo .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    color: #111;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 6. SK Telecom (KR) */
+  #ea-skt {
+    background: linear-gradient(135deg, #111827 0%, #1e1b4b 100%);
+    color: #fff;
+    border-top: 8px solid #ea002c;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-skt .left { width: 290px; }
+  #ea-skt .brand {
+    color: #f47920;
+    font-size: 20px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-skt .h1 {
+    font-size: 25px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-skt .sub {
+    font-size: 13px;
+    color: #cbd5e1;
+    font-weight: 700;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-skt .card {
+    background: #ea002c;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 155px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-skt .price {
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-skt .lbl {
+    font-size: 11px;
+    font-weight: 700;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 7. Uniqlo (JP) */
+  #ea-uniqlo {
+    background: #ffffff;
+    color: #111;
+    border: 8px solid #e60012;
+    padding: 14px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-uniqlo .left { width: 290px; }
+  #ea-uniqlo .brand {
+    background: #e60012;
+    color: #fff;
+    display: inline-block;
+    font-weight: 900;
+    font-size: 18px;
+    padding: 4px 12px;
+    letter-spacing: 1px;
+    line-height: 1.4;
+  }
+  #ea-uniqlo .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-uniqlo .sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: #475569;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-uniqlo .price-box {
+    background: #e60012;
+    color: #fff;
+    padding: 14px 16px;
+    text-align: center;
+    width: 140px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-uniqlo .price {
+    font-size: 34px;
+    font-weight: 900;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-uniqlo .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 8. Nitori (JP) */
+  #ea-nitori {
+    background: #009988;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-nitori .left { width: 295px; }
+  #ea-nitori .brand {
+    font-size: 22px;
+    font-weight: 900;
+    color: #fef08a;
+    line-height: 1.4;
+  }
+  #ea-nitori .h1 {
+    font-size: 24px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-nitori .sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: #ccfbf1;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-nitori .card {
+    background: #fff;
+    color: #009988;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 150px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-nitori .price {
+    font-size: 30px;
+    font-weight: 900;
+    color: #dc2626;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-nitori .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 9. Samsung (KR) */
+  #ea-samsung {
+    background: #0b0f19;
+    color: #fff;
+    border-bottom: 10px solid #1428a0;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-samsung .left { width: 295px; }
+  #ea-samsung .brand {
+    font-size: 22px;
+    font-weight: 900;
+    letter-spacing: 2px;
+    color: #60a5fa;
+    line-height: 1.4;
+  }
+  #ea-samsung .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-samsung .sub {
+    font-size: 13px;
+    color: #94a3b8;
+    font-weight: 700;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-samsung .price-box {
+    background: #1428a0;
+    border-radius: 10px;
+    padding: 14px 10px;
+    text-align: center;
+    width: 170px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-samsung .price {
+    font-size: 21px;
+    font-weight: 900;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-samsung .lbl {
+    font-size: 11px;
+    color: #bfdbfe;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 10. Sakura Dental Clinic (JP - Local) */
+  #ea-dental {
+    background: #e0f2fe;
+    color: #0c4a6e;
+    border-top: 10px solid #0284c7;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-dental .left { width: 320px; }
+  #ea-dental .name {
+    font-size: 24px;
+    font-weight: 900;
+    color: #0369a1;
+    line-height: 1.4;
+  }
+  #ea-dental .h1 {
+    font-size: 17px;
+    font-weight: 800;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-dental .tel {
+    font-size: 20px;
+    font-weight: 900;
+    color: #be123c;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-dental .addr {
+    font-size: 12px;
+    font-weight: 700;
+    color: #334155;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 11. Seoul 24h Locksmith & Plumbing (KR - Local) */
+  #ea-seoulfix {
+    background: #fde047;
+    color: #111;
+    border: 8px solid #111;
+    padding: 12px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ea-seoulfix .top {
+    background: #111;
+    color: #fde047;
+    font-weight: 900;
+    font-size: 13px;
+    padding: 4px 10px;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.4;
+  }
+  #ea-seoulfix .h1 {
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-seoulfix .sub {
+    font-size: 14px;
+    font-weight: 800;
+    line-height: 1.4;
+  }
+  #ea-seoulfix .tel {
+    background: #dc2626;
+    color: #fff;
+    font-size: 18px;
+    font-weight: 900;
+    padding: 5px 12px;
+    text-align: center;
+    line-height: 1.4;
+  }
+
+  /* 12. Daan Auto Repair (TW - Local) */
+  #ea-daanauto {
+    background: #18181b;
+    color: #fff;
+    border-left: 12px solid #ea580c;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-daanauto .left { width: 300px; }
+  #ea-daanauto .kicker {
+    background: #ea580c;
+    color: #fff;
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 900;
+    padding: 2px 8px;
+    line-height: 1.4;
+  }
+  #ea-daanauto .name {
+    font-size: 25px;
+    font-weight: 900;
+    color: #facc15;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-daanauto .sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: #d4d4d8;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-daanauto .tel {
+    font-size: 14px;
+    font-weight: 900;
+    color: #fb923c;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-daanauto .box {
+    background: #ea580c;
+    border-radius: 10px;
+    padding: 12px;
+    text-align: center;
+    width: 145px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-daanauto .price {
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-daanauto .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 13. Tokyo Shaken Center (JP - Local) */
+  #ea-shaken {
+    background: #facc15;
+    color: #111;
+    border-top: 10px solid #dc2626;
+    border-bottom: 10px solid #dc2626;
+    padding: 14px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-shaken .left { width: 300px; }
+  #ea-shaken .kicker {
+    background: #dc2626;
+    color: #fff;
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 900;
+    padding: 2px 8px;
+    line-height: 1.4;
+  }
+  #ea-shaken .h1 {
+    font-size: 25px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-shaken .tel {
+    font-size: 18px;
+    font-weight: 900;
+    color: #b91c1c;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-shaken .addr {
+    font-size: 12px;
+    font-weight: 700;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+  #ea-shaken .box {
+    background: #111;
+    color: #facc15;
+    border-radius: 10px;
+    padding: 14px;
+    text-align: center;
+    width: 150px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-shaken .price {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-shaken .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    color: #fff;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 14. ENEOS (JP - Fuel) */
+  #ea-eneos {
+    background: #00205b;
+    color: #fff;
+    border-bottom: 12px solid #ff5500;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-eneos .left { width: 315px; }
+  #ea-eneos .brand {
+    color: #ff5500;
+    font-size: 28px;
+    font-weight: 900;
+    letter-spacing: 2px;
+    line-height: 1.4;
+  }
+  #ea-eneos .h1 {
+    font-size: 24px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-eneos .sub {
+    font-size: 13px;
+    color: #cbd5e1;
+    font-weight: 700;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-eneos .url {
+    font-size: 12px;
+    color: #fdba74;
+    font-weight: 700;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+
+  /* 15. SOCAR (KR - Mobility) */
+  #ea-socar {
+    background: #00b8ff;
+    color: #0f172a;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-socar .left { width: 295px; }
+  #ea-socar .brand {
+    font-size: 26px;
+    font-weight: 900;
+    color: #fff;
+    letter-spacing: 1px;
+    line-height: 1.4;
+  }
+  #ea-socar .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-socar .sub {
+    font-size: 13px;
+    font-weight: 800;
+    color: #0c4a6e;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-socar .box {
+    background: #0f172a;
+    color: #fff;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 150px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-socar .price {
+    font-size: 26px;
+    font-weight: 900;
+    color: #38bdf8;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-socar .lbl {
+    font-size: 11px;
+    font-weight: 700;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 16. Taipei Metro TPASS (TW - Transit) */
+  #ea-tpass {
+    background: #ffffff;
+    color: #111;
+    border-top: 10px solid #0070bd;
+    border-bottom: 10px solid #008659;
+    padding: 14px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-tpass .left { width: 295px; }
+  #ea-tpass .brand {
+    font-size: 16px;
+    font-weight: 900;
+    color: #0070bd;
+    line-height: 1.4;
+  }
+  #ea-tpass .h1 {
+    font-size: 25px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-tpass .sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: #008659;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-tpass .url {
+    font-size: 12px;
+    font-weight: 700;
+    color: #64748b;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-tpass .card {
+    background: #0070bd;
+    color: #fff;
+    border-radius: 12px;
+    padding: 14px 10px;
+    text-align: center;
+    width: 165px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-tpass .price {
+    font-size: 25px;
+    font-weight: 900;
+    color: #fde047;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-tpass .lbl {
+    font-size: 11px;
+    font-weight: 700;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 17. FamilyMart JP (JP - Food) */
+  #ea-famima {
+    background: #009944;
+    color: #fff;
+    border-bottom: 12px solid #0071bc;
+    padding: 16px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-famima .left { width: 295px; }
+  #ea-famima .brand {
+    background: #fff;
+    color: #0071bc;
+    display: inline-block;
+    font-weight: 900;
+    font-size: 16px;
+    padding: 3px 12px;
+    border-radius: 4px;
+    line-height: 1.4;
+  }
+  #ea-famima .h1 {
+    font-size: 28px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-famima .sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: #dcfce7;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-famima .price-box {
+    background: #fde047;
+    color: #111;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 140px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-famima .price {
+    font-size: 34px;
+    font-weight: 900;
+    color: #b91c1c;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-famima .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 18. CU (KR - Coffee) */
+  #ea-cu {
+    background: #652d90;
+    color: #fff;
+    border-bottom: 10px solid #a6ce39;
+    padding: 16px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-cu .left { width: 295px; }
+  #ea-cu .brand {
+    color: #a6ce39;
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-cu .h1 {
+    font-size: 25px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-cu .sub {
+    font-size: 13px;
+    color: #e9d5ff;
+    font-weight: 700;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-cu .card {
+    background: #a6ce39;
+    color: #111;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 145px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-cu .price {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-cu .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 19. Ikebukuro Ramen Ryu (JP - Local Food) */
+  #ea-ramen {
+    background: #18181b;
+    color: #fef3c7;
+    border: 6px solid #b91c1c;
+    padding: 14px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-ramen .left { width: 300px; }
+  #ea-ramen .kicker {
+    color: #f87171;
+    font-size: 13px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-ramen .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    color: #fff;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+  #ea-ramen .sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: #fde68a;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-ramen .addr {
+    font-size: 12px;
+    color: #cbd5e1;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-ramen .box {
+    background: #b91c1c;
+    color: #fff;
+    border-radius: 10px;
+    padding: 12px;
+    text-align: center;
+    width: 140px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-ramen .price {
+    font-size: 32px;
+    font-weight: 900;
+    color: #fde047;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-ramen .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 20. SMBC Olive (JP - Banking) */
+  #ea-smbc {
+    background: #004831;
+    color: #fff;
+    border-bottom: 10px solid #94c928;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-smbc .left { width: 300px; }
+  #ea-smbc .brand {
+    font-size: 18px;
+    font-weight: 900;
+    color: #94c928;
+    line-height: 1.4;
+  }
+  #ea-smbc .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-smbc .sub {
+    font-size: 13px;
+    color: #d1fae5;
+    font-weight: 700;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-smbc .pct {
+    background: #94c928;
+    color: #004831;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 145px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-smbc .big {
+    font-size: 32px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-smbc .lbl {
+    font-size: 11px;
+    font-weight: 900;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 21. Lotte Card (KR - Banking) */
+  #ea-lotte {
+    background: #1f2937;
+    color: #fff;
+    border-left: 14px solid #e60012;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-lotte .left { width: 295px; }
+  #ea-lotte .brand {
+    color: #f87171;
+    font-size: 20px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-lotte .h1 {
+    font-size: 25px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-lotte .sub {
+    font-size: 13px;
+    color: #cbd5e1;
+    font-weight: 700;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-lotte .card {
+    background: #e60012;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 145px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-lotte .big {
+    font-size: 32px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-lotte .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 22. Cathay United Bank (TW - Banking) */
+  #ea-cathay {
+    background: #009944;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-cathay .left { width: 295px; }
+  #ea-cathay .brand {
+    font-size: 18px;
+    font-weight: 900;
+    color: #fde047;
+    line-height: 1.4;
+  }
+  #ea-cathay .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-cathay .sub {
+    font-size: 13px;
+    color: #dcfce7;
+    font-weight: 700;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-cathay .card {
+    background: #fff;
+    color: #009944;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    width: 145px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+  }
+  #ea-cathay .big {
+    font-size: 32px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-cathay .lbl {
+    font-size: 11px;
+    font-weight: 800;
+    color: #111;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+
+  /* 23. Ueno Art Exhibition (JP - Culture) */
+  #ea-uenoart {
+    background: #f5f0e6;
+    color: #1e1b4b;
+    border-top: 10px solid #1e1b4b;
+    padding: 16px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #ea-uenoart .left { width: 325px; }
+  #ea-uenoart .kicker {
+    font-size: 12px;
+    font-weight: 900;
+    color: #dc2626;
+    letter-spacing: 1px;
+    line-height: 1.4;
+  }
+  #ea-uenoart .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+  #ea-uenoart .sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: #475569;
+    margin-top: 8px;
+    line-height: 1.4;
+  }
+  #ea-uenoart .foot {
+    font-size: 13px;
+    font-weight: 900;
+    color: #1e1b4b;
+    margin-top: 6px;
+    line-height: 1.4;
+  }
+
+  /* 24. Shimokitazawa Music Fest (JP - Culture) */
+  #ea-shimokita {
+    background: #271509;
+    color: #fef3c7;
+    border-right: 14px solid #f97316;
+    padding: 16px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ea-shimokita .kicker {
+    font-size: 12px;
+    font-weight: 900;
+    color: #f97316;
+    letter-spacing: 1.5px;
+    line-height: 1.4;
+  }
+  #ea-shimokita .h1 {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-shimokita .sub {
+    font-size: 13px;
+    font-weight: 700;
+    color: #fde68a;
+    line-height: 1.4;
+  }
+  #ea-shimokita .foot {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 900;
+    color: #fb923c;
+    line-height: 1.4;
+  }
+
+  /* ==================== PORTRAIT (256x512) ==================== */
+
+  /* 25. FamilyMart TW (TW) */
+  #ea-famitw {
+    background: #ffffff;
+    color: #111;
+    border-top: 14px solid #00a040;
+    border-bottom: 14px solid #0071bc;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-align: center;
+  }
+  #ea-famitw .brand {
+    font-size: 22px;
+    font-weight: 900;
+    color: #00a040;
+    line-height: 1.4;
+  }
+  #ea-famitw .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-famitw .promo {
+    background: #0071bc;
+    color: #fff;
+    border-radius: 12px;
+    padding: 14px 10px;
+  }
+  #ea-famitw .big {
+    font-size: 22px;
+    font-weight: 900;
+    color: #fde047;
+    line-height: 1.4;
+  }
+  #ea-famitw .price {
+    font-size: 32px;
+    font-weight: 900;
+    margin-top: 4px;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-famitw .url {
+    font-size: 12px;
+    font-weight: 700;
+    color: #475569;
+    line-height: 1.4;
+  }
+
+  /* 26. Chunghwa Telecom (TW) */
+  #ea-cht {
+    background: linear-gradient(180deg, #004b97 0%, #002b5c 100%);
+    color: #fff;
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ea-cht .brand {
+    font-size: 22px;
+    font-weight: 900;
+    color: #38bdf8;
+    line-height: 1.4;
+  }
+  #ea-cht .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-cht .card {
+    background: rgba(255,255,255,0.12);
+    border: 2px solid #38bdf8;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+  }
+  #ea-cht .speed {
+    font-size: 24px;
+    font-weight: 900;
+    color: #fde047;
+    line-height: 1.4;
+  }
+  #ea-cht .price {
+    font-size: 28px;
+    font-weight: 900;
+    margin-top: 6px;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-cht .url {
+    font-size: 12px;
+    font-weight: 700;
+    color: #bae6fd;
+    line-height: 1.4;
+  }
+
+  /* 27. Rakuten (JP) */
+  #ea-rakuten {
+    background: #bf0000;
+    color: #fff;
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-align: center;
+  }
+  #ea-rakuten .brand {
+    background: #fff;
+    color: #bf0000;
+    font-weight: 900;
+    font-size: 24px;
+    padding: 6px 12px;
+    border-radius: 6px;
+    line-height: 1.4;
+  }
+  #ea-rakuten .h1 {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-rakuten .box {
+    background: #fde047;
+    color: #111;
+    border-radius: 12px;
+    padding: 14px 10px;
+  }
+  #ea-rakuten .big {
+    font-size: 32px;
+    font-weight: 900;
+    color: #bf0000;
+    line-height: 1.4;
+  }
+  #ea-rakuten .lbl {
+    font-size: 13px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+  #ea-rakuten .url {
+    font-size: 13px;
+    font-weight: 700;
+    color: #fecdd3;
+    line-height: 1.4;
+  }
+
+  /* 28. Tokyo Metro (JP) */
+  #ea-tokyometro {
+    background: #00a7db;
+    color: #fff;
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ea-tokyometro .brand {
+    font-size: 20px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-tokyometro .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-tokyometro .ticket {
+    background: #fff;
+    color: #00a7db;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+  }
+  #ea-tokyometro .price {
+    font-size: 36px;
+    font-weight: 900;
+    color: #0f172a;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-tokyometro .lbl {
+    font-size: 12px;
+    font-weight: 800;
+    margin-top: 4px;
+    line-height: 1.4;
+  }
+  #ea-tokyometro .url {
+    font-size: 12px;
+    font-weight: 700;
+    color: #e0f2fe;
+    line-height: 1.4;
+  }
+
+  /* 29. GS25 (KR) */
+  #ea-gs25 {
+    background: #007cff;
+    color: #fff;
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-align: center;
+  }
+  #ea-gs25 .brand {
+    font-size: 32px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    line-height: 1.4;
+  }
+  #ea-gs25 .h1 {
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-gs25 .box {
+    background: #fff;
+    color: #111;
+    border-radius: 12px;
+    padding: 14px 10px;
+  }
+  #ea-gs25 .lbl {
+    font-size: 13px;
+    font-weight: 800;
+    color: #007cff;
+    line-height: 1.4;
+  }
+  #ea-gs25 .price {
+    font-size: 30px;
+    font-weight: 900;
+    color: #dc2626;
+    margin-top: 4px;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-gs25 .url {
+    font-size: 12px;
+    font-weight: 700;
+    color: #dbeafe;
+    line-height: 1.4;
+  }
+
+  /* 30. Tokyo Rental Real Estate (JP) */
+  #ea-realestate {
+    background: #1e293b;
+    color: #fff;
+    border-top: 12px solid #eab308;
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ea-realestate .kicker {
+    font-size: 12px;
+    font-weight: 900;
+    color: #eab308;
+    line-height: 1.4;
+  }
+  #ea-realestate .h1 {
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-realestate .box {
+    background: rgba(255,255,255,0.1);
+    border-left: 4px solid #eab308;
+    padding: 12px;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.4;
+  }
+  #ea-realestate .price {
+    font-size: 26px;
+    font-weight: 900;
+    color: #fde047;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-realestate .url {
+    font-size: 12px;
+    font-weight: 700;
+    color: #cbd5e1;
+    line-height: 1.4;
+  }
+
+  /* 31. Seoul Jazz Festival (KR) */
+  #ea-seouljazz {
+    background: #042f2e;
+    color: #fefce8;
+    border-bottom: 12px solid #fb7185;
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ea-seouljazz .kicker {
+    font-size: 12px;
+    font-weight: 900;
+    color: #fb7185;
+    letter-spacing: 1px;
+    line-height: 1.4;
+  }
+  #ea-seouljazz .h1 {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-seouljazz .date {
+    font-size: 16px;
+    font-weight: 800;
+    color: #fde047;
+    line-height: 1.4;
+  }
+  #ea-seouljazz .price {
+    font-size: 22px;
+    font-weight: 900;
+    color: #fb7185;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-seouljazz .url {
+    font-size: 12px;
+    font-weight: 700;
+    color: #99f6e4;
+    line-height: 1.4;
+  }
+
+  /* 32. Taipei Dangdai Art Fair (TW) */
+  #ea-taipeiart {
+    background: #fafafa;
+    color: #111;
+    border-left: 12px solid #1d4ed8;
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #ea-taipeiart .kicker {
+    font-size: 12px;
+    font-weight: 900;
+    color: #1d4ed8;
+    line-height: 1.4;
+  }
+  #ea-taipeiart .h1 {
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.4;
+  }
+  #ea-taipeiart .venue {
+    font-size: 14px;
+    font-weight: 700;
+    color: #475569;
+    line-height: 1.4;
+  }
+  #ea-taipeiart .price {
+    background: #1d4ed8;
+    color: #fff;
+    padding: 10px;
+    text-align: center;
+    font-size: 22px;
+    font-weight: 900;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  #ea-taipeiart .url {
+    font-size: 12px;
+    font-weight: 800;
+    color: #1d4ed8;
+    line-height: 1.4;
+  }
+</style>
+</head>
+<body>
+<div id="landscape-grid">
+  <!-- 1: 7-Eleven (JP) -->
+  <div class="ad-landscape" id="ea-seven">
+    <div class="left">
+      <div class="brand">7-ELEVEN</div>
+      <div class="h1">できたてセブンカフェ<br>挽きたての香り</div>
+      <div class="sub">全国のセブン-イレブンで好評発売中</div>
+      <div class="url">sej.co.jp</div>
+    </div>
+    <div class="price-card">
+      <div class="price">¥120</div>
+      <div class="tax">ホットコーヒー R (税込)</div>
+    </div>
+  </div>
+
+  <!-- 2: Lawson (JP) -->
+  <div class="ad-landscape" id="ea-lawson">
+    <div class="left">
+      <div class="brand">LAWSON</div>
+      <div class="h1">からあげクン<br>今だけ1個増量！</div>
+      <div class="sub">レギュラー・レッド・チーズ対象</div>
+      <div class="url">lawson.co.jp</div>
+    </div>
+    <div class="badge">
+      <div class="price">¥248</div>
+      <div class="lbl">期間限定 (税込)</div>
+    </div>
+  </div>
+
+  <!-- 3: E-Mart (KR) -->
+  <div class="ad-landscape" id="ea-emart">
+    <div class="left">
+      <div class="brand">emart 이마트</div>
+      <div class="h1">주말 신선식품 초특가전</div>
+      <div class="sub">신세계포인트 적립 시 30% 할인</div>
+      <div class="url">emart.co.kr</div>
+    </div>
+    <div class="box">
+      <div class="price">₩8,900</div>
+      <div class="unit">한우 등심 100g</div>
+    </div>
+  </div>
+
+  <!-- 4: SoftBank (JP) -->
+  <div class="ad-landscape" id="ea-softbank">
+    <div class="left">
+      <div class="brand">SoftBank</div>
+      <div class="h1">メリハリ無制限＋ 5G</div>
+      <div class="sub">家族割引適用でずっとおトク · softbank.jp</div>
+    </div>
+    <div class="card">
+      <div class="price">¥4,928</div>
+      <div class="lbl">月額 / 税込</div>
+    </div>
+  </div>
+
+  <!-- 5: NTT Docomo (JP) -->
+  <div class="ad-landscape" id="ea-docomo">
+    <div class="left">
+      <div class="brand">NTT docomo</div>
+      <div class="h1">ドコモ光 1ギガ<br>高速自宅Wi-Fi</div>
+      <div class="sub">スマホとセットで割引 · docomo.ne.jp</div>
+    </div>
+    <div class="card">
+      <div class="price">¥5,720</div>
+      <div class="lbl">戸建て月額 (税込)</div>
+    </div>
+  </div>
+
+  <!-- 6: SK Telecom (KR) -->
+  <div class="ad-landscape" id="ea-skt">
+    <div class="left">
+      <div class="brand">SK telecom 5GX</div>
+      <div class="h1">데이터 완전 무제한 + 멤버십 혜택</div>
+      <div class="sub">전국 초고속 5G · tworld.co.kr</div>
+    </div>
+    <div class="card">
+      <div class="price">₩89,000</div>
+      <div class="lbl">프라임 월 요금</div>
+    </div>
+  </div>
+
+  <!-- 7: Uniqlo (JP) -->
+  <div class="ad-landscape" id="ea-uniqlo">
+    <div class="left">
+      <div class="brand">UNIQLO</div>
+      <div class="h1">ヒートテック感謝祭</div>
+      <div class="sub">薄くて暖かい冬の定番インナー · uniqlo.co.jp</div>
+    </div>
+    <div class="price-box">
+      <div class="price">¥990</div>
+      <div class="lbl">感謝祭特別価格</div>
+    </div>
+  </div>
+
+  <!-- 8: Nitori (JP) -->
+  <div class="ad-landscape" id="ea-nitori">
+    <div class="left">
+      <div class="brand">お、ねだん以上。ニトリ</div>
+      <div class="h1">Nクール 敷きパッド</div>
+      <div class="sub">ひんやり快適で朝までぐっすり · nitori-net.jp</div>
+    </div>
+    <div class="card">
+      <div class="price">¥2,990</div>
+      <div class="lbl">シングルサイズ</div>
+    </div>
+  </div>
+
+  <!-- 9: Samsung (KR) -->
+  <div class="ad-landscape" id="ea-samsung">
+    <div class="left">
+      <div class="brand">SAMSUNG</div>
+      <div class="h1">Galaxy AI 시대의 시작</div>
+      <div class="sub">실시간 통역 · 초고화질 카메라 · samsung.co.kr</div>
+    </div>
+    <div class="price-box">
+      <div class="price">₩1,155,000</div>
+      <div class="lbl">자급제 256GB 기준</div>
+    </div>
+  </div>
+
+  <!-- 10: Sakura Dental Clinic (JP) -->
+  <div class="ad-landscape" id="ea-dental">
+    <div class="left">
+      <div class="name">さくら歯科クリニック</div>
+      <div class="h1">痛くない・丁寧な一般歯科・審美歯科</div>
+      <div class="tel">TEL 03-5412-8811</div>
+      <div class="addr">渋谷駅ハチ公口 徒歩3分 · 平日20時まで診療</div>
+    </div>
+    <svg width="88" height="88" viewBox="0 0 88 88" fill="none">
+      <circle cx="44" cy="44" r="38" fill="#0284c7"/>
+      <path d="M30 28C26 28 24 34 26 42C28 50 31 64 36 64C40 64 41 52 44 52C47 52 48 64 52 64C57 64 60 50 62 42C64 34 62 28 58 28C53 28 49 32 44 32C39 32 35 28 30 28Z" fill="#fff"/>
+    </svg>
+  </div>
+
+  <!-- 11: Seoul 24h Locksmith & Plumbing (KR) -->
+  <div class="ad-landscape" id="ea-seoulfix">
+    <div class="top"><span>24시간 긴급출동</span><span>서울 전지역 20분 도착</span></div>
+    <div class="h1">열쇠 · 도어락 · 누수 · 배관</div>
+    <div class="sub">변기·하수구 막힘 완벽 해결 / 출장비 무료</div>
+    <div class="tel">긴급전화 010-4821-7790</div>
+  </div>
+
+  <!-- 12: Daan Auto Repair (TW) -->
+  <div class="ad-landscape" id="ea-daanauto">
+    <div class="left">
+      <div class="kicker">專業汽車保修</div>
+      <div class="name">大安汽車保修廠</div>
+      <div class="sub">電腦診斷 · 四輪定位 · 冷氣健檢</div>
+      <div class="tel">02-2704-3318 · 復興南路二段</div>
+    </div>
+    <div class="box">
+      <div class="price">NT$1,680</div>
+      <div class="lbl">小保養特惠套餐</div>
+    </div>
+  </div>
+
+  <!-- 13: Tokyo Shaken Center (JP) -->
+  <div class="ad-landscape" id="ea-shaken">
+    <div class="left">
+      <div class="kicker">最短45分スピード車検</div>
+      <div class="h1">東京車検センター</div>
+      <div class="tel">0120-884-919</div>
+      <div class="addr">足立区国道4号沿い · 土日祝も営業</div>
+    </div>
+    <div class="box">
+      <div class="price">¥39,800</div>
+      <div class="lbl">軽自動車 総額</div>
+    </div>
+  </div>
+
+  <!-- 14: ENEOS (JP) -->
+  <div class="ad-landscape" id="ea-eneos">
+    <div class="left">
+      <div class="brand">ENEOS</div>
+      <div class="h1">EneKeyでスマート給油！</div>
+      <div class="sub">ハイオク・レギュラー・軽油がおトク</div>
+      <div class="url">eneos.co.jp</div>
+    </div>
+    <svg width="88" height="88" viewBox="0 0 88 88" fill="none">
+      <circle cx="44" cy="44" r="36" fill="#ff5500"/>
+      <path d="M44 20C44 20 26 42 26 54C26 64 34 72 44 72C54 72 62 64 62 54C62 42 44 20 44 20Z" fill="#fff"/>
+    </svg>
+  </div>
+
+  <!-- 15: SOCAR (KR) -->
+  <div class="ad-landscape" id="ea-socar">
+    <div class="left">
+      <div class="brand">SOCAR 쏘카</div>
+      <div class="h1">지금 필요한 순간, 바로 출발</div>
+      <div class="sub">전국 4,500개 쏘카존 · socar.kr</div>
+    </div>
+    <div class="box">
+      <div class="price">₩15,000</div>
+      <div class="lbl">첫 이용 50% 할인</div>
+    </div>
+  </div>
+
+  <!-- 16: Taipei Metro TPASS (TW) -->
+  <div class="ad-landscape" id="ea-tpass">
+    <div class="left">
+      <div class="brand">台北捷運 TPASS</div>
+      <div class="h1">基北北桃 都會通月票</div>
+      <div class="sub">30天無限次搭乘捷運・公車・台鐵</div>
+      <div class="url">trtc.com.tw</div>
+    </div>
+    <div class="card">
+      <div class="price">NT$1,200</div>
+      <div class="lbl">30日吃到飽</div>
+    </div>
+  </div>
+
+  <!-- 17: FamilyMart JP (JP) -->
+  <div class="ad-landscape" id="ea-famima">
+    <div class="left">
+      <div class="brand">FamilyMart</div>
+      <div class="h1">揚げたてファミチキ！</div>
+      <div class="sub">サクサク衣とジューシーなお肉 · family.co.jp</div>
+    </div>
+    <div class="price-box">
+      <div class="price">¥230</div>
+      <div class="lbl">1個 (税込)</div>
+    </div>
+  </div>
+
+  <!-- 18: CU (KR) -->
+  <div class="ad-landscape" id="ea-cu">
+    <div class="left">
+      <div class="brand">CU</div>
+      <div class="h1">get 커피 아이스 아메리카노</div>
+      <div class="sub">콜롬비아·에티오피아 블렌딩 · bgfretail.co.kr</div>
+    </div>
+    <div class="card">
+      <div class="price">₩1,800</div>
+      <div class="lbl">XL 대용량</div>
+    </div>
+  </div>
+
+  <!-- 19: Ikebukuro Ramen Ryu (JP) -->
+  <div class="ad-landscape" id="ea-ramen">
+    <div class="left">
+      <div class="kicker">本場・濃厚豚骨</div>
+      <div class="h1">博多ラーメン 龍</div>
+      <div class="sub">特製チャーシュー麺 · 替玉1玉無料！</div>
+      <div class="addr">池袋駅東口 徒歩2分 · 深夜2時まで</div>
+    </div>
+    <div class="box">
+      <div class="price">¥880</div>
+      <div class="lbl">税込価格</div>
+    </div>
+  </div>
+
+  <!-- 20: SMBC Olive (JP) -->
+  <div class="ad-landscape" id="ea-smbc">
+    <div class="left">
+      <div class="brand">三井住友銀行 Olive</div>
+      <div class="h1">スマホで始める次世代口座</div>
+      <div class="sub">対象コンビニ・飲食店でVポイント還元 · smbc.co.jp</div>
+    </div>
+    <div class="pct">
+      <div class="big">7%</div>
+      <div class="lbl">最大ポイント還元</div>
+    </div>
+  </div>
+
+  <!-- 21: Lotte Card (KR) -->
+  <div class="ad-landscape" id="ea-lotte">
+    <div class="left">
+      <div class="brand">LOTTE CARD</div>
+      <div class="h1">LOCA 365 생활비 할인</div>
+      <div class="sub">공과금·대중교통·배달앱 할인 · lottecard.co.kr</div>
+    </div>
+    <div class="card">
+      <div class="big">10%</div>
+      <div class="lbl">매월 청구할인</div>
+    </div>
+  </div>
+
+  <!-- 22: Cathay United Bank (TW) -->
+  <div class="ad-landscape" id="ea-cathay">
+    <div class="left">
+      <div class="brand">國泰世華銀行</div>
+      <div class="h1">CUBE 卡 權益隨選切換</div>
+      <div class="sub">指定百貨餐飲消費回饋無上限 · cathaybk.com.tw</div>
+    </div>
+    <div class="card">
+      <div class="big">3%</div>
+      <div class="lbl">小樹點回饋</div>
+    </div>
+  </div>
+
+  <!-- 23: Ueno Art Exhibition (JP) -->
+  <div class="ad-landscape" id="ea-uenoart">
+    <div class="left">
+      <div class="kicker">特別展 2026</div>
+      <div class="h1">印象派と光の絵画展</div>
+      <div class="sub">上野・国立西洋美術館 · 10月12日〜12月20日</div>
+      <div class="foot">一般 <span class="nowrap">¥1,800</span> · nmwa.go.jp</div>
+    </div>
+    <svg width="84" height="84" viewBox="0 0 84 84" fill="none">
+      <rect x="6" y="6" width="72" height="72" stroke="#1e1b4b" stroke-width="6" fill="#fde68a"/>
+      <circle cx="42" cy="36" r="14" fill="#dc2626"/>
+      <path d="M12 68L34 44L52 60L64 48L74 68H12Z" fill="#1e1b4b"/>
+    </svg>
+  </div>
+
+  <!-- 24: Shimokitazawa Music Fest (JP) -->
+  <div class="ad-landscape" id="ea-shimokita">
+    <div class="kicker">SHIMOKITAZAWA INDIE FES</div>
+    <div class="h1">下北沢インディー音楽祭</div>
+    <div class="sub">15会場サーキットライブ · 11月3日(祝) 12:00開演</div>
+    <div class="foot"><span>前売 <span class="nowrap">¥3,500</span></span><span>shimokita-fes.jp</span></div>
+  </div>
+</div>
+
+<div id="portrait-grid">
+  <!-- 25: FamilyMart TW (TW) -->
+  <div class="ad-portrait" id="ea-famitw">
+    <div class="brand">全家 FamilyMart</div>
+    <div class="h1">Let's Café<br>經典美式咖啡</div>
+    <div class="promo">
+      <div class="big">大杯買一送一</div>
+      <div class="price">NT$45</div>
+    </div>
+    <div class="url">family.com.tw</div>
+  </div>
+
+  <!-- 26: Chunghwa Telecom (TW) -->
+  <div class="ad-portrait" id="ea-cht">
+    <div class="brand">中華電信</div>
+    <div class="h1">HiNet 光世代<br>極速飆網</div>
+    <div class="card">
+      <div class="speed">500M / 500M</div>
+      <div class="price">NT$1,099</div>
+    </div>
+    <div class="url">cht.com.tw</div>
+  </div>
+
+  <!-- 27: Rakuten (JP) -->
+  <div class="ad-portrait" id="ea-rakuten">
+    <div class="brand">楽天市場</div>
+    <div class="h1">楽天スーパー<br>SALE 開催中！</div>
+    <div class="box">
+      <div class="big">最大45倍</div>
+      <div class="lbl">ポイント還元キャンペーン</div>
+    </div>
+    <div class="url">rakuten.co.jp</div>
+  </div>
+
+  <!-- 28: Tokyo Metro (JP) -->
+  <div class="ad-portrait" id="ea-tokyometro">
+    <div class="brand">東京メトロ</div>
+    <div class="h1">東京メトロ<br>24時間券</div>
+    <div class="ticket">
+      <div class="price">¥600</div>
+      <div class="lbl">都内全線1日乗り放題</div>
+    </div>
+    <div class="url">tokyometro.jp</div>
+  </div>
+
+  <!-- 29: GS25 (KR) -->
+  <div class="ad-portrait" id="ea-gs25">
+    <div class="brand">GS25</div>
+    <div class="h1">혜자로운 집밥<br>제육볶음 도시락</div>
+    <div class="box">
+      <div class="lbl">든든한 한 끼 특가</div>
+      <div class="price">₩4,900</div>
+    </div>
+    <div class="url">gsretail.co.kr</div>
+  </div>
+
+  <!-- 30: Tokyo Real Estate (JP) -->
+  <div class="ad-portrait" id="ea-realestate">
+    <div class="kicker">都心賃貸マンション</div>
+    <div class="h1">渋谷・新宿<br>駅徒歩5分圏内</div>
+    <div class="box">1LDK · 敷金礼金0円<br>オートロック・宅配BOX完備</div>
+    <div class="price">¥118,000〜</div>
+    <div class="url">tokyo-sumai.jp</div>
+  </div>
+
+  <!-- 31: Seoul Jazz Festival (KR) -->
+  <div class="ad-portrait" id="ea-seouljazz">
+    <div class="kicker">SEOUL JAZZ 2026</div>
+    <div class="h1">서울 재즈<br>페스티벌</div>
+    <div class="date">5월 29일 — 31일<br>올림픽공원 88잔디마당</div>
+    <div class="price">1일권 ₩165,000</div>
+    <div class="url">seouljazz.co.kr</div>
+  </div>
+
+  <!-- 32: Taipei Dangdai Art Fair (TW) -->
+  <div class="ad-portrait" id="ea-taipeiart">
+    <div class="kicker">TAIPEI ART FAIR</div>
+    <div class="h1">2026 台北當代<br>藝術博覽會</div>
+    <div class="venue">南港展覽館一館<br>5月8日 — 5月10日</div>
+    <div class="price">早鳥票 NT$550</div>
+    <div class="url">taipeidangdai.tw</div>
+  </div>
+</div>
+</body>
+</html>

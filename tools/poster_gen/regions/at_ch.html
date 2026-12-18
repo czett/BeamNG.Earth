@@ -1,0 +1,2537 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>AT &amp; CH Street Billboards &amp; City-Lights (2048x2048)</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 2048px;
+    height: 2048px;
+    overflow: hidden;
+    background: #111;
+    font-family: 'Inter', 'Noto Sans', 'Liberation Sans', 'DejaVu Sans', sans-serif;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  #landscape-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 512px);
+    grid-template-rows: repeat(6, 256px);
+    width: 2048px;
+    height: 1536px;
+  }
+
+  #portrait-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 256px);
+    grid-template-rows: 512px;
+    width: 2048px;
+    height: 512px;
+  }
+
+  .ad-landscape {
+    width: 512px;
+    height: 256px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .ad-portrait {
+    width: 256px;
+    height: 512px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .nowrap, .price {
+    white-space: nowrap;
+    line-height: 1.25 !important;
+  }
+
+  /* L01: BILLA (AT) */
+  .ac-billa {
+    background: #ffd500;
+    color: #111;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #e2001a;
+  }
+  .ac-billa .top {
+    background: #e2001a;
+    color: #fff;
+    padding: 8px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-billa .brand {
+    font-size: 24px;
+    font-weight: 900;
+    letter-spacing: 2px;
+    line-height: 1.1;
+  }
+  .ac-billa .pill {
+    background: #ffd500;
+    color: #111;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-billa .mid {
+    padding: 12px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-billa h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-billa p {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    color: #333;
+    line-height: 1.25;
+  }
+  .ac-billa .price-circle {
+    background: #e2001a;
+    color: #ffd500;
+    border: 4px solid #fff;
+    border-radius: 50%;
+    width: 128px;
+    height: 128px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .ac-billa .price-circle .price {
+    font-size: 32px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-billa .foot {
+    padding: 0 18px 8px;
+    font-size: 11px;
+    font-weight: 800;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L02: MIGROS (CH) */
+  .ac-migros {
+    background: #ffffff;
+    color: #222;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #ff6600;
+  }
+  .ac-migros .top {
+    padding: 12px 18px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-migros .brand {
+    color: #ff6600;
+    font-size: 26px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    line-height: 1.1;
+  }
+  .ac-migros .hit {
+    background: #ff6600;
+    color: #fff;
+    padding: 4px 12px;
+    font-size: 12px;
+    font-weight: 900;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .ac-migros .mid {
+    padding: 8px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-migros h2 {
+    margin: 0 0 6px 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-migros p {
+    margin: 0;
+    font-size: 13px;
+    color: #555;
+    line-height: 1.25;
+  }
+  .ac-migros .price-tag {
+    background: #ff6600;
+    color: #fff;
+    padding: 12px 16px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .ac-migros .price-tag .price {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-migros .foot {
+    background: #f3f4f6;
+    padding: 6px 18px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #555;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L03: HOFER (AT) */
+  .ac-hofer {
+    background: #003c7d;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-left: 14px solid #ff6a00;
+  }
+  .ac-hofer .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-hofer .brand {
+    background: #fff;
+    color: #003c7d;
+    padding: 4px 14px;
+    font-size: 20px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    line-height: 1.1;
+  }
+  .ac-hofer .bio {
+    background: #2e8b57;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .ac-hofer .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-hofer h2 {
+    margin: 0 0 6px 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-hofer p {
+    margin: 0;
+    font-size: 13px;
+    color: #cfe3ff;
+    line-height: 1.25;
+  }
+  .ac-hofer .price-box {
+    background: #ffd100;
+    color: #003c7d;
+    padding: 12px 16px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .ac-hofer .price-box .price {
+    font-size: 34px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-hofer .foot {
+    font-size: 11px;
+    color: #b5d2f8;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L04: A1 (AT) */
+  .ac-a1 {
+    background: #141414;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 8px solid #e2001a;
+  }
+  .ac-a1 .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-a1 .brand {
+    font-size: 28px;
+    font-weight: 900;
+    color: #e2001a;
+    line-height: 1.1;
+  }
+  .ac-a1 .badge {
+    background: #00a3e0;
+    color: #fff;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .ac-a1 .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-a1 h2 {
+    margin: 0 0 6px 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-a1 p {
+    margin: 0;
+    font-size: 13px;
+    color: #cbd5e1;
+    line-height: 1.25;
+  }
+  .ac-a1 .price-box {
+    background: #e2001a;
+    color: #fff;
+    padding: 10px 16px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .ac-a1 .price-box .price {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-a1 .foot {
+    font-size: 12px;
+    color: #aaa;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L05: Swisscom (CH) */
+  .ac-swisscom {
+    background: linear-gradient(135deg, #001155 0%, #003399 100%);
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ac-swisscom .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-swisscom .brand {
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-swisscom .domain {
+    font-size: 12px;
+    font-weight: 800;
+    background: rgba(255,255,255,0.18);
+    padding: 4px 10px;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .ac-swisscom .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-swisscom h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-swisscom p {
+    margin: 0;
+    font-size: 13px;
+    color: #cce0ff;
+    line-height: 1.25;
+  }
+  .ac-swisscom .price-pill {
+    background: #fff;
+    color: #001155;
+    padding: 10px 16px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .ac-swisscom .price-pill .price {
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-swisscom .foot {
+    font-size: 12px;
+    color: #b3d1ff;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L06: Magenta (AT) */
+  .ac-magenta {
+    background: #e20074;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ac-magenta .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-magenta .brand {
+    font-size: 26px;
+    font-weight: 900;
+    letter-spacing: 0.5px;
+    line-height: 1.1;
+  }
+  .ac-magenta .tag {
+    background: #111;
+    color: #fff;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .ac-magenta .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-magenta h2 {
+    margin: 0 0 6px 0;
+    font-size: 27px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-magenta p {
+    margin: 0;
+    font-size: 13px;
+    color: #ffd6eb;
+    line-height: 1.25;
+  }
+  .ac-magenta .price-box {
+    background: #fff;
+    color: #e20074;
+    padding: 10px 16px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .ac-magenta .price-box .price {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-magenta .foot {
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L07: XXXLutz (AT) */
+  .ac-lutz {
+    background: #e30613;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #fff;
+  }
+  .ac-lutz .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-lutz .brand {
+    background: #fff;
+    color: #e30613;
+    padding: 4px 12px;
+    font-size: 22px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-lutz .pill {
+    background: #ffd500;
+    color: #111;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-lutz .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-lutz h2 {
+    margin: 0 0 6px 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-lutz p {
+    margin: 0;
+    font-size: 13px;
+    color: #ffe0e0;
+    line-height: 1.25;
+  }
+  .ac-lutz .price-box {
+    background: #111;
+    color: #ffd500;
+    padding: 12px 16px;
+    text-align: center;
+  }
+  .ac-lutz .price-box .price {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-lutz .foot {
+    font-size: 12px;
+    font-weight: 800;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L08: HORNBACH CH */
+  .ac-hornbach {
+    background: #ff6600;
+    color: #111;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 8px solid #111;
+  }
+  .ac-hornbach .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-hornbach .brand {
+    background: #111;
+    color: #ff6600;
+    padding: 4px 12px;
+    font-size: 19px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    line-height: 1.1;
+  }
+  .ac-hornbach .ch-tag {
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-hornbach .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-hornbach h2 {
+    margin: 0 0 6px 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-hornbach p {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  .ac-hornbach .price-box {
+    background: #111;
+    color: #ff6600;
+    padding: 10px 16px;
+    text-align: center;
+  }
+  .ac-hornbach .price-box .price {
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-hornbach .foot {
+    font-size: 12px;
+    font-weight: 800;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L09: OBI AT */
+  .ac-obi {
+    background: #f5f5f5;
+    color: #222;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-left: 14px solid #ff6200;
+  }
+  .ac-obi .left {
+    width: 300px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ac-obi .brand {
+    background: #ff6200;
+    color: #fff;
+    font-size: 20px;
+    font-weight: 900;
+    padding: 4px 12px;
+    width: fit-content;
+    line-height: 1.1;
+  }
+  .ac-obi h2 {
+    margin: 0 0 6px 0;
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-obi p {
+    margin: 0;
+    font-size: 13px;
+    color: #555;
+    line-height: 1.25;
+  }
+  .ac-obi .right {
+    background: #fff;
+    border: 2px solid #ddd;
+    padding: 14px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .ac-obi .price {
+    background: #ff6200;
+    color: #fff;
+    font-size: 28px;
+    font-weight: 900;
+    padding: 6px 14px;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+
+  /* L10: Autohaus Gruber §57a Pickerl (AT) */
+  .ac-pickerl {
+    background: #ffd000;
+    color: #111;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 6px solid #111;
+  }
+  .ac-pickerl .bar {
+    background: #c81010;
+    color: #fff;
+    padding: 6px 14px;
+    font-size: 14px;
+    font-weight: 900;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.1;
+  }
+  .ac-pickerl .body {
+    padding: 8px 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-pickerl h2 {
+    margin: 0 0 4px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-pickerl p {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 800;
+    line-height: 1.2;
+  }
+  .ac-pickerl .tel {
+    margin-top: 8px;
+    background: #111;
+    color: #ffd000;
+    padding: 4px 10px;
+    font-size: 15px;
+    font-weight: 900;
+    display: inline-block;
+    line-height: 1.1;
+  }
+  .ac-pickerl .price-box {
+    background: #fff;
+    border: 3px solid #111;
+    padding: 10px 14px;
+    text-align: center;
+  }
+  .ac-pickerl .price-box .price {
+    font-size: 28px;
+    font-weight: 900;
+    color: #c81010;
+    line-height: 1.1;
+  }
+  .ac-pickerl .foot {
+    background: #111;
+    color: #fff;
+    padding: 5px 14px;
+    font-size: 11px;
+    font-weight: 700;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L11: Garage Keller AG (CH) */
+  .ac-mfk {
+    background: #1f2937;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 8px solid #d52b1e;
+  }
+  .ac-mfk .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-mfk .name {
+    font-size: 18px;
+    font-weight: 900;
+    color: #fbbf24;
+    line-height: 1.1;
+  }
+  .ac-mfk .ch {
+    background: #d52b1e;
+    color: #fff;
+    padding: 3px 8px;
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-mfk .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-mfk h2 {
+    margin: 0 0 6px 0;
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-mfk p {
+    margin: 0;
+    font-size: 13px;
+    color: #d1d5db;
+    line-height: 1.25;
+  }
+  .ac-mfk .price-box {
+    background: #fff;
+    color: #111;
+    padding: 10px 14px;
+    border-left: 6px solid #d52b1e;
+    text-align: center;
+  }
+  .ac-mfk .price-box .price {
+    font-size: 24px;
+    font-weight: 900;
+    color: #d52b1e;
+    line-height: 1.1;
+  }
+  .ac-mfk .foot {
+    font-size: 12px;
+    font-weight: 800;
+    color: #fbbf24;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L12: Skiservice Hochkönig (AT) */
+  .ac-ski {
+    background: linear-gradient(135deg, #003566 0%, #006494 100%);
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #ff8500;
+  }
+  .ac-ski .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-ski .brand {
+    background: #ff8500;
+    color: #111;
+    padding: 4px 12px;
+    font-size: 14px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-ski .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-ski h2 {
+    margin: 0 0 6px 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-ski p {
+    margin: 0;
+    font-size: 13px;
+    color: #dbeafe;
+    line-height: 1.25;
+  }
+  .ac-ski .price-box {
+    background: #fff;
+    color: #003566;
+    padding: 10px 14px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .ac-ski .price-box .price {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-ski .foot {
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L13: OMV (AT) */
+  .ac-omv {
+    background: #003865;
+    color: #fff;
+    padding: 18px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 10px solid #00965e;
+  }
+  .ac-omv .left {
+    width: 315px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ac-omv .brand {
+    font-size: 28px;
+    font-weight: 900;
+    letter-spacing: 2px;
+    line-height: 1.1;
+  }
+  .ac-omv h2 {
+    margin: 0 0 6px 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-omv p {
+    margin: 0;
+    font-size: 13px;
+    color: #cce6ff;
+    line-height: 1.25;
+  }
+  .ac-omv .foot {
+    font-size: 12px;
+    color: #7ee8b7;
+    font-weight: 800;
+    line-height: 1.15;
+  }
+
+  /* L14: ÖBB (AT) */
+  .ac-oebb {
+    background: #c00018;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ac-oebb .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-oebb .brand {
+    font-size: 28px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    line-height: 1.1;
+  }
+  .ac-oebb .tag {
+    background: #fff;
+    color: #c00018;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .ac-oebb .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-oebb h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-oebb p {
+    margin: 0;
+    font-size: 13px;
+    color: #ffd9de;
+    line-height: 1.25;
+  }
+  .ac-oebb .price-box {
+    background: #fff;
+    color: #c00018;
+    padding: 10px 16px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .ac-oebb .price-box .price {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-oebb .foot {
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L15: SBB CFF FFS (CH) */
+  .ac-sbb {
+    background: #ffffff;
+    color: #111;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #eb0000;
+  }
+  .ac-sbb .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-sbb .brand {
+    color: #eb0000;
+    font-size: 22px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    line-height: 1.1;
+  }
+  .ac-sbb .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-sbb h2 {
+    margin: 0 0 6px 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-sbb p {
+    margin: 0;
+    font-size: 13px;
+    color: #444;
+    line-height: 1.25;
+  }
+  .ac-sbb .price-box {
+    background: #eb0000;
+    color: #fff;
+    padding: 10px 16px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .ac-sbb .price-box .price {
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-sbb .foot {
+    font-size: 12px;
+    font-weight: 800;
+    color: #eb0000;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L16: SPAR (AT) */
+  .ac-spar {
+    background: #007a33;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #e30613;
+  }
+  .ac-spar .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-spar .brand {
+    background: #e30613;
+    color: #fff;
+    padding: 4px 14px;
+    font-size: 22px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    line-height: 1.1;
+  }
+  .ac-spar .tag {
+    background: #ffd500;
+    color: #111;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-spar .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-spar h2 {
+    margin: 0 0 6px 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-spar p {
+    margin: 0;
+    font-size: 13px;
+    color: #d4f4df;
+    line-height: 1.25;
+  }
+  .ac-spar .price-box {
+    background: #ffd500;
+    color: #e30613;
+    padding: 10px 16px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .ac-spar .price-box .price {
+    font-size: 32px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-spar .foot {
+    font-size: 12px;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L17: Denner (CH) */
+  .ac-denner {
+    background: #d40000;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ac-denner .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-denner .brand {
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-denner .pill {
+    background: #ffdd00;
+    color: #111;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-denner .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-denner h2 {
+    margin: 0 0 6px 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-denner p {
+    margin: 0;
+    font-size: 13px;
+    color: #ffe0e0;
+    line-height: 1.25;
+  }
+  .ac-denner .price-box {
+    background: #ffdd00;
+    color: #111;
+    padding: 10px 16px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .ac-denner .price-box .price {
+    font-size: 26px;
+    font-weight: 900;
+    color: #d40000;
+    line-height: 1.1;
+  }
+  .ac-denner .foot {
+    font-size: 12px;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L18: Stiegl (AT) */
+  .ac-stiegl {
+    background: #8c0f16;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 6px solid #d4af37;
+  }
+  .ac-stiegl .left {
+    width: 310px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ac-stiegl .brand {
+    color: #d4af37;
+    font-size: 18px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    line-height: 1.1;
+  }
+  .ac-stiegl h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-stiegl p {
+    margin: 0;
+    font-size: 13px;
+    color: #f8d7da;
+    line-height: 1.25;
+  }
+  .ac-stiegl .foot {
+    font-size: 12px;
+    color: #e6c97a;
+    line-height: 1.15;
+  }
+  .ac-stiegl .price-seal {
+    background: #d4af37;
+    color: #5c060b;
+    padding: 14px 18px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .ac-stiegl .price-seal .price {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+
+  /* L19: Raiffeisen (AT) */
+  .ac-raiffeisen {
+    background: #ffed00;
+    color: #111;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-left: 14px solid #111;
+  }
+  .ac-raiffeisen .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-raiffeisen .brand {
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-raiffeisen .x-mark {
+    background: #111;
+    color: #ffed00;
+    padding: 4px 10px;
+    font-size: 14px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-raiffeisen h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-raiffeisen p {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    color: #333;
+    line-height: 1.25;
+  }
+  .ac-raiffeisen .foot {
+    background: #111;
+    color: #ffed00;
+    padding: 7px 14px;
+    font-size: 12px;
+    font-weight: 900;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L20: PostFinance (CH) */
+  .ac-postfinance {
+    background: #ffcc00;
+    color: #1f1f1f;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ac-postfinance .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-postfinance .brand {
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-postfinance .ch {
+    background: #1f1f1f;
+    color: #ffcc00;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .ac-postfinance h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-postfinance p {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  .ac-postfinance .foot {
+    background: #fff;
+    padding: 7px 14px;
+    font-size: 12px;
+    font-weight: 900;
+    display: flex;
+    justify-content: space-between;
+    border-radius: 4px;
+    line-height: 1.15;
+  }
+
+  /* L21: win2day (AT) */
+  .ac-win2day {
+    background: linear-gradient(135deg, #1b1464 0%, #00687a 100%);
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ac-win2day .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-win2day .brand {
+    font-size: 24px;
+    font-weight: 900;
+    color: #ffd500;
+    line-height: 1.1;
+  }
+  .ac-win2day .age {
+    border: 2px solid #fff;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 900;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .ac-win2day h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-win2day p {
+    margin: 0;
+    font-size: 13px;
+    color: #d1f4fa;
+    line-height: 1.25;
+  }
+  .ac-win2day .foot {
+    font-size: 11px;
+    color: #b5e3eb;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L22: Cineplexx (AT) */
+  .ac-cineplexx {
+    background: #0e1326;
+    color: #fff;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 8px solid #c8102e;
+  }
+  .ac-cineplexx .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-cineplexx .brand {
+    color: #c8102e;
+    background: #fff;
+    padding: 4px 12px;
+    font-size: 18px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-cineplexx .tag {
+    background: #ffd500;
+    color: #111;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-cineplexx .mid {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-cineplexx h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-cineplexx p {
+    margin: 0;
+    font-size: 13px;
+    color: #cbd5e1;
+    line-height: 1.25;
+  }
+  .ac-cineplexx .ticket {
+    background: #c8102e;
+    color: #fff;
+    padding: 10px 16px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .ac-cineplexx .ticket .price {
+    font-size: 30px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-cineplexx .foot {
+    font-size: 12px;
+    color: #94a3b8;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L23: Lindenhof Openair (CH) */
+  .ac-openair {
+    background: #f7f3e9;
+    color: #1b2a4a;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 8px solid #d52b1e;
+  }
+  .ac-openair .top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 900;
+    color: #d52b1e;
+    line-height: 1.1;
+  }
+  .ac-openair h2 {
+    margin: 0 0 6px 0;
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-openair p {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    color: #3b4d70;
+    line-height: 1.25;
+  }
+  .ac-openair .foot {
+    background: #1b2a4a;
+    color: #fff;
+    padding: 7px 14px;
+    font-size: 12px;
+    font-weight: 900;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* L24: Wiener Naschmarkt Flohmarkt (AT) */
+  .ac-flohmarkt {
+    background: #eadbc0;
+    color: #2c1e16;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 5px dashed #7f1d1d;
+  }
+  .ac-flohmarkt .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .ac-flohmarkt .stamp {
+    border: 3px solid #7f1d1d;
+    color: #7f1d1d;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-flohmarkt h2 {
+    margin: 0 0 6px 0;
+    font-size: 26px;
+    font-weight: 900;
+    color: #7f1d1d;
+    line-height: 1.1;
+  }
+  .ac-flohmarkt p {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  .ac-flohmarkt .foot {
+    background: #2c1e16;
+    color: #eadbc0;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 800;
+    display: flex;
+    justify-content: space-between;
+    line-height: 1.15;
+  }
+
+  /* P01: Coop (CH) */
+  .ac-coop {
+    background: #ff5500;
+    color: #fff;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ac-coop .brand {
+    background: #fff;
+    color: #ff5500;
+    font-size: 32px;
+    font-weight: 900;
+    text-align: center;
+    padding: 8px 0;
+    border-radius: 6px;
+    line-height: 1.1;
+  }
+  .ac-coop .tag {
+    font-size: 12px;
+    font-weight: 900;
+    text-align: center;
+    letter-spacing: 1px;
+    line-height: 1.15;
+  }
+  .ac-coop .hero {
+    background: #fff;
+    color: #222;
+    padding: 16px 12px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .ac-coop .hero h2 {
+    margin: 0 0 8px 0;
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.12;
+  }
+  .ac-coop .hero p {
+    margin: 0 0 12px 0;
+    font-size: 13px;
+    color: #555;
+    line-height: 1.25;
+  }
+  .ac-coop .hero .price {
+    display: inline-block;
+    background: #ff5500;
+    color: #fff;
+    font-size: 28px;
+    font-weight: 900;
+    padding: 8px 16px;
+    border-radius: 6px;
+    line-height: 1.1;
+  }
+  .ac-coop .foot {
+    font-size: 12px;
+    font-weight: 800;
+    text-align: center;
+    line-height: 1.2;
+  }
+
+  /* P02: Sunrise (CH) */
+  .ac-sunrise {
+    background: #18181b;
+    color: #fff;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #d80027;
+  }
+  .ac-sunrise .brand {
+    font-size: 26px;
+    font-weight: 900;
+    color: #d80027;
+    line-height: 1.1;
+  }
+  .ac-sunrise .pill {
+    background: #d80027;
+    color: #fff;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    width: fit-content;
+    border-radius: 4px;
+    line-height: 1.1;
+  }
+  .ac-sunrise h2 {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 900;
+    line-height: 1.14;
+  }
+  .ac-sunrise p {
+    margin: 0;
+    font-size: 13px;
+    color: #d4d4d8;
+    line-height: 1.3;
+  }
+  .ac-sunrise .box {
+    background: #d80027;
+    padding: 12px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .ac-sunrise .box .price {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-sunrise .foot {
+    font-size: 12px;
+    text-align: center;
+    color: #a1a1aa;
+    line-height: 1.2;
+  }
+
+  /* P03: Digitec (CH) */
+  .ac-digitec {
+    background: #003366;
+    color: #fff;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-bottom: 10px solid #00a8e8;
+  }
+  .ac-digitec .brand {
+    font-size: 26px;
+    font-weight: 900;
+    color: #00a8e8;
+    line-height: 1.1;
+  }
+  .ac-digitec h2 {
+    margin: 0;
+    font-size: 25px;
+    font-weight: 900;
+    line-height: 1.14;
+  }
+  .ac-digitec p {
+    margin: 0;
+    font-size: 13px;
+    color: #cce7ff;
+    line-height: 1.25;
+  }
+  .ac-digitec .price-box {
+    background: #fff;
+    color: #003366;
+    padding: 12px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .ac-digitec .price-box .price {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-digitec .foot {
+    font-size: 12px;
+    font-weight: 800;
+    text-align: center;
+    color: #00a8e8;
+    line-height: 1.15;
+  }
+
+  /* P04: Alpen-Bau & Dach GmbH (CH) */
+  .ac-bau {
+    background: #27272a;
+    color: #fff;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #f97316;
+  }
+  .ac-bau .pill {
+    background: #f97316;
+    color: #111;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 900;
+    text-align: center;
+    line-height: 1.1;
+  }
+  .ac-bau h2 {
+    margin: 0;
+    font-size: 25px;
+    font-weight: 900;
+    color: #f97316;
+    line-height: 1.14;
+  }
+  .ac-bau ul {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 14px;
+    line-height: 1.4;
+    color: #e4e4e7;
+  }
+  .ac-bau .tel {
+    background: #f97316;
+    color: #111;
+    padding: 12px 10px;
+    text-align: center;
+    font-size: 18px;
+    font-weight: 900;
+    line-height: 1.2;
+  }
+
+  /* P05: AMAG Leasing (CH) */
+  .ac-amag {
+    background: #f4f4f5;
+    color: #18181b;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #0f766e;
+  }
+  .ac-amag .brand {
+    font-size: 24px;
+    font-weight: 900;
+    color: #0f766e;
+    line-height: 1.1;
+  }
+  .ac-amag h2 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.14;
+  }
+  .ac-amag p {
+    margin: 0;
+    font-size: 13px;
+    color: #52525b;
+    line-height: 1.3;
+  }
+  .ac-amag .price-box {
+    background: #0f766e;
+    color: #fff;
+    padding: 12px;
+    border-radius: 6px;
+    text-align: center;
+  }
+  .ac-amag .price-box .price {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-amag .foot {
+    font-size: 12px;
+    font-weight: 800;
+    text-align: center;
+    color: #0f766e;
+    line-height: 1.15;
+  }
+
+  /* P06: Rivella (CH) */
+  .ac-rivella {
+    background: #e1001a;
+    color: #fff;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ac-rivella .brand {
+    font-size: 30px;
+    font-weight: 900;
+    text-align: center;
+    letter-spacing: 1px;
+    line-height: 1.1;
+  }
+  .ac-rivella h2 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 900;
+    text-align: center;
+    line-height: 1.14;
+  }
+  .ac-rivella p {
+    margin: 0;
+    font-size: 13px;
+    text-align: center;
+    color: #ffe0e4;
+    line-height: 1.25;
+  }
+  .ac-rivella .price-box {
+    background: #fff;
+    color: #e1001a;
+    padding: 12px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .ac-rivella .price-box .price {
+    font-size: 28px;
+    font-weight: 900;
+    line-height: 1.1;
+  }
+  .ac-rivella .foot {
+    font-size: 12px;
+    font-weight: 800;
+    text-align: center;
+    line-height: 1.15;
+  }
+
+  /* P07: Zürichsee Immobilien (CH) */
+  .ac-immo {
+    background: #f5f2eb;
+    color: #1c2e26;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-top: 10px solid #1c2e26;
+  }
+  .ac-immo .kicker {
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: 1.2px;
+    color: #7c6240;
+    line-height: 1.15;
+  }
+  .ac-immo h2 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 900;
+    line-height: 1.14;
+  }
+  .ac-immo p {
+    margin: 0;
+    font-size: 13px;
+    color: #4b5563;
+    line-height: 1.3;
+  }
+  .ac-immo .box {
+    background: #1c2e26;
+    color: #fff;
+    padding: 12px;
+    text-align: center;
+  }
+  .ac-immo .box .price {
+    font-size: 22px;
+    font-weight: 900;
+    color: #e6c994;
+    line-height: 1.15;
+  }
+  .ac-immo .foot {
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1.25;
+  }
+
+  /* P08: Tiroler Bergsommer (AT) */
+  .ac-tirol {
+    background: #1b4332;
+    color: #f8f5ee;
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 4px solid #d4a373;
+  }
+  .ac-tirol .venue {
+    font-size: 12px;
+    font-weight: 900;
+    letter-spacing: 1.2px;
+    color: #d4a373;
+    text-align: center;
+    line-height: 1.2;
+  }
+  .ac-tirol h2 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 900;
+    text-align: center;
+    line-height: 1.15;
+  }
+  .ac-tirol .date-box {
+    border-top: 1px solid #d4a373;
+    border-bottom: 1px solid #d4a373;
+    padding: 12px 0;
+    text-align: center;
+    font-size: 15px;
+    font-weight: 800;
+    line-height: 1.3;
+  }
+  .ac-tirol .price-row {
+    background: #d4a373;
+    color: #1b4332;
+    padding: 10px;
+    text-align: center;
+    font-weight: 900;
+  }
+  .ac-tirol .price-row .price {
+    font-size: 26px;
+    line-height: 1.1;
+  }
+  .ac-tirol .foot {
+    font-size: 11px;
+    text-align: center;
+    color: #d8e2dc;
+    line-height: 1.2;
+  }
+</style>
+</head>
+<body>
+
+<div id="landscape-grid">
+  <!-- 1. BILLA (AT) -->
+  <div class="ad-landscape ac-billa">
+    <div class="top">
+      <span class="brand">BILLA</span>
+      <span class="pill">EXTREM AKTION</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Österreichischer<br>Bergkäse</h2>
+        <p>250-g-Stück · Mind. 6 Monate gereift<br>1 kg = <span class="nowrap">11,96 €</span></p>
+      </div>
+      <div class="price-circle">
+        <span style="font-size:11px;font-weight:900;">AKTION</span>
+        <span class="price">2,99 €</span>
+      </div>
+    </div>
+    <div class="foot">
+      <span>billa.at · Hausverstand</span>
+      <span>Gültig solange Vorrat reicht</span>
+    </div>
+  </div>
+
+  <!-- 2. MIGROS (CH) -->
+  <div class="ad-landscape ac-migros">
+    <div class="top">
+      <span class="brand">MIGROS</span>
+      <span class="hit">HIT DER WOCHE</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Schweizer<br>Raclette-Käse</h2>
+        <p>400-g-Packung · Aus bester Bergmilch<br>100 g = <span class="nowrap">CHF 1.73</span></p>
+      </div>
+      <div class="price-tag">
+        <div class="price">CHF 6.90</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>migros.ch · Ein M besser.</span>
+      <span>In allen Filialen</span>
+    </div>
+  </div>
+
+  <!-- 3. HOFER (AT) -->
+  <div class="ad-landscape ac-hofer">
+    <div class="top">
+      <span class="brand">HOFER</span>
+      <span class="bio">ZURÜCK ZUM URSPRUNG</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Bio-Bergbauernmilch<br>3,6 % Fett</h2>
+        <p>1-Liter-Packung · Aus Österreich</p>
+      </div>
+      <div class="price-box">
+        <div class="price">1,19 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>hofer.at</span>
+      <span>Da bin ich mir sicher.</span>
+    </div>
+  </div>
+
+  <!-- 4. A1 (AT) -->
+  <div class="ad-landscape ac-a1">
+    <div class="top">
+      <span class="brand">A1</span>
+      <span class="badge">GLASFASER POWER</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>A1 Internet 300</h2>
+        <p>300 Mbit/s Download · WLAN-Router inklusive</p>
+      </div>
+      <div class="price-box">
+        <div class="price">29,90 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>a1.at</span>
+      <span>Service-Line: 0800 664 100</span>
+    </div>
+  </div>
+
+  <!-- 5. Swisscom (CH) -->
+  <div class="ad-landscape ac-swisscom">
+    <div class="top">
+      <span class="brand">swisscom</span>
+      <span class="domain">swisscom.ch</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>blue Internet M</h2>
+        <p>Bis zu 1 Gbit/s Glasfaser · Unlimitiert surfen</p>
+      </div>
+      <div class="price-pill">
+        <div class="price">CHF 69.90</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Gratis-Hotline: 0800 800 800</span>
+      <span>Bestes Netz der Schweiz</span>
+    </div>
+  </div>
+
+  <!-- 6. Magenta (AT) -->
+  <div class="ad-landscape ac-magenta">
+    <div class="top">
+      <span class="brand">T · MAGENTA</span>
+      <span class="tag">5G GIGAKRAFT</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Mobiles Internet 5G</h2>
+        <p>Unlimitierte Daten · 3 Monate Grundgebühr gratis</p>
+      </div>
+      <div class="price-box">
+        <div class="price">24,00 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>magenta.at</span>
+      <span>Info: 0800 676 2000</span>
+    </div>
+  </div>
+
+  <!-- 7. XXXLutz (AT) -->
+  <div class="ad-landscape ac-lutz">
+    <div class="top">
+      <span class="brand">XXXLutz</span>
+      <span class="pill">ROTER STUHL AKTION</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Ecksofa mit<br>Schlaffunktion</h2>
+        <p>Inkl. Bettkasten · Stoff Grau · Sofort abholbereit</p>
+      </div>
+      <div class="price-box">
+        <div class="price">699,00 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>xxxlutz.at</span>
+      <span>Was der alles hat!</span>
+    </div>
+  </div>
+
+  <!-- 8. HORNBACH CH -->
+  <div class="ad-landscape ac-hornbach">
+    <div class="top">
+      <span class="brand">HORNBACH</span>
+      <span class="ch-tag">SCHWEIZ</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Terrassendielen<br>Europäische Lärche</h2>
+        <p>28 × 145 mm · Geriffelt · Preis pro Laufmeter</p>
+      </div>
+      <div class="price-box">
+        <div class="price">CHF 19.90</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>hornbach.ch · Dauertiefpreis</span>
+      <span>Es gibt immer was zu tun.</span>
+    </div>
+  </div>
+
+  <!-- 9. OBI AT -->
+  <div class="ad-landscape ac-obi">
+    <div class="left">
+      <span class="brand">OBI</span>
+      <div>
+        <h2>Elektro-Rasenmäher<br>1.400 Watt</h2>
+        <p>36 cm Schnittbreite · 40-l-Fangkorb</p>
+      </div>
+      <div style="font-size:12px;font-weight:800;color:#ff6200;">obi.at · Alles machbar mit OBI</div>
+    </div>
+    <div class="right">
+      <svg width="88" height="72" viewBox="0 0 88 72" fill="none">
+        <rect x="14" y="34" width="52" height="20" rx="6" fill="#ff6200"/>
+        <circle cx="24" cy="56" r="10" fill="#222"/>
+        <circle cx="56" cy="56" r="10" fill="#222"/>
+        <path d="M56 36 L74 12" stroke="#333" stroke-width="5" stroke-linecap="round"/>
+      </svg>
+      <div class="price">119,00 €</div>
+    </div>
+  </div>
+
+  <!-- 10. Autohaus Gruber §57a Pickerl (AT) -->
+  <div class="ad-landscape ac-pickerl">
+    <div class="bar">
+      <span>AUTOHAUS GRUBER · GRAZ</span>
+      <span>ALLE MARKEN</span>
+    </div>
+    <div class="body">
+      <div>
+        <h2>§57a PICKERL SOFORT</h2>
+        <p>Überprüfung · Service · Klimaanlage<br>Ohne Voranmeldung!</p>
+        <div class="tel">+43 316 402 810</div>
+      </div>
+      <div class="price-box">
+        <div style="font-size:11px;font-weight:800;">AB</div>
+        <div class="price">49,00 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Triester Straße 88, 8020 Graz</span>
+      <span>Mo–Fr 7:30–17:30 Uhr</span>
+    </div>
+  </div>
+
+  <!-- 11. Garage Keller AG (CH) -->
+  <div class="ad-landscape ac-mfk">
+    <div class="top">
+      <span class="name">GARAGE KELLER AG</span>
+      <span class="ch">ZÜRICH</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>MFK-BEREITSTELLUNG</h2>
+        <p>Pneuswechsel · Bremsen · Abgastest<br>Ersatzwagen auf Wunsch</p>
+      </div>
+      <div class="price-box">
+        <div style="font-size:11px;font-weight:800;">AB</div>
+        <div class="price">CHF 79.–</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Tel. 044 271 55 20</span>
+      <span>Hardturmstrasse 42 · garage-keller.ch</span>
+    </div>
+  </div>
+
+  <!-- 12. Skiservice Hochkönig (AT) -->
+  <div class="ad-landscape ac-ski">
+    <div class="top">
+      <span class="brand">SKISERVICE HOCHKÖNIG</span>
+      <span style="font-size:12px;font-weight:800;">ÜBER NACHT</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Kanten &amp; Wachsen</h2>
+        <p>Top-Belagschliff · Um 8 Uhr bereit für die Piste</p>
+      </div>
+      <div class="price-box">
+        <div class="price">28,00 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Tel. +43 6467 7215</span>
+      <span>skiservice-hochkoenig.at</span>
+    </div>
+  </div>
+
+  <!-- 13. OMV (AT) -->
+  <div class="ad-landscape ac-omv">
+    <div class="left">
+      <span class="brand">OMV</span>
+      <div>
+        <h2>OMV MaxxMotion<br>Super 100plus</h2>
+        <p>Maximale Motorreinigung &amp; frischer VIVA Café direkt an der Station.</p>
+      </div>
+      <div class="foot">omv.at · Mehr Power für Ihren Motor</div>
+    </div>
+    <svg width="108" height="108" viewBox="0 0 108 108" fill="none">
+      <circle cx="54" cy="54" r="46" stroke="#00965e" stroke-width="8"/>
+      <polygon points="54,18 82,54 54,90 26,54" fill="#00965e"/>
+      <circle cx="54" cy="54" r="14" fill="#fff"/>
+    </svg>
+  </div>
+
+  <!-- 14. ÖBB (AT) -->
+  <div class="ad-landscape ac-oebb">
+    <div class="top">
+      <span class="brand">ÖBB</span>
+      <span class="tag">SPARSCHIENE</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Wien – Innsbruck<br>im Railjet</h2>
+        <p>Schnell, bequem &amp; klimafreundlich ans Ziel</p>
+      </div>
+      <div class="price-box">
+        <div style="font-size:11px;font-weight:800;">AB</div>
+        <div class="price">19,90 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>oebb.at</span>
+      <span>Tickets in der ÖBB App</span>
+    </div>
+  </div>
+
+  <!-- 15. SBB CFF FFS (CH) -->
+  <div class="ad-landscape ac-sbb">
+    <div class="top">
+      <span class="brand">SBB CFF FFS</span>
+      <span style="font-size:12px;font-weight:800;color:#555;">GA &amp; HALBTAX</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Spartageskarte<br>ganze Schweiz</h2>
+        <p>1 Tag freie Fahrt in Zug, Bus und Schiff</p>
+      </div>
+      <div class="price-box">
+        <div style="font-size:11px;font-weight:800;">AB</div>
+        <div class="price">CHF 52.–</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>sbb.ch</span>
+      <span>SBB Mobile App</span>
+    </div>
+  </div>
+
+  <!-- 16. SPAR (AT) -->
+  <div class="ad-landscape ac-spar">
+    <div class="top">
+      <span class="brand">SPAR</span>
+      <span class="tag">TANN QUALITÄT</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Steirisches<br>Schweinskarree</h2>
+        <p>100 % aus Österreich · 1 kg im Stück</p>
+      </div>
+      <div class="price-box">
+        <div class="price">7,99 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>spar.at</span>
+      <span>Gültig diese Woche</span>
+    </div>
+  </div>
+
+  <!-- 17. Denner (CH) -->
+  <div class="ad-landscape ac-denner">
+    <div class="top">
+      <span class="brand">DENNER</span>
+      <span class="pill">WOCHEN-KNALLER</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Primitivo di Puglia<br>6 × 75 cl Karton</h2>
+        <p>Kräftiger Rotwein aus Süditalien · 50 % Rabatt</p>
+      </div>
+      <div class="price-box">
+        <div class="price">CHF 29.70</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>denner.ch</span>
+      <span>Solange Vorrat</span>
+    </div>
+  </div>
+
+  <!-- 18. Stiegl (AT) -->
+  <div class="ad-landscape ac-stiegl">
+    <div class="left">
+      <span class="brand">STIEGL SALZBURG</span>
+      <div>
+        <h2>Stiegl Goldbräu</h2>
+        <p>Kiste 20 × 0,5 l Flasche<br>zzgl. <span class="nowrap">3,00 €</span> Pfand · 1 l = <span class="nowrap">1,89 €</span></p>
+      </div>
+      <div class="foot">stiegl.at · Braukunst auf höchster Stufe</div>
+    </div>
+    <div class="price-seal">
+      <div class="price">18,90 €</div>
+      <div style="font-size:11px;font-weight:800;">20 × 0,5 l</div>
+    </div>
+  </div>
+
+  <!-- 19. Raiffeisen (AT) -->
+  <div class="ad-landscape ac-raiffeisen">
+    <div class="top">
+      <span class="brand">Raiffeisen</span>
+      <span class="x-mark">WIR MACHT'S MÖGLICH</span>
+    </div>
+    <div>
+      <h2>Ihr Wohnkredit vom Marktführer</h2>
+      <p>Maßgeschneiderte Finanzierung für Ihr Eigenheim in Österreich.</p>
+    </div>
+    <div class="foot">
+      <span>raiffeisen.at/wohnen</span>
+      <span>Persönlich in Ihrer Bankstelle</span>
+    </div>
+  </div>
+
+  <!-- 20. PostFinance (CH) -->
+  <div class="ad-landscape ac-postfinance">
+    <div class="top">
+      <span class="brand">PostFinance</span>
+      <span class="ch">SCHWEIZ</span>
+    </div>
+    <div>
+      <h2>Privatkonto &amp; E-Finance</h2>
+      <p>Einfach, digital und schweizerisch zuverlässig.</p>
+    </div>
+    <div class="foot">
+      <span>postfinance.ch</span>
+      <span>Tel. 0848 888 710</span>
+    </div>
+  </div>
+
+  <!-- 21. win2day (AT) -->
+  <div class="ad-landscape ac-win2day">
+    <div class="top">
+      <span class="brand">win2day</span>
+      <span class="age">18+</span>
+    </div>
+    <div>
+      <h2>Lotto &amp; Bundesliga Tipps</h2>
+      <p>Österreichs offizielles Spielportal · Sicher und lizenziert</p>
+    </div>
+    <div class="foot">
+      <span>win2day.at · Spielsuchtberatung: 0800 202 304</span>
+      <span>Fair Play</span>
+    </div>
+  </div>
+
+  <!-- 22. Cineplexx (AT) -->
+  <div class="ad-landscape ac-cineplexx">
+    <div class="top">
+      <span class="brand">CINEPLEXX</span>
+      <span class="tag">KINOMONTAG</span>
+    </div>
+    <div class="mid">
+      <div>
+        <h2>Blockbuster-Montag<br>in Deinem Kino</h2>
+        <p>Alle regulären 2D-Vorstellungen zum Fixpreis</p>
+      </div>
+      <div class="ticket">
+        <div class="price">8,50 €</div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>cineplexx.at</span>
+      <span>Tickets bequem online buchen</span>
+    </div>
+  </div>
+
+  <!-- 23. Lindenhof Openair (CH) -->
+  <div class="ad-landscape ac-openair">
+    <div class="top">
+      <span>ZÜRICH LINDENHOF</span>
+      <span>18.–20. JULI</span>
+    </div>
+    <div>
+      <h2>LINDENHOF OPENAIR</h2>
+      <p>Schweizer Bands · Streetfood · Gratis-Konzerte unter freiem Himmel</p>
+    </div>
+    <div class="foot">
+      <span>EINTRITT FREI!</span>
+      <span>sommerbuehne-zh.ch</span>
+    </div>
+  </div>
+
+  <!-- 24. Wiener Naschmarkt Flohmarkt (AT) -->
+  <div class="ad-landscape ac-flohmarkt">
+    <div class="top">
+      <span class="stamp">JEDEN SAMSTAG</span>
+      <span style="font-size:12px;font-weight:900;">6:30 – 14:00 UHR</span>
+    </div>
+    <div>
+      <h2>WIENER FLOHMARKT</h2>
+      <p>Naschmarkt · Raritäten, Vinyl &amp; Vintage · U4 Kettenbrückengasse</p>
+    </div>
+    <div class="foot">
+      <span>wien-flohmarkt.at</span>
+      <span>Eintritt frei</span>
+    </div>
+  </div>
+</div>
+
+<div id="portrait-grid">
+  <!-- P01: Coop (CH) -->
+  <div class="ad-portrait ac-coop">
+    <div class="brand">coop</div>
+    <div class="tag">NATURAPLAN BIO</div>
+    <div class="hero">
+      <h2>Schweizer<br>Erdbeeren</h2>
+      <p>Frisch gepflückt<br>500-g-Schale<br>100 g = <span class="nowrap">CHF 0.90</span></p>
+      <div class="price">CHF 4.50</div>
+    </div>
+    <div class="foot">
+      coop.ch<br>Für mich und dich.
+    </div>
+  </div>
+
+  <!-- P02: Sunrise (CH) -->
+  <div class="ad-portrait ac-sunrise">
+    <div>
+      <div class="brand">Sunrise</div>
+      <div class="pill" style="margin-top:8px;">5G UNLIMITIERT</div>
+    </div>
+    <h2>Up Mobile L<br>Schweiz &amp; EU</h2>
+    <p>Unlimitiert surfen und telefonieren in der ganzen Schweiz und Europa.</p>
+    <div class="box">
+      <div class="price">CHF 39.90</div>
+      <div style="font-size:11px;">pro Monat</div>
+    </div>
+    <div class="foot">
+      sunrise.ch<br>0800 707 707
+    </div>
+  </div>
+
+  <!-- P03: Digitec (CH) -->
+  <div class="ad-portrait ac-digitec">
+    <div class="brand">digitec</div>
+    <h2>55" 4K OLED<br>Smart-TV</h2>
+    <svg width="224" height="100" viewBox="0 0 224 100" fill="none">
+      <rect x="26" y="10" width="172" height="72" rx="4" fill="#111" stroke="#00a8e8" stroke-width="4"/>
+      <line x1="88" y1="90" x2="136" y2="90" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+      <line x1="112" y1="82" x2="112" y2="90" stroke="#fff" stroke-width="5"/>
+    </svg>
+    <p>120 Hz · Dolby Vision<br>Sofort ab Lager Zürich</p>
+    <div class="price-box">
+      <div class="price">CHF 1199.–</div>
+    </div>
+    <div class="foot">digitec.ch</div>
+  </div>
+
+  <!-- P04: Alpen-Bau & Dach GmbH (CH) -->
+  <div class="ad-portrait ac-bau">
+    <div class="pill">SCHWEIZER QUALITÄT</div>
+    <h2>ALPEN-BAU<br>&amp; DACH GMBH</h2>
+    <ul>
+      <li>Steil- &amp; Flachdach</li>
+      <li>Fassadensanierung</li>
+      <li>Innenausbau</li>
+      <li>Gratis-Offerte</li>
+    </ul>
+    <div class="tel">
+      041 310 88 40<br>
+      <span style="font-size:12px;">Luzern &amp; Zentralschweiz</span>
+    </div>
+  </div>
+
+  <!-- P05: AMAG Leasing (CH) -->
+  <div class="ad-portrait ac-amag">
+    <div class="brand">AMAG</div>
+    <h2>VW Golf<br>Variant</h2>
+    <svg width="224" height="72" viewBox="0 0 224 72" fill="none">
+      <path d="M22 46 L38 24 L138 22 L182 34 L198 46 Z" fill="#0f766e"/>
+      <circle cx="60" cy="50" r="12" fill="#18181b"/>
+      <circle cx="164" cy="50" r="12" fill="#18181b"/>
+    </svg>
+    <p>Monatlich leasen ohne Anzahlung. Inkl. Servicepaket.</p>
+    <div class="price-box">
+      <div style="font-size:11px;">AB MONATLICH</div>
+      <div class="price">CHF 289.–</div>
+    </div>
+    <div class="foot">amag.ch</div>
+  </div>
+
+  <!-- P06: Rivella (CH) -->
+  <div class="ad-portrait ac-rivella">
+    <div class="brand">rivella</div>
+    <h2>Rivella Rot<br>Original</h2>
+    <svg width="224" height="90" viewBox="0 0 224 90" fill="none">
+      <rect x="86" y="10" width="52" height="72" rx="12" fill="#fff"/>
+      <rect x="98" y="4" width="28" height="8" rx="2" fill="#ffd500"/>
+      <rect x="86" y="34" width="52" height="22" fill="#111"/>
+      <text x="112" y="49" text-anchor="middle" fill="#fff" font-size="11" font-weight="900">ROT</text>
+    </svg>
+    <p>Das Schweizer Kultgetränk<br>6 × 1,5 l Multipack</p>
+    <div class="price-box">
+      <div class="price">CHF 11.90</div>
+    </div>
+    <div class="foot">rivella.ch</div>
+  </div>
+
+  <!-- P07: Zürichsee Immobilien (CH) -->
+  <div class="ad-portrait ac-immo">
+    <div class="kicker">ERSTVERMIETUNG &amp; KAUF</div>
+    <h2>ZÜRICHSEE<br>RESIDENZEN</h2>
+    <p>3.5–4.5 Zimmer · Seesicht · Minergie-P · Tiefgarage · Bezug 2027</p>
+    <div class="box">
+      <div style="font-size:11px;color:#d1d5db;">KAUFPREIS AB</div>
+      <div class="price">CHF 1.15 Mio.</div>
+    </div>
+    <div class="foot">
+      Tel. 044 500 22 10<br>
+      zuerichsee-immo.ch
+    </div>
+  </div>
+
+  <!-- P08: Tiroler Bergsommer (AT) -->
+  <div class="ad-portrait ac-tirol">
+    <div class="venue">INNSBRUCK · TIROL</div>
+    <h2>TIROLER<br>BERGSOMMER<br>FESTIVAL</h2>
+    <div class="date-box">
+      5. SEPTEMBER<br>
+      19:00 UHR<br>
+      <span style="font-size:12px;color:#d4a373;">Blasmusik &amp; Kulinarik</span>
+    </div>
+    <div class="price-row">
+      <div style="font-size:11px;">EINTRITT</div>
+      <div class="price">14,00 €</div>
+    </div>
+    <div class="foot">
+      tirol-festival.at<br>
+      Tel. +43 512 589 400
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>EU West Street Billboards &amp; City-Lights</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 2048px;
+    height: 2048px;
+    overflow: hidden;
+    background: #111;
+    font-family: 'Noto Sans', 'Montserrat', 'Liberation Sans', sans-serif;
+  }
+
+  #landscape-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 512px);
+    grid-template-rows: repeat(6, 256px);
+    width: 2048px;
+    height: 1536px;
+  }
+
+  #portrait-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 256px);
+    grid-template-rows: 512px;
+    width: 2048px;
+    height: 512px;
+  }
+
+  .ad-landscape {
+    width: 512px;
+    height: 256px;
+    overflow: hidden;
+    box-sizing: border-box;
+    position: relative;
+  }
+
+  .ad-portrait {
+    width: 256px;
+    height: 512px;
+    overflow: hidden;
+    box-sizing: border-box;
+    position: relative;
+  }
+
+  .price-nw { white-space: nowrap; }
+
+  /* L1: Carrefour (FR) */
+  #ew-l1 { background: #004e9e; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #e30613; }
+  #ew-l1 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l1 .logo { background: #fff; color: #004e9e; font-weight: 900; font-size: 20px; padding: 4px 12px; }
+  #ew-l1 .tag { background: #e30613; color: #fff; font-weight: 900; font-size: 12px; padding: 4px 10px; }
+  #ew-l1 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l1 h1 { margin: 0; font-size: 27px; line-height: 1.34; font-weight: 900; }
+  #ew-l1 .sub { font-size: 13px; line-height: 1.34; color: #d6e9ff; margin-top: 6px; }
+  #ew-l1 .p { background: #ffed00; color: #111; padding: 10px 14px; font-weight: 900; font-size: 30px; line-height: 1.34; border-radius: 4px; }
+  #ew-l1 .foot { font-size: 11px; color: #b7d7ff; display: flex; justify-content: space-between; }
+
+  /* L2: Mercadona (ES) */
+  #ew-l2 { background: #007a33; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-top: 8px solid #ff7900; }
+  #ew-l2 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l2 .logo { background: #fff; color: #007a33; font-weight: 900; font-size: 19px; padding: 4px 12px; letter-spacing: 0.5px; }
+  #ew-l2 .tag { background: #ff7900; color: #fff; font-weight: 800; font-size: 12px; padding: 4px 10px; }
+  #ew-l2 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l2 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-l2 .sub { font-size: 13px; line-height: 1.34; color: #d4f5df; margin-top: 6px; }
+  #ew-l2 .p { background: #fff; color: #007a33; padding: 10px 14px; font-weight: 900; font-size: 29px; line-height: 1.34; }
+  #ew-l2 .foot { font-size: 11px; color: #b8ebc8; display: flex; justify-content: space-between; }
+
+  /* L3: Biedronka (PL) */
+  #ew-l3 { background: #ffdf00; color: #111; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #d71920; }
+  #ew-l3 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l3 .logo { background: #d71920; color: #fff; font-weight: 900; font-size: 20px; padding: 4px 14px; border-radius: 16px; }
+  #ew-l3 .tag { font-weight: 900; font-size: 12px; color: #d71920; }
+  #ew-l3 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l3 h1 { margin: 0; font-size: 27px; line-height: 1.34; font-weight: 900; color: #d71920; }
+  #ew-l3 .sub { font-size: 13px; line-height: 1.34; color: #222; margin-top: 6px; }
+  #ew-l3 .p { background: #d71920; color: #fff; padding: 10px 14px; font-weight: 900; font-size: 28px; line-height: 1.34; border: 3px solid #111; }
+  #ew-l3 .foot { font-size: 11px; color: #333; display: flex; justify-content: space-between; }
+
+  /* L4: Orange (FR) */
+  #ew-l4 { background: #111; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-left: 12px solid #ff7900; }
+  #ew-l4 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l4 .logo { background: #ff7900; color: #111; font-weight: 900; font-size: 20px; padding: 6px 12px; }
+  #ew-l4 .tag { color: #ff7900; font-weight: 800; font-size: 13px; }
+  #ew-l4 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l4 h1 { margin: 0; font-size: 27px; line-height: 1.34; font-weight: 900; }
+  #ew-l4 .sub { font-size: 13px; line-height: 1.34; color: #ccc; margin-top: 6px; }
+  #ew-l4 .rate { background: #ff7900; color: #111; padding: 10px 14px; text-align: center; font-weight: 900; }
+  #ew-l4 .rate .v { font-size: 26px; line-height: 1.34; }
+  #ew-l4 .rate .m { font-size: 11px; }
+  #ew-l4 .foot { font-size: 11px; color: #999; display: flex; justify-content: space-between; }
+
+  /* L5: Movistar (ES) */
+  #ew-l5 { background: #019df4; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  #ew-l5 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l5 .logo { font-weight: 900; font-size: 24px; letter-spacing: 0.5px; }
+  #ew-l5 .pill { background: #0b2739; color: #5bc500; font-weight: 900; font-size: 12px; padding: 4px 10px; border-radius: 12px; }
+  #ew-l5 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l5 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-l5 .sub { font-size: 13px; line-height: 1.34; color: #e2f5ff; margin-top: 6px; }
+  #ew-l5 .p { background: #0b2739; color: #fff; padding: 10px 14px; text-align: center; border-radius: 6px; }
+  #ew-l5 .p .v { font-size: 26px; font-weight: 900; line-height: 1.34; }
+  #ew-l5 .p .m { font-size: 11px; color: #9edcff; }
+  #ew-l5 .foot { font-size: 11px; color: #d8f1ff; display: flex; justify-content: space-between; }
+
+  /* L6: KPN (NL) */
+  #ew-l6 { background: #009900; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  #ew-l6 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l6 .logo { background: #fff; color: #009900; font-weight: 900; font-size: 22px; padding: 3px 14px; border-radius: 4px; }
+  #ew-l6 .tag { font-weight: 800; font-size: 13px; color: #d8ffd8; }
+  #ew-l6 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l6 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-l6 .sub { font-size: 13px; line-height: 1.34; color: #d8ffd8; margin-top: 6px; }
+  #ew-l6 .p { background: #004400; color: #fff; padding: 10px 14px; text-align: center; border-radius: 6px; }
+  #ew-l6 .p .v { font-size: 26px; font-weight: 900; line-height: 1.34; }
+  #ew-l6 .p .m { font-size: 11px; color: #a7eba7; }
+  #ew-l6 .foot { font-size: 11px; color: #c7f7c7; display: flex; justify-content: space-between; }
+
+  /* L7: Leroy Merlin (FR) */
+  #ew-l7 { background: #f5f5f5; color: #1b1b1b; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-top: 8px solid #78be20; }
+  #ew-l7 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l7 .logo { background: #78be20; color: #fff; font-weight: 900; font-size: 18px; padding: 4px 12px; }
+  #ew-l7 .cat { font-weight: 800; font-size: 12px; color: #4d7a13; }
+  #ew-l7 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l7 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-l7 .sub { font-size: 13px; line-height: 1.34; color: #444; margin-top: 6px; }
+  #ew-l7 .p { background: #1b1b1b; color: #78be20; padding: 10px 14px; font-weight: 900; font-size: 28px; line-height: 1.34; }
+  #ew-l7 .foot { font-size: 11px; color: #555; display: flex; justify-content: space-between; }
+
+  /* L8: Coolblue (NL) */
+  #ew-l8 { background: #0090e3; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #ff6600; }
+  #ew-l8 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l8 .logo { font-weight: 900; font-size: 23px; }
+  #ew-l8 .smile { background: #ff6600; color: #fff; font-weight: 900; font-size: 12px; padding: 4px 10px; border-radius: 4px; }
+  #ew-l8 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l8 h1 { margin: 0; font-size: 25px; line-height: 1.34; font-weight: 900; }
+  #ew-l8 .sub { font-size: 13px; line-height: 1.34; color: #dff3ff; margin-top: 6px; }
+  #ew-l8 .p { background: #fff; color: #0090e3; padding: 10px 14px; font-weight: 900; font-size: 28px; line-height: 1.34; border-radius: 6px; }
+  #ew-l8 .foot { font-size: 11px; color: #cdeaff; display: flex; justify-content: space-between; }
+
+  /* L9: Play Smartphone Retail (PL) */
+  #ew-l9 { background: #4b1d78; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-right: 10px solid #d4ff00; }
+  #ew-l9 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l9 .logo { background: #fff; color: #4b1d78; font-weight: 900; font-size: 20px; padding: 4px 14px; border-radius: 14px; }
+  #ew-l9 .tag { color: #d4ff00; font-weight: 900; font-size: 13px; }
+  #ew-l9 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l9 h1 { margin: 0; font-size: 25px; line-height: 1.34; font-weight: 900; }
+  #ew-l9 .sub { font-size: 13px; line-height: 1.34; color: #e2ccf7; margin-top: 6px; }
+  #ew-l9 .p { background: #d4ff00; color: #2b0f47; padding: 10px 14px; font-weight: 900; font-size: 25px; line-height: 1.34; text-align: center; }
+  #ew-l9 .foot { font-size: 11px; color: #d1b3ed; display: flex; justify-content: space-between; }
+
+  /* L10: Garage du Nord (FR - Gritty) */
+  #ew-l10 { background: #222; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border: 4px solid #f5a623; }
+  #ew-l10 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l10 .city { background: #f5a623; color: #111; font-weight: 900; font-size: 13px; padding: 3px 10px; }
+  #ew-l10 .hrs { color: #f5a623; font-size: 12px; font-weight: 700; }
+  #ew-l10 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; color: #f5a623; }
+  #ew-l10 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l10 .svc { font-size: 13px; line-height: 1.3; color: #ddd; }
+  #ew-l10 .tel { background: #fff; color: #111; padding: 8px 12px; font-weight: 900; font-size: 18px; line-height: 1.34; }
+  #ew-l10 .foot { font-size: 11px; color: #bbb; display: flex; justify-content: space-between; }
+
+  /* L11: Wulkanizacja Kraków (PL - Gritty) */
+  #ew-l11 { background: #9e1b1b; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  #ew-l11 .top { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #ffd54f; padding-bottom: 6px; }
+  #ew-l11 .name { color: #ffd54f; font-weight: 900; font-size: 18px; }
+  #ew-l11 .city { font-size: 12px; font-weight: 800; }
+  #ew-l11 h1 { margin: 0; font-size: 25px; line-height: 1.34; font-weight: 900; }
+  #ew-l11 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l11 .svc { font-size: 13px; line-height: 1.3; color: #ffe5e5; }
+  #ew-l11 .tel { background: #ffd54f; color: #111; padding: 8px 12px; font-weight: 900; font-size: 19px; line-height: 1.34; }
+  #ew-l11 .foot { font-size: 11px; color: #ffcccc; display: flex; justify-content: space-between; }
+
+  /* L12: Officina Rossi Milano (IT - Gritty) */
+  #ew-l12 { background: #1c2b36; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-left: 10px solid #e67e22; }
+  #ew-l12 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l12 .name { color: #e67e22; font-weight: 900; font-size: 19px; }
+  #ew-l12 .city { background: #e67e22; color: #111; font-size: 12px; font-weight: 900; padding: 3px 8px; }
+  #ew-l12 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-l12 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l12 .svc { font-size: 13px; line-height: 1.3; color: #cfdbe4; }
+  #ew-l12 .tel { background: #fff; color: #1c2b36; padding: 8px 12px; font-weight: 900; font-size: 19px; line-height: 1.34; }
+  #ew-l12 .foot { font-size: 11px; color: #9eb3c2; display: flex; justify-content: space-between; }
+
+  /* L13: TotalEnergies (FR) */
+  #ew-l13 { background: linear-gradient(135deg, #ed0000 0%, #0066cc 100%); color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  #ew-l13 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l13 .logo { background: #fff; color: #ed0000; font-weight: 900; font-size: 18px; padding: 4px 12px; }
+  #ew-l13 .tag { font-weight: 800; font-size: 13px; }
+  #ew-l13 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l13 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-l13 .sub { font-size: 13px; line-height: 1.34; color: #eef6ff; margin-top: 6px; }
+  #ew-l13 .disc { background: #fff; color: #0066cc; padding: 10px 14px; font-weight: 900; font-size: 25px; line-height: 1.34; }
+  #ew-l13 .foot { font-size: 11px; color: #dcebff; display: flex; justify-content: space-between; }
+
+  /* L14: Repsol (ES) */
+  #ew-l14 { background: #fff; color: #1a2a4a; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-top: 8px solid #ff8200; border-bottom: 6px solid #e4002b; }
+  #ew-l14 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l14 .logo { color: #e4002b; font-weight: 900; font-size: 22px; letter-spacing: 0.5px; }
+  #ew-l14 .app { background: #ff8200; color: #fff; font-weight: 900; font-size: 12px; padding: 4px 10px; }
+  #ew-l14 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l14 h1 { margin: 0; font-size: 25px; line-height: 1.34; font-weight: 900; }
+  #ew-l14 .sub { font-size: 13px; line-height: 1.34; color: #444; margin-top: 6px; }
+  #ew-l14 .save { background: #e4002b; color: #fff; padding: 10px 14px; font-weight: 900; font-size: 25px; line-height: 1.34; }
+  #ew-l14 .foot { font-size: 11px; color: #555; display: flex; justify-content: space-between; }
+
+  /* L15: Orlen (PL) */
+  #ew-l15 { background: #c8102e; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  #ew-l15 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l15 .logo { background: #fff; color: #c8102e; font-weight: 900; font-size: 21px; padding: 4px 14px; }
+  #ew-l15 .verva { font-weight: 800; font-size: 13px; color: #ffd6dc; }
+  #ew-l15 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l15 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-l15 .sub { font-size: 13px; line-height: 1.34; color: #ffe5e9; margin-top: 6px; }
+  #ew-l15 .save { background: #111; color: #fff; padding: 10px 14px; font-weight: 900; font-size: 24px; line-height: 1.34; }
+  #ew-l15 .foot { font-size: 11px; color: #ffd6dc; display: flex; justify-content: space-between; }
+
+  /* L16: Esselunga (IT) */
+  #ew-l16 { background: #fdfaf2; color: #1b2d4f; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-top: 8px solid #e30613; }
+  #ew-l16 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l16 .logo { color: #e30613; font-weight: 900; font-size: 22px; }
+  #ew-l16 .tag { background: #1b2d4f; color: #fff; font-size: 12px; font-weight: 800; padding: 4px 10px; }
+  #ew-l16 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l16 h1 { margin: 0; font-size: 25px; line-height: 1.34; font-weight: 900; }
+  #ew-l16 .sub { font-size: 13px; line-height: 1.34; color: #444; margin-top: 6px; }
+  #ew-l16 .p { background: #e30613; color: #fff; padding: 10px 14px; font-weight: 900; font-size: 25px; line-height: 1.34; }
+  #ew-l16 .foot { font-size: 11px; color: #555; display: flex; justify-content: space-between; }
+
+  /* L17: E.Leclerc (FR) */
+  #ew-l17 { background: #005ca9; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 8px solid #ff7900; }
+  #ew-l17 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l17 .logo { background: #fff; color: #005ca9; font-weight: 900; font-size: 20px; padding: 4px 12px; }
+  #ew-l17 .tag { background: #ff7900; color: #fff; font-weight: 900; font-size: 12px; padding: 4px 10px; }
+  #ew-l17 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l17 h1 { margin: 0; font-size: 25px; line-height: 1.34; font-weight: 900; }
+  #ew-l17 .sub { font-size: 13px; line-height: 1.34; color: #d6ecff; margin-top: 6px; }
+  #ew-l17 .p { background: #ffed00; color: #005ca9; padding: 10px 14px; font-weight: 900; font-size: 29px; line-height: 1.34; }
+  #ew-l17 .foot { font-size: 11px; color: #b8dcff; display: flex; justify-content: space-between; }
+
+  /* L18: Churrería San Ginés (ES) */
+  #ew-l18 { background: #3b1f10; color: #fdf2e0; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border: 3px solid #d4a146; }
+  #ew-l18 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l18 .brand { color: #d4a146; font-weight: 900; font-size: 18px; }
+  #ew-l18 .city { font-size: 12px; color: #f0d7a7; font-weight: 700; }
+  #ew-l18 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l18 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-l18 .sub { font-size: 13px; line-height: 1.34; color: #e6d1b3; margin-top: 6px; }
+  #ew-l18 .p { background: #d4a146; color: #3b1f10; padding: 10px 14px; font-weight: 900; font-size: 28px; line-height: 1.34; border-radius: 6px; }
+  #ew-l18 .foot { font-size: 11px; color: #c7b08d; display: flex; justify-content: space-between; }
+
+  /* L19: BNP Paribas (FR) */
+  #ew-l19 { background: #007d57; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  #ew-l19 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l19 .logo { font-weight: 900; font-size: 19px; letter-spacing: 0.5px; }
+  #ew-l19 .tag { background: #fff; color: #007d57; font-weight: 900; font-size: 12px; padding: 3px 10px; }
+  #ew-l19 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l19 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-l19 .sub { font-size: 13px; line-height: 1.34; color: #d1f5e8; margin-top: 6px; }
+  #ew-l19 .rate { background: #004d35; padding: 10px 14px; text-align: center; border: 2px solid #8ae0c2; }
+  #ew-l19 .rate .v { font-size: 26px; font-weight: 900; line-height: 1.34; }
+  #ew-l19 .foot { font-size: 11px; color: #b5ebd6; display: flex; justify-content: space-between; }
+
+  /* L20: ING (NL) */
+  #ew-l20 { background: #ff6200; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  #ew-l20 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l20 .logo { background: #fff; color: #ff6200; font-weight: 900; font-size: 22px; padding: 4px 14px; }
+  #ew-l20 .tag { font-weight: 800; font-size: 13px; }
+  #ew-l20 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l20 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-l20 .sub { font-size: 13px; line-height: 1.34; color: #ffe5d4; margin-top: 6px; }
+  #ew-l20 .p { background: #1a237e; color: #fff; padding: 10px 14px; text-align: center; font-weight: 900; }
+  #ew-l20 .p .v { font-size: 24px; line-height: 1.34; }
+  #ew-l20 .foot { font-size: 11px; color: #ffe0cc; display: flex; justify-content: space-between; }
+
+  /* L21: Santander (ES) */
+  #ew-l21 { background: #ec0000; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+  #ew-l21 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l21 .logo { font-weight: 900; font-size: 22px; }
+  #ew-l21 .tag { background: #fff; color: #ec0000; font-weight: 900; font-size: 12px; padding: 4px 10px; }
+  #ew-l21 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l21 h1 { margin: 0; font-size: 25px; line-height: 1.34; font-weight: 900; }
+  #ew-l21 .sub { font-size: 13px; line-height: 1.34; color: #ffd9d9; margin-top: 6px; }
+  #ew-l21 .rate { background: #111; color: #fff; padding: 10px 14px; font-weight: 900; font-size: 24px; line-height: 1.34; }
+  #ew-l21 .foot { font-size: 11px; color: #ffcccc; display: flex; justify-content: space-between; }
+
+  /* L22: Grachtfestival (NL) */
+  #ew-l22 { background: #f4efe6; color: #1d2b3a; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-left: 10px solid #e65100; }
+  #ew-l22 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l22 .tag { background: #e65100; color: #fff; font-weight: 900; font-size: 12px; padding: 3px 10px; }
+  #ew-l22 .date { font-weight: 800; font-size: 13px; color: #e65100; }
+  #ew-l22 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l22 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-l22 .sub { font-size: 13px; line-height: 1.34; color: #445; margin-top: 6px; }
+  #ew-l22 .free { border: 2px solid #1d2b3a; padding: 8px 12px; font-weight: 900; font-size: 14px; text-align: center; }
+  #ew-l22 .foot { font-size: 11px; color: #556; display: flex; justify-content: space-between; }
+
+  /* L23: Cine Callao (ES) */
+  #ew-l23 { background: #141824; color: #fff; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border-top: 6px solid #f39c12; }
+  #ew-l23 .top { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l23 .logo { color: #f39c12; font-weight: 900; font-size: 20px; }
+  #ew-l23 .tag { background: #f39c12; color: #111; font-weight: 900; font-size: 12px; padding: 3px 10px; }
+  #ew-l23 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l23 h1 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-l23 .sub { font-size: 13px; line-height: 1.34; color: #bcc7dc; margin-top: 6px; }
+  #ew-l23 .p { background: #e74c3c; color: #fff; padding: 10px 14px; font-weight: 900; font-size: 26px; line-height: 1.34; }
+  #ew-l23 .foot { font-size: 11px; color: #95a4bf; display: flex; justify-content: space-between; }
+
+  /* L24: Filharmonia Narodowa (PL) */
+  #ew-l24 { background: #261c2c; color: #f7f1e5; padding: 14px 18px; display: flex; flex-direction: column; justify-content: space-between; border: 3px solid #c5a059; }
+  #ew-l24 .top { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #c5a059; padding-bottom: 6px; }
+  #ew-l24 .inst { color: #c5a059; font-weight: 900; font-size: 15px; }
+  #ew-l24 .date { font-size: 12px; font-weight: 700; }
+  #ew-l24 .mid { display: flex; justify-content: space-between; align-items: center; }
+  #ew-l24 h1 { margin: 0; font-size: 24px; line-height: 1.34; font-weight: 900; }
+  #ew-l24 .sub { font-size: 13px; line-height: 1.34; color: #d8cedf; margin-top: 6px; }
+  #ew-l24 .tix { background: #c5a059; color: #261c2c; padding: 8px 12px; font-weight: 900; font-size: 18px; line-height: 1.34; text-align: center; }
+  #ew-l24 .foot { font-size: 11px; color: #c5a059; display: flex; justify-content: space-between; }
+
+  /* ================= PORTRAITS (256x512) ================= */
+  /* P1: Albert Heijn (NL) */
+  #ew-p1 { background: #00ade6; color: #fff; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #ff6b00; }
+  #ew-p1 .logo { background: #fff; color: #00ade6; font-weight: 900; font-size: 24px; padding: 6px 10px; text-align: center; }
+  #ew-p1 h2 { margin: 0; font-size: 27px; line-height: 1.34; font-weight: 900; }
+  #ew-p1 .sub { font-size: 13px; line-height: 1.3; color: #e2f8ff; }
+  #ew-p1 .bonus { background: #ff6b00; color: #fff; padding: 14px; text-align: center; border-radius: 6px; }
+  #ew-p1 .bonus .big { font-size: 34px; font-weight: 900; line-height: 1.34; }
+  #ew-p1 .foot { font-size: 11px; color: #d0f3ff; text-align: center; line-height: 1.35; }
+
+  /* P2: TIM (IT) */
+  #ew-p2 { background: #0033a0; color: #fff; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 10px solid #e4002b; }
+  #ew-p2 .logo { font-weight: 900; font-size: 32px; letter-spacing: 2px; color: #fff; }
+  #ew-p2 h2 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-p2 .feats { font-size: 13px; line-height: 1.4; color: #cfe0ff; }
+  #ew-p2 .pbox { background: #e4002b; padding: 12px; text-align: center; border-radius: 6px; }
+  #ew-p2 .pbox .v { font-size: 30px; font-weight: 900; line-height: 1.34; }
+  #ew-p2 .foot { font-size: 11px; color: #b8d0ff; line-height: 1.35; }
+
+  /* P3: El Corte Inglés (ES) */
+  #ew-p3 { background: #fff; color: #111; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border-top: 12px solid #007a33; }
+  #ew-p3 .logo { background: #007a33; color: #fff; font-weight: 900; font-size: 18px; padding: 6px 10px; text-align: center; }
+  #ew-p3 h2 { margin: 0; font-size: 27px; line-height: 1.34; font-weight: 900; color: #007a33; }
+  #ew-p3 .sub { font-size: 13px; line-height: 1.35; color: #444; }
+  #ew-p3 .tag { background: #e30613; color: #fff; padding: 12px; text-align: center; font-weight: 900; font-size: 26px; line-height: 1.34; }
+  #ew-p3 .foot { font-size: 11px; color: #555; text-align: center; line-height: 1.35; }
+
+  /* P4: Rijschool Van Dijk (NL - Gritty) */
+  #ew-p4 { background: #ffd000; color: #111; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border: 5px solid #111; }
+  #ew-p4 .top { background: #111; color: #ffd000; font-weight: 900; font-size: 13px; padding: 6px; text-align: center; }
+  #ew-p4 h2 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; text-align: center; }
+  #ew-p4 ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; font-weight: 700; }
+  #ew-p4 .tel { background: #0057b8; color: #fff; padding: 12px 8px; text-align: center; font-weight: 900; font-size: 20px; line-height: 1.34; }
+  #ew-p4 .foot { font-size: 11px; font-weight: 800; text-align: center; }
+
+  /* P5: Eni (IT) */
+  #ew-p5 { background: #111; color: #fff; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border-bottom: 10px solid #ffcc00; }
+  #ew-p5 .logo { background: #ffcc00; color: #111; font-weight: 900; font-size: 26px; padding: 6px 12px; text-align: center; }
+  #ew-p5 h2 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; }
+  #ew-p5 .sub { font-size: 13px; line-height: 1.35; color: #ddd; }
+  #ew-p5 .box { border: 2px solid #ffcc00; padding: 12px; text-align: center; }
+  #ew-p5 .box .v { font-size: 28px; font-weight: 900; color: #ffcc00; line-height: 1.34; }
+  #ew-p5 .foot { font-size: 11px; color: #bbb; line-height: 1.35; }
+
+  /* P6: Piekarnia Złoty Kłos (PL) */
+  #ew-p6 { background: #faeed7; color: #3a2212; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #8a4b1e; }
+  #ew-p6 .brand { color: #8a4b1e; font-weight: 900; font-size: 18px; text-align: center; }
+  #ew-p6 h2 { margin: 0; font-size: 26px; line-height: 1.34; font-weight: 900; text-align: center; }
+  #ew-p6 .cup { display: flex; justify-content: center; }
+  #ew-p6 .p { background: #8a4b1e; color: #fff; padding: 10px; text-align: center; font-weight: 900; font-size: 28px; line-height: 1.34; }
+  #ew-p6 .foot { font-size: 11px; color: #5c3a21; text-align: center; line-height: 1.35; }
+
+  /* P7: Parco Nord Milano (IT) */
+  #ew-p7 { background: #1e2d24; color: #f4f1ea; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border-top: 10px solid #b5945b; }
+  #ew-p7 .tag { color: #b5945b; font-weight: 800; font-size: 12px; }
+  #ew-p7 h2 { margin: 0; font-size: 25px; line-height: 1.34; font-weight: 900; }
+  #ew-p7 .det { font-size: 13px; line-height: 1.4; color: #d8d3c8; }
+  #ew-p7 .pbox { background: #b5945b; color: #1e2d24; padding: 12px; font-weight: 900; text-align: center; }
+  #ew-p7 .pbox .v { font-size: 24px; line-height: 1.34; }
+  #ew-p7 .foot { font-size: 11px; color: #b5945b; line-height: 1.35; }
+
+  /* P8: Nice Jazz Festival (FR) */
+  #ew-p8 { background: #12284c; color: #fff; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; border: 4px solid #f2b705; }
+  #ew-p8 .top { background: #f2b705; color: #12284c; font-weight: 900; font-size: 13px; padding: 6px; text-align: center; }
+  #ew-p8 h2 { margin: 0; font-size: 28px; line-height: 1.34; font-weight: 900; color: #f2b705; }
+  #ew-p8 .venue { font-size: 13px; line-height: 1.35; color: #d6e4ff; }
+  #ew-p8 .pass { background: #e63946; color: #fff; padding: 10px; text-align: center; font-weight: 900; font-size: 22px; line-height: 1.34; }
+  #ew-p8 .foot { font-size: 11px; color: #b7cef5; text-align: center; line-height: 1.35; }
+</style>
+</head>
+<body>
+  <div id="landscape-grid">
+    <!-- L1: Carrefour (FR) -->
+    <div id="ew-l1" class="ad-landscape">
+      <div class="top"><span class="logo">Carrefour</span><span class="tag">LES JOURS CARREFOUR</span></div>
+      <div class="mid">
+        <div>
+          <h1>CAFÉ EN GRAINS<br>CARREFOUR BIO 500G</h1>
+          <div class="sub">100% Arabica • Commerce équitable</div>
+        </div>
+        <div class="p price-nw">5,49 €</div>
+      </div>
+      <div class="foot"><span>carrefour.fr</span><span>0 805 900 023 • Offre valable en France</span></div>
+    </div>
+
+    <!-- L2: Mercadona (ES) -->
+    <div id="ew-l2" class="ad-landscape">
+      <div class="top"><span class="logo">MERCADONA</span><span class="tag">HACENDADO</span></div>
+      <div class="mid">
+        <div>
+          <h1>ACEITE DE OLIVA<br>VIRGEN EXTRA 1 L</h1>
+          <div class="sub">Cosecha española • Primera extracción en frío</div>
+        </div>
+        <div class="p price-nw">7,85 €</div>
+      </div>
+      <div class="foot"><span>mercadona.es</span><span>900 500 103 • Tiendas en toda España</span></div>
+    </div>
+
+    <!-- L3: Biedronka (PL) -->
+    <div id="ew-l3" class="ad-landscape">
+      <div class="top"><span class="logo">Biedronka</span><span class="tag">MOJA BIEDRONKA</span></div>
+      <div class="mid">
+        <div>
+          <h1>MASŁO EKSTRA<br>POLSKIE 200 G</h1>
+          <div class="sub">Przy zakupie 3 sztuk • Cena z kartą</div>
+        </div>
+        <div class="p price-nw">4,99 zł</div>
+      </div>
+      <div class="foot"><span>biedronka.pl</span><span>800 080 010 • Codziennie niskie ceny</span></div>
+    </div>
+
+    <!-- L4: Orange (FR) -->
+    <div id="ew-l4" class="ad-landscape">
+      <div class="top"><span class="logo">orange</span><span class="tag">RÉSEAU FIBRE N°1</span></div>
+      <div class="mid">
+        <div>
+          <h1>SÉRIE SPÉCIALE<br>LIVEBOX FIBRE</h1>
+          <div class="sub">Jusqu’à 1 Gbit/s + 140 chaînes TV incluses</div>
+        </div>
+        <div class="rate">
+          <div class="v price-nw">24,99 €</div>
+          <div class="m">/mois pendant 12 mois</div>
+        </div>
+      </div>
+      <div class="foot"><span>orange.fr</span><span>3900 • Voir conditions en boutique</span></div>
+    </div>
+
+    <!-- L5: Movistar (ES) -->
+    <div id="ew-l5" class="ad-landscape">
+      <div class="top"><span class="logo">movistar</span><span class="pill">FIBRA + 5G</span></div>
+      <div class="mid">
+        <div>
+          <h1>FIBRA 1 Gb + MÓVIL<br>ILIMITADO</h1>
+          <div class="sub">Router Smart WiFi 6 • Sin permanencia</div>
+        </div>
+        <div class="p">
+          <div class="v price-nw">39,90 €</div>
+          <div class="m">/mes IVA incl.</div>
+        </div>
+      </div>
+      <div class="foot"><span>movistar.es</span><span>1004 • Cobertura nacional</span></div>
+    </div>
+
+    <!-- L6: KPN (NL) -->
+    <div id="ew-l6" class="ad-landscape">
+      <div class="top"><span class="logo">kpn</span><span class="tag">SUPERGLASVEZEL</span></div>
+      <div class="mid">
+        <div>
+          <h1>THUIS INTERNET<br>TOT 1 GBIT/S</h1>
+          <div class="sub">Inclusief SuperWifi punten &amp; veilig online</div>
+        </div>
+        <div class="p">
+          <div class="v price-nw">€ 35,00</div>
+          <div class="m">eerste 6 mnd</div>
+        </div>
+      </div>
+      <div class="foot"><span>kpn.nl</span><span>0800 0402 • Doe de postcodecheck</span></div>
+    </div>
+
+    <!-- L7: Leroy Merlin (FR) -->
+    <div id="ew-l7" class="ad-landscape">
+      <div class="top"><span class="logo">LEROY MERLIN</span><span class="cat">BRICOLAGE &amp; JARDIN</span></div>
+      <div class="mid">
+        <div>
+          <h1>PERCEUSE SANS FIL<br>18V + 2 BATTERIES</h1>
+          <div class="sub">Coffret complet • Garantie 3 ans</div>
+        </div>
+        <div class="p price-nw">89,90 €</div>
+      </div>
+      <div class="foot"><span>leroymerlin.fr</span><span>0 810 634 634 • Retrait magasin 2h</span></div>
+    </div>
+
+    <!-- L8: Coolblue (NL) -->
+    <div id="ew-l8" class="ad-landscape">
+      <div class="top"><span class="logo">coolblue</span><span class="smile">ALLES VOOR EEN GLIMLACH</span></div>
+      <div class="mid">
+        <div>
+          <h1>WASMACHINE A+++<br>8 KG STIL MODEL</h1>
+          <div class="sub">Voor 23.59u besteld, morgen gratis bezorgd</div>
+        </div>
+        <div class="p price-nw">€ 399,-</div>
+      </div>
+      <div class="foot"><span>coolblue.nl</span><span>010 798 8999 • Winkels in NL</span></div>
+    </div>
+
+    <!-- L9: Play Smartphone Retail (PL) -->
+    <div id="ew-l9" class="ad-landscape">
+      <div class="top"><span class="logo">PLAY</span><span class="tag">RATY 0%</span></div>
+      <div class="mid">
+        <div>
+          <h1>SMARTFON 5G 128 GB<br>BEZ UMOWY</h1>
+          <div class="sub">Ekran AMOLED 120 Hz • Odbiór w salonie</div>
+        </div>
+        <div class="p price-nw">1 199,00 zł</div>
+      </div>
+      <div class="foot"><span>play.pl</span><span>790 500 500 • Ponad 700 salonów</span></div>
+    </div>
+
+    <!-- L10: Garage du Nord (FR - Gritty) -->
+    <div id="ew-l10" class="ad-landscape">
+      <div class="top"><span class="city">LYON • VILLEURBANNE</span><span class="hrs">Lun–Sam 08h–19h</span></div>
+      <h1>GARAGE DU NORD — AUTO</h1>
+      <div class="mid">
+        <div class="svc">• Montage pneus &amp; géométrie<br>• Vidange + filtres dès <strong class="price-nw">59,00 €</strong><br>• Pré-contrôle technique rapide</div>
+        <div class="tel">04 72 18 45 90</div>
+      </div>
+      <div class="foot"><span>48 Cours Émile Zola, Lyon</span><span>garagedunord-lyon.fr</span></div>
+    </div>
+
+    <!-- L11: Wulkanizacja Kraków (PL - Gritty) -->
+    <div id="ew-l11" class="ad-landscape">
+      <div class="top"><span class="name">WULKANIZACJA „KRAKÓW“</span><span class="city">MAŁOPOLSKA</span></div>
+      <h1>WYMIANA OPON • ZBIEŻNOŚĆ</h1>
+      <div class="mid">
+        <div class="svc">• Komplet z wyważeniem od <strong class="price-nw">80,00 zł</strong><br>• Przechowalnia opon • Serwis klimatyzacji</div>
+        <div class="tel">12 411 82 30</div>
+      </div>
+      <div class="foot"><span>ul. Zakopiańska 112, Kraków</span><span>opony-krakow.pl</span></div>
+    </div>
+
+    <!-- L12: Officina Rossi Milano (IT - Gritty) -->
+    <div id="ew-l12" class="ad-landscape">
+      <div class="top"><span class="name">OFFICINA ROSSI</span><span class="city">MILANO</span></div>
+      <h1>TAGLIANDO • FRENI • REVISIONE</h1>
+      <div class="mid">
+        <div class="svc">• Tagliando completo da <strong class="price-nw">79,00 €</strong><br>• Diagnosi elettronica e ricarica clima</div>
+        <div class="tel">02 668 4120</div>
+      </div>
+      <div class="foot"><span>Via Padova 84, Milano</span><span>officinarossi-mi.it</span></div>
+    </div>
+
+    <!-- L13: TotalEnergies (FR) -->
+    <div id="ew-l13" class="ad-landscape">
+      <div class="top"><span class="logo">TotalEnergies</span><span class="tag">EXCELLIUM</span></div>
+      <div class="mid">
+        <div>
+          <h1>NETTOIE VOTRE MOTEUR<br>KILOMÈTRE APRÈS KM</h1>
+          <div class="sub">Avec la carte Club TotalEnergies</div>
+        </div>
+        <div class="disc price-nw">-0,10 €/L</div>
+      </div>
+      <div class="foot"><span>totalenergies.fr</span><span>0 970 808 651 • Stations autoroutes &amp; ville</span></div>
+    </div>
+
+    <!-- L14: Repsol (ES) -->
+    <div id="ew-l14" class="ad-landscape">
+      <div class="top"><span class="logo">REPSOL</span><span class="app">APP WAYLET</span></div>
+      <div class="mid">
+        <div>
+          <h1>AHORRA EN CADA<br>REPOSTAJE CON WAYLET</h1>
+          <div class="sub">Acumula saldo en carburante y recarga eléctrica</div>
+        </div>
+        <div class="save price-nw">-0,15 €/L</div>
+      </div>
+      <div class="foot"><span>repsol.es</span><span>900 100 100 • Más de 3.300 estaciones</span></div>
+    </div>
+
+    <!-- L15: Orlen (PL) -->
+    <div id="ew-l15" class="ad-landscape">
+      <div class="top"><span class="logo">ORLEN</span><span class="verva">VERVA • VITAY</span></div>
+      <div class="mid">
+        <div>
+          <h1>TANKUJ TANIEJ<br>Z APLIKACJĄ VITAY</h1>
+          <div class="sub">Rabat na paliwo VERVA i EFECTA w weekendy</div>
+        </div>
+        <div class="save price-nw">-0,30 zł/l</div>
+      </div>
+      <div class="foot"><span>orlen.pl</span><span>801 167 536 • Cała Polska</span></div>
+    </div>
+
+    <!-- L16: Esselunga (IT) -->
+    <div id="ew-l16" class="ad-landscape">
+      <div class="top"><span class="logo">ESSELUNGA</span><span class="tag">CARTA FÌDATY</span></div>
+      <div class="mid">
+        <div>
+          <h1>PARMIGIANO REGGIANO<br>DOP 24 MESI</h1>
+          <div class="sub">Qualità garantita • Banco gastronomia</div>
+        </div>
+        <div class="p price-nw">14,90 €/kg</div>
+      </div>
+      <div class="foot"><span>esselunga.it</span><span>800 666 555 • Fino ad esaurimento</span></div>
+    </div>
+
+    <!-- L17: E.Leclerc (FR) -->
+    <div id="ew-l17" class="ad-landscape">
+      <div class="top"><span class="logo">E.Leclerc</span><span class="tag">BOULANGERIE</span></div>
+      <div class="mid">
+        <div>
+          <h1>FORMULE MATIN<br>CROISSANT + CAFÉ</h1>
+          <div class="sub">Cuit sur place chaque matin dès 7h30</div>
+        </div>
+        <div class="p price-nw">1,95 €</div>
+      </div>
+      <div class="foot"><span>e.leclerc</span><span>0 800 865 286 • France métropolitaine</span></div>
+    </div>
+
+    <!-- L18: Churrería San Ginés (ES) -->
+    <div id="ew-l18" class="ad-landscape">
+      <div class="top"><span class="brand">CHURRERÍA SAN GINÉS</span><span class="city">MADRID • DESDE 1894</span></div>
+      <div class="mid">
+        <div>
+          <h1>CHOCOLATE CALIENTE<br>CON 6 CHURROS</h1>
+          <div class="sub">Abierto todos los días • Pasadizo de San Ginés 5</div>
+        </div>
+        <div class="p price-nw">5,50 €</div>
+      </div>
+      <div class="foot"><span>churreriasangines.es</span><span>913 656 546</span></div>
+    </div>
+
+    <!-- L19: BNP Paribas (FR) -->
+    <div id="ew-l19" class="ad-landscape">
+      <div class="top"><span class="logo">BNP PARIBAS</span><span class="tag">PRÊT IMMOBILIER</span></div>
+      <div class="mid">
+        <div>
+          <h1>FINANCEZ VOTRE<br>PROJET À TAUX FIXE</h1>
+          <div class="sub">Réponse de principe en ligne en 5 minutes</div>
+        </div>
+        <div class="rate">
+          <div class="v price-nw">3,35%</div>
+          <div style="font-size:11px;">TAEG FIXE</div>
+        </div>
+      </div>
+      <div class="foot"><span>bnpparibas.fr</span><span>3477 • Un crédit vous engage</span></div>
+    </div>
+
+    <!-- L20: ING (NL) -->
+    <div id="ew-l20" class="ad-landscape">
+      <div class="top"><span class="logo">ING</span><span class="tag">ORANJEPAKKET</span></div>
+      <div class="mid">
+        <div>
+          <h1>SLIM BETALEN EN<br>SPAREN IN ÉÉN APP</h1>
+          <div class="sub">Direct je betaalpas in Apple Pay &amp; Google Pay</div>
+        </div>
+        <div class="p">
+          <div class="v price-nw">€ 3,50</div>
+          <div style="font-size:11px;">per maand</div>
+        </div>
+      </div>
+      <div class="foot"><span>ing.nl</span><span>020 228 8888 • Open binnen 5 min</span></div>
+    </div>
+
+    <!-- L21: Banco Santander (ES) -->
+    <div id="ew-l21" class="ad-landscape">
+      <div class="top"><span class="logo">Santander</span><span class="tag">HIPOTECA FIJA</span></div>
+      <div class="mid">
+        <div>
+          <h1>TU NUEVA CASA SIN<br>COMISIÓN DE APERTURA</h1>
+          <div class="sub">Hasta 30 años • Estudio personalizado gratis</div>
+        </div>
+        <div class="rate price-nw">2,95% TIN</div>
+      </div>
+      <div class="foot"><span>bancosantander.es</span><span>915 123 123 • TAE 3,42%</span></div>
+    </div>
+
+    <!-- L22: Grachtfestival (NL) -->
+    <div id="ew-l22" class="ad-landscape">
+      <div class="top"><span class="tag">AMSTERDAM</span><span class="date">15–17 AUGUSTUS</span></div>
+      <div class="mid">
+        <div>
+          <h1>GRACHTENFESTIVAL<br>KLASSIEK &amp; JAZZ</h1>
+          <div class="sub">Concerten op het water • Centrum Amsterdam</div>
+        </div>
+        <div class="free">GRATIS<br>TOEGANG</div>
+      </div>
+      <div class="foot"><span>grachtenfestival.nl</span><span>Meer dan 100 optredens</span></div>
+    </div>
+
+    <!-- L23: Cine Callao (ES) -->
+    <div id="ew-l23" class="ad-landscape">
+      <div class="top"><span class="logo">CINE CALLAO</span><span class="tag">GRAN ESTRENO</span></div>
+      <div class="mid">
+        <div>
+          <h1>NOCHE DE ESTRENO<br>EN GRAN VÍA</h1>
+          <div class="sub">Sesiones VOSE y Dolby Atmos todos los días</div>
+        </div>
+        <div class="p price-nw">9,50 €</div>
+      </div>
+      <div class="foot"><span>cinecallao.es</span><span>Plaza del Callao 3, Madrid</span></div>
+    </div>
+
+    <!-- L24: Filharmonia Narodowa (PL) -->
+    <div id="ew-l24" class="ad-landscape">
+      <div class="top"><span class="inst">FILHARMONIA NARODOWA</span><span class="date">20 PAŹDZIERNIKA • 19:30</span></div>
+      <div class="mid">
+        <div>
+          <h1>WIELKI KONCERT<br>SYMFONICZNY</h1>
+          <div class="sub">ul. Jasna 5, Warszawa • Sala Koncertowa</div>
+        </div>
+        <div class="tix"><span style="font-size:11px;display:block;">BILETY OD</span><span class="price-nw">60,00 zł</span></div>
+      </div>
+      <div class="foot"><span>filharmonia.pl</span><span>22 551 71 30 • Kasa czynna codziennie</span></div>
+    </div>
+  </div>
+
+  <div id="portrait-grid">
+    <!-- P1: Albert Heijn (NL) -->
+    <div id="ew-p1" class="ad-portrait">
+      <div class="logo">ah</div>
+      <h2>VERSE PERS-<br>SINAASAPPELS</h2>
+      <div class="sub">Net binnen • 2 kilo voordeelnet met Bonuskaart</div>
+      <div class="bonus">
+        <div style="font-size:12px;font-weight:800;">BONUSPRIJS</div>
+        <div class="big price-nw">€ 2,49</div>
+      </div>
+      <div class="foot">ah.nl • Geldig t/m zondag</div>
+    </div>
+
+    <!-- P2: TIM (IT) -->
+    <div id="ew-p2" class="ad-portrait">
+      <div class="logo">TIM</div>
+      <h2>TIM FIBRA<br>2,5 GIGA</h2>
+      <div class="feats">• Navigazione illimitata<br>• Modem TIM Hub+ incluso<br>• Chiamate da casa incluse</div>
+      <div class="pbox">
+        <div class="v price-nw">29,90 €</div>
+        <div style="font-size:11px;">al mese</div>
+      </div>
+      <div class="foot">tim.it • 187 Servizio Clienti</div>
+    </div>
+
+    <!-- P3: El Corte Inglés (ES) -->
+    <div id="ew-p3" class="ad-portrait">
+      <div class="logo">El Corte Inglés</div>
+      <h2>REBAJAS<br>DE HOGAR</h2>
+      <div class="sub">Textil, menaje y pequeño electrodoméstico</div>
+      <div class="tag">HASTA -40%</div>
+      <div class="foot">elcorteingles.es<br>900 373 900</div>
+    </div>
+
+    <!-- P4: Rijschool Van Dijk (NL - Gritty) -->
+    <div id="ew-p4" class="ad-portrait">
+      <div class="top">UTRECHT &amp; OMSTREKEN</div>
+      <h2>RIJSCHOOL<br>VAN DIJK</h2>
+      <ul>
+        <li>Schakel &amp; automaat</li>
+        <li>Spoedcursus 10 dagen</li>
+        <li>Gratis proefles</li>
+        <li>Vanaf <span class="price-nw">€ 48,00</span> / les</li>
+      </ul>
+      <div class="tel">030 244 8190</div>
+      <div class="foot">rijschoolvandijk.nl</div>
+    </div>
+
+    <!-- P5: Eni (IT) -->
+    <div id="ew-p5" class="ad-portrait">
+      <div class="logo">eni</div>
+      <h2>ENILIVE<br>ENERGIA IN<br>MOVIMENTO</h2>
+      <div class="sub">Carburanti Eni Diesel+ e colonnine elettriche</div>
+      <div class="box">
+        <div style="font-size:11px;">SCONTO APP</div>
+        <div class="v price-nw">-0,10 €/L</div>
+      </div>
+      <div class="foot">enilive.it • Oltre 4.000 stazioni</div>
+    </div>
+
+    <!-- P6: Piekarnia Złoty Kłos (PL) -->
+    <div id="ew-p6" class="ad-portrait">
+      <div class="brand">PIEKARNIA „ZŁOTY KŁOS“</div>
+      <h2>ŚWIEŻY CHLEB<br>I KAWA RANO</h2>
+      <div class="cup">
+        <svg width="64" height="84" viewBox="0 0 64 84">
+          <path d="M12 22 H52 L46 76 H18 Z" fill="#8a4b1e"/>
+          <rect x="8" y="16" width="48" height="8" rx="3" fill="#3a2212"/>
+          <rect x="14" y="38" width="36" height="16" fill="#d4a146"/>
+        </svg>
+      </div>
+      <div class="p price-nw">9,50 zł</div>
+      <div class="foot">ul. Marszałkowska 58, Warszawa<br>zlotyklos.pl</div>
+    </div>
+
+    <!-- P7: Parco Nord Milano (IT) -->
+    <div id="ew-p7" class="ad-portrait">
+      <div class="tag">NUOVA COSTRUZIONE • MILANO</div>
+      <h2>RESIDENZA<br>PARCO NORD</h2>
+      <div class="det">• Bilocale e Trilocale<br>• Classe energetica A4<br>• Vicino Metro M3</div>
+      <div class="pbox">
+        <div style="font-size:11px;">A PARTIRE DA</div>
+        <div class="v price-nw">245.000 €</div>
+      </div>
+      <div class="foot">02 8940 3112<br>parconord-milano.it</div>
+    </div>
+
+    <!-- P8: Nice Jazz Festival (FR) -->
+    <div id="ew-p8" class="ad-portrait">
+      <div class="top">18–21 JUILLET</div>
+      <h2>NICE JAZZ<br>FESTIVAL</h2>
+      <div class="venue">Place Masséna &amp; Théâtre de Verdure<br>Concerts dès 19h30</div>
+      <div class="pass">PASS <span class="price-nw">39,00 €</span></div>
+      <div class="foot">nicejazzfestival.fr<br>Ville de Nice</div>
+    </div>
+  </div>
+</body>
+</html>
