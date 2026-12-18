@@ -1,7 +1,7 @@
-// 2.5D/3D building footprint extrusions (z >= 15.5) and directional route chevrons.
+// 2.5D/3D building footprint extrusions (z >= 16.0, never during motion) and directional route chevrons.
 // Pure canvas/geometry helpers — tested directly under Node (mod/tests/test_mapbuildings.mjs).
 
-export const BUILDING_MIN_Z = 15.5
+export const BUILDING_MIN_Z = 16.0
 
 const PALETTES = {
   light: {
@@ -56,14 +56,15 @@ function tracePoly(ctx, pts, ox, oy) {
 }
 
 // Render 2D footprints (when `footprintsMinZ` <= z < 15.5) and 2.5D/3D building footprints with subtle shadow, walls, and roof tinting.
-export function paintBuildings3d(ctx, buildings, { screen, z, theme = "dark", width = 1280, height = 720, dpr = 1, footprintsMinZ = BUILDING_MIN_Z, pad = 40 } = {}) {
+export function paintBuildings3d(ctx, buildings, { screen, z, theme = "dark", width = 1280, height = 720, dpr = 1, footprintsMinZ = BUILDING_MIN_Z, pad = 40, motion = false } = {}) {
   if (!ctx) return 0
   if (typeof ctx.setTransform === "function") ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.clearRect(0, 0, Math.round(width * dpr), Math.round(height * dpr))
   if (z < footprintsMinZ || !Array.isArray(buildings) || !buildings.length || typeof screen !== "function") return 0
 
   const pal = theme === "light" ? PALETTES.light : PALETTES.dark
-  const extrude3d = z >= BUILDING_MIN_Z
+  // No 3D walls/shadows below z 16 or while the user is panning/zooming.
+  const extrude3d = !motion && z >= BUILDING_MIN_Z
   const fade = extrude3d
     ? Math.max(0, Math.min(1, (z - BUILDING_MIN_Z) / 0.6 + 0.25))
     : Math.max(0.25, Math.min(0.85, (z - footprintsMinZ) / 1.5 + 0.35))

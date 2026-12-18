@@ -85,10 +85,11 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
   assert.equal(end.z, 16)
 }
 
-// 3. 3D Building footprints & extrusions (z >= 15.5) + route chevrons
+// 3. 3D Building footprints & extrusions (z >= 16.0) + route chevrons
 {
-  assert.equal(mb.BUILDING_MIN_Z, 15.5)
-  assert.deepEqual(mb.extrusionOffset(20, 14.5), { dx: 0, dy: 0 }, "no extrusion below z 15.5")
+  assert.equal(mb.BUILDING_MIN_Z, 16.0)
+  assert.deepEqual(mb.extrusionOffset(20, 14.5), { dx: 0, dy: 0 }, "no extrusion below z 16")
+  assert.deepEqual(mb.extrusionOffset(20, 15.9), { dx: 0, dy: 0 }, "no 3D extrusion below z 16.0")
   const offTall = mb.extrusionOffset(60, 16.5)
   const offShort = mb.extrusionOffset(8, 16.5)
   assert.ok(Math.abs(offTall.dy) > Math.abs(offShort.dy), "taller buildings extrude further")
@@ -106,10 +107,23 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
   ]
   const screen = (lat, lon) => ({ x: 400 + (lon - 7.460) * 50000, y: 300 - (lat - 51.500) * 50000 })
 
-  assert.equal(mb.paintBuildings3d(fakeCtx, buildings, { screen, z: 15.0, theme: "light", width: 800, height: 600 }), 0)
+  assert.equal(mb.paintBuildings3d(fakeCtx, buildings, { screen, z: 15.9, theme: "light", width: 800, height: 600 }), 0)
   const drawn = mb.paintBuildings3d(fakeCtx, buildings, { screen, z: 16.2, theme: "dark", width: 800, height: 600 })
-  assert.equal(drawn, 2, "draws visible 3D buildings at z >= 15.5")
+  assert.equal(drawn, 2, "draws visible 3D buildings at z >= 16.0")
   assert.ok(clears >= 2 && fills > 4 && strokes >= 4)
+
+  // 2D footprints only (no extrusion) at z >= 16 while a gesture is in motion
+  let motionFills = 0, motionStrokes = 0
+  const motionCtx = {
+    clearRect() {}, setTransform() {}, save() {}, restore() {}, scale() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    fill() { motionFills++ }, stroke() { motionStrokes++ },
+  }
+  const motionDrawn = mb.paintBuildings3d(motionCtx, buildings, {
+    screen, z: 16.2, theme: "dark", width: 800, height: 600, footprintsMinZ: 14.0, motion: true,
+  })
+  assert.equal(motionDrawn, 2, "still draws 2D footprints during motion")
+  assert.ok(motionFills <= 6 && motionStrokes <= 2, "motion disables 3D extrusions/shadows")
 
   // Route chevrons
   const chevrons = mb.routeChevrons([{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 200 }], 50, 20)
@@ -162,8 +176,14 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
 
   // Smooth continuous inertia zoom & sub-zoom / GPU gesture transforms
   assert.equal(mv.ZOOM_SMOOTH_ALPHA, 0.22)
-  assert.equal(mv.MOTION_MAX_DPR, 1.5)
-  assert.equal(mv.DEBOUNCE_REDRAW_MS, 100)
+  assert.equal(mv.MOTION_MAX_DPR, 1.0)
+  assert.equal(mv.DEBOUNCE_REDRAW_MS, 150)
+  assert.equal(mv.SETTLE_MAX_DPR, 1.5)
+  assert.ok(mv.overscanPad(1280, 720) <= mv.MAX_OVERSCAN_PX, "overscan padding capped tightly (<= 96px)")
+  assert.equal(mv.overscanPad(1280, 720), 77)
+  assert.ok(mv.canvasDpr(1472, 912, 2, false) <= 1.5, "settle DPR capped")
+  assert.equal(mv.canvasDpr(1472, 912, 2, true), 1.0, "motion DPR capped to 1.0")
+  assert.ok(mv.canvasDpr(1472, 912, 2, false) * 1472 * 912 <= mv.MAX_CANVAS_PIXELS + 1000, "canvas pixel budget enforced")
   const step1 = mv.smoothZoomStep(14.0, 16.0)
   assert.equal(step1.settled, false)
   assert.ok(Math.abs(step1.z - 14.44) < 1e-6)
@@ -211,8 +231,14 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
   assert.match(appSrc, /nav\.hudTheme\s*===\s*'light'/, "HUD stays dark-first independent of full-screen mapTheme")
   assert.match(appSrc, /bng-nav-ring-ctrls/, "round minimap tucks view-mode and mute controls on the ring edge")
   assert.match(appSrc, /bng-nav-hover-ctrls/, "cards tuck view-mode and mute controls into hover controls")
-  assert.match(appSrc, /bng-nav-street-full/, "maneuver card renders full non-truncated street name")
+  assert.match(appSrc, /bng-nav-street-full\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis/, "maneuver street name is strictly single-line clamped with ellipsis")
+  assert.match(appSrc, /\.bng-nav-root\{[^}]*height:100%;[^}]*display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box/, "nav root is a strict flex column with hidden overflow")
+  assert.match(appSrc, /\.bng-nav-mm-body\{flex:1 1 auto;min-height:0;/, "minimap wrapper flexes and can shrink (min-height:0) without pushing footer out")
+  assert.match(appSrc, /\.bng-nav-mm-footer\{[^}]*flex:0 0 auto;/, "speed-limit badge and ETA pill footer is pinned flex:0 0 auto")
+  assert.match(appSrc, /bng-nav-mm-head\{flex:0 0 auto;/, "turn-by-turn header is fixed flex:0 0 auto")
   assert.match(appSrc, /bng-nav-mm-footer/, "speed-limit badge and ETA pill align cleanly below the minimap ring")
+  assert.match(appSrc, /Math\.floor\(Math\.min\(mmBodyW, mmBodyH\)\) - 8/, "circle diameter dynamically sized to min(availableWidth, availableHeight)")
+  assert.match(appSrc, /bng-nav-mm-body/, "minimap body is measured by ResizeObserver")
   assert.match(appSrc, /backdrop-filter:var\(--nav-blur\)/, "HUD app uses frosted-glass backdrop blur")
   assert.match(appSrc, /blur\(18px\)/, "HUD app matches 18px frosted glass blur")
   assert.match(appSrc, /bng-nav-bezel/, "round minimap has frosted-glass circular bezel")
@@ -336,7 +362,36 @@ import * as poi from "../beamng_earth/ui/ui-vue/mods/beamngEarth/mappois.js"
   assert.match(earthMapSrc, /class="map-stage"/, "EarthMap wraps moving layers in GPU-composited .map-stage")
   assert.match(earthMapSrc, /mv\.gestureTransform/, "EarthMap applies GPU translate3d/scale transform during drag & zoom")
   assert.match(earthMapSrc, /scheduleSettleCommit/, "EarthMap debounces vector/building redraw until gesture settles")
-  assert.match(earthMapSrc, /mv\.MOTION_MAX_DPR/, "EarthMap caps DPR during motion and restores full DPR on settle")
+  assert.match(earthMapSrc, /mv\.canvasDpr\(cw, ch, dpr\.value, gestureMotion\)/, "EarthMap uses hard pixel-budgeted canvas DPR (capped during motion)")
+  assert.match(earthMapSrc, /mv\.overscanPad/, "EarthMap caps vector/building overscan tightly")
+  assert.match(earthMapSrc, /motion: gestureMotion/, "EarthMap disables 3D building extrusion while moving")
+  assert.match(earthMapSrc, /isGestureActive\(\)/, "EarthMap defers canvas repaints during active gestures")
+
+  // (b) No backdrop-filter over the live map canvas (CEF/Linux full-viewport readback)
+  assert.doesNotMatch(earthMapSrc, /backdrop-filter/i, "no backdrop-filter on overlays over the live map canvas")
+  assert.match(earthMapSrc, /linear-gradient\(180deg, rgba\(255, 255, 255, 0\.075\)/, "floating controls use crisp semi-opaque gradient fills")
+
+  // (c) Zero reactive redraws / canvas paints during active pan & zoom ticks
+  assert.doesNotMatch(earthMapSrc, /maybeThrottleCommit/, "mid-gesture reactive commits removed")
+  const sliceBetween = (a, b) => {
+    const i = earthMapSrc.indexOf(a)
+    const j = earthMapSrc.indexOf(b, i + 1)
+    assert.ok(i >= 0 && j > i, `missing slice ${a}`)
+    return earthMapSrc.slice(i, j)
+  }
+  const applyPanSrc = sliceBetween("function applyPan()", "function onMove(ev)")
+  assert.doesNotMatch(applyPanSrc, /view\.value\s*=/, "applyPan mutates zero reactive view refs")
+  assert.doesNotMatch(applyPanSrc, /drawVectorAndBuildings|commitLiveView|paintVectorMap|paintBuildings3d/, "applyPan never repaints canvases")
+  const onMoveSrc = sliceBetween("function onMove(ev)", "function onUp(ev)")
+  assert.doesNotMatch(onMoveSrc, /view\.value\s*=|drawVectorAndBuildings|commitLiveView|paintVectorMap|paintBuildings3d/, "pointermove mutates no reactive view refs or repaints")
+  const stepZoomSrc = sliceBetween("function stepContinuousZoom()", "function onWheel(ev)")
+  assert.doesNotMatch(stepZoomSrc, /view\.value\s*=|drawVectorAndBuildings|paintVectorMap|paintBuildings3d/, "zoom ticks mutate no reactive view refs or repaint")
+  const onWheelSrc = sliceBetween("function onWheel(ev)", "function onDblClick(ev)")
+  assert.doesNotMatch(onWheelSrc, /view\.value\s*=|drawVectorAndBuildings|commitLiveView|paintVectorMap|paintBuildings3d/, "wheel never mutates reactive view refs or repaints")
+  const drawSrc = sliceBetween("function drawVectorAndBuildings()", "function queueBuildingsDraw()")
+  assert.match(drawSrc, /isGestureActive\(\)/, "canvas painter refuses to run during active gestures")
+  assert.match(drawSrc, /mv\.paintVectorMap/, "vector paint is isolated to the settle draw path")
+  assert.match(drawSrc, /mb\.paintBuildings3d/, "building paint is isolated to the settle draw path")
   const idxSrc = readFileSync(new URL("../beamng_earth/ui/ui-vue/mods/beamngEarth/index.js", import.meta.url), "utf8")
   assert.match(idxSrc, /infoBar:\s*\{\s*visible:\s*false\s*\}/)
 }

@@ -3,9 +3,28 @@
 
 export const VECTOR_MIN_Z = 14.0
 export const ZOOM_SMOOTH_ALPHA = 0.22
-export const MOTION_MAX_DPR = 1.5
-export const SETTLE_MAX_DPR = 2.0
-export const DEBOUNCE_REDRAW_MS = 100
+export const MOTION_MAX_DPR = 1.0
+export const SETTLE_MAX_DPR = 1.5
+export const DEBOUNCE_REDRAW_MS = 150
+export const MAX_OVERSCAN_PX = 96
+export const MAX_CANVAS_PIXELS = 2600000
+
+// Tight overscan padding (logical CSS px around the viewport) for the vector/building canvases.
+export function overscanPad(w, h, maxPad = MAX_OVERSCAN_PX) {
+  const base = Math.max(Number(w) || 0, Number(h) || 0)
+  if (!(base > 0)) return 0
+  return Math.min(maxPad, Math.max(24, Math.round(base * 0.06)))
+}
+
+// Hard-capped backing-store DPR so overscan canvases can never exceed MAX_CANVAS_PIXELS.
+export function canvasDpr(w, h, dpr = 1, motion = false) {
+  const baseW = Math.max(1, Number(w) || 1)
+  const baseH = Math.max(1, Number(h) || 1)
+  const maxDpr = motion ? MOTION_MAX_DPR : SETTLE_MAX_DPR
+  const pixelCap = Math.sqrt(MAX_CANVAS_PIXELS / (baseW * baseH))
+  const userDpr = Math.max(0.5, Math.min(Number(dpr) || 1, SETTLE_MAX_DPR))
+  return Math.max(0.5, Math.min(userDpr, maxDpr, pixelCap))
+}
 
 export function smoothZoomStep(curZ, targetZ, alpha = ZOOM_SMOOTH_ALPHA) {
   const dz = targetZ - curZ

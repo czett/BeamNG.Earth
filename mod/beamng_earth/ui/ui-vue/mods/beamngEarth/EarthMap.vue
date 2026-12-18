@@ -866,7 +866,7 @@ const embedded = props.embedded
 const rootEl = ref(null), viewEl = ref(null), stageEl = ref(null), searchEl = ref(null), vectorEl = ref(null), buildingsEl = ref(null)
 const w = ref(1280), h = ref(720)
 const dpr = computed(() => Math.min(mv.SETTLE_MAX_DPR, typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1))
-const vecPad = computed(() => Math.min(240, Math.round(Math.max(w.value, h.value) * 0.25)))
+const vecPad = computed(() => mv.overscanPad(w.value, h.value))
 const vecW = computed(() => w.value + vecPad.value * 2)
 const vecH = computed(() => h.value + vecPad.value * 2)
 const view = ref({ lat: 20, lon: 0, z: 3 })
@@ -1002,20 +1002,22 @@ function applyStageTransform() {
   el.style.transform = tr === "none" ? "" : tr
 }
 
-function commitLiveView(isFinal = true) {
+// Only ever called once a gesture has fully settled (pointerup / 150 ms zoom settle / fly end).
+// Never paints canvases or confirms Vue reactivity while a pan/zoom gesture is still active.
+function commitLiveView() {
   clearTimeout(settleTimer)
   settleTimer = null
   const lv = liveView
   if (!lv) {
-    if (isFinal && gestureMotion) {
+    if (gestureMotion) {
       gestureMotion = false
       queueBuildingsDraw()
     }
     applyStageTransform()
     return
   }
-  if (isFinal) liveView = null
-  gestureMotion = !isFinal
+  liveView = null
+  gestureMotion = false
   lastCommitMs = performance.now()
   view.value = { lat: lv.lat, lon: lv.lon, z: lv.z }
   nextTick(() => {
@@ -1030,21 +1032,7 @@ function commitLiveView(isFinal = true) {
 
 function scheduleSettleCommit(delayMs = mv.DEBOUNCE_REDRAW_MS) {
   clearTimeout(settleTimer)
-  settleTimer = setTimeout(() => { commitLiveView(true) }, delayMs)
-}
-
-function maybeThrottleCommit(now) {
-  if (!liveView) return
-  const v = view.value
-  const scale = Math.pow(2, liveView.z - v.z)
-  const p = mm.toScreen(v.lat, v.lon, liveView.lat, liveView.lon, liveView.z, w.value, h.value)
-  const dx = p.x - scale * (w.value * 0.5)
-  const dy = p.y - scale * (h.value * 0.5)
-  const limit = Math.max(80, vecPad.value * 0.85)
-  const outOfPad = Math.abs(dx) > limit || Math.abs(dy) > limit || scale > 1.85 || scale < 0.54
-  if (outOfPad && (now - lastCommitMs) >= 140) {
-    commitLiveView(false)
-  }
+  settleTimer = setTimeout(() => { commitLiveView() }, delayMs)
 }
 
 function stopZoom() {
@@ -1068,11 +1056,12 @@ function stopMotion() {
   inertiaFrame = 0
   panDx = 0
   panDy = 0
-  if (liveView) commitLiveView(true)
+  if (liveView) commitLiveView()
   else if (gestureMotion) {
     gestureMotion = false
     queueBuildingsDraw()
   }
+  flushPendingDraw()
 }
 
 function flyTo(lat, lon, z, durationMs = 420) {
@@ -1121,7 +1110,6 @@ function stepInertia(now) {
   const c = mm.pan(lv.lat, lv.lon, lv.z, inertia.vx * dt, inertia.vy * dt)
   liveView = { lat: c.lat, lon: c.lon, z: lv.z }
   applyStageTransform()
-  maybeThrottleCommit(t)
   inertiaFrame = nextFrame(stepInertia) || 1
 }
 
@@ -1330,12 +1318,29 @@ function askMapDetails() {
   })
 }
 
+let pendingDraw = false
+function isGestureActive() {
+  return !!(drag || inertia || liveView || targetZoom !== null || zoomAnimFrame || panFrame || flyAnim || flyFrame || padFrame)
+}
+function flushPendingDraw() {
+  if (pendingDraw && !isGestureActive()) {
+    pendingDraw = false
+    queueBuildingsDraw()
+  }
+}
+
 function drawVectorAndBuildings() {
   buildingsFrame = null
+  // Never paint vector/building canvases during a pointer drag or wheel/inertia zoom frame.
+  if (isGestureActive()) {
+    pendingDraw = true
+    return
+  }
+  pendingDraw = false
   const pad = vecPad.value
   const cw = w.value + pad * 2
   const ch = h.value + pad * 2
-  const activeDpr = gestureMotion ? Math.min(mv.MOTION_MAX_DPR, dpr.value) : dpr.value
+  const activeDpr = mv.canvasDpr(cw, ch, dpr.value, gestureMotion)
   const pw = Math.max(1, Math.round(cw * activeDpr))
   const ph = Math.max(1, Math.round(ch * activeDpr))
   const vecScreen = (lat, lon) => {
@@ -1376,7 +1381,7 @@ function drawVectorAndBuildings() {
   }
   mb.paintBuildings3d(ctx2d, mapDetailsBuildings.value, {
     screen: vecScreen, z: view.value.z, theme: resolvedTheme.value, width: cw, height: ch,
-    dpr: activeDpr, footprintsMinZ: mv.VECTOR_MIN_Z,
+    dpr: activeDpr, footprintsMinZ: mv.VECTOR_MIN_Z, motion: gestureMotion,
   })
 }
 
@@ -1638,8 +1643,9 @@ function onDown(ev) {
   if (ctx.value) { closeCtx(); return }
   dismissSearch()
   if (selecting.value || ev.shiftKey) { startBox(ev); return }
-  const p = localXY(ev)
-  drag = { x: p.x, y: p.y, sx: p.x, sy: p.y, moved: false, vx: 0, vy: 0, t: performance.now(), pointerId: ev.pointerId }
+  const rect = viewEl.value.getBoundingClientRect()
+  const p = { x: ev.clientX - rect.left, y: ev.clientY - rect.top }
+  drag = { x: p.x, y: p.y, sx: p.x, sy: p.y, moved: false, vx: 0, vy: 0, t: performance.now(), pointerId: ev.pointerId, left: rect.left, top: rect.top }
   window.addEventListener("pointermove", onMove)
   window.addEventListener("pointerup", onUp)
   window.addEventListener("pointercancel", onUp)
@@ -1669,13 +1675,13 @@ function applyPan() {
   const c = mm.pan(lv.lat, lv.lon, lv.z, panDx, panDy)
   panDx = 0; panDy = 0
   liveView = { lat: c.lat, lon: c.lon, z: lv.z }
+  // Only the GPU compositor layer moves here: zero Vue reactive writes / canvas paints per frame.
   applyStageTransform()
-  maybeThrottleCommit(performance.now())
 }
 
 function onMove(ev) {
   if (!drag) return
-  const p = localXY(ev)
+  const p = { x: ev.clientX - drag.left, y: ev.clientY - drag.top }
   const dx = p.x - drag.x, dy = p.y - drag.y
   if (!drag.moved && Math.hypot(p.x - drag.sx, p.y - drag.sy) < 4) return
   const now = performance.now()
@@ -1685,7 +1691,7 @@ function onMove(ev) {
   drag.t = now
   drag.moved = true
   gestureMotion = true
-  follow.value = false
+  if (follow.value) follow.value = false
   panDx += dx; panDy += dy
   drag.x = p.x; drag.y = p.y
   if (!panFrame) panFrame = nextFrame(applyPan) || 1
@@ -1706,6 +1712,7 @@ function onUp(ev) {
       scheduleSettleCommit(mv.DEBOUNCE_REDRAW_MS)
     }
   } else if (d && !d.moved) {
+    flushPendingDraw()
     const p = localXY(ev)
     const v = currentView()
     const ll = mm.fromScreen(p.x, p.y, v.lat, v.lon, v.z, w.value, h.value)
@@ -1728,8 +1735,8 @@ function stepContinuousZoom() {
     ? { x: w.value / 2, y: h.value / 2 }
     : (zoomAnchor || { x: w.value / 2, y: h.value / 2 })
   liveView = mm.zoomAt(lv.lat, lv.lon, lv.z, step.z, anchor.x, anchor.y, w.value, h.value)
+  // Only the GPU compositor layer scales here: zero Vue reactive writes / canvas paints per zoom tick.
   applyStageTransform()
-  maybeThrottleCommit(performance.now())
   if (step.settled) {
     targetZoom = null
     zoomAnchor = null
@@ -1758,7 +1765,7 @@ function onWheel(ev) {
     zoomAnchor = { x: w.value / 2, y: h.value / 2 }
   } else {
     zoomAnchor = p
-    if (Math.abs(p.x - w.value / 2) > 2 || Math.abs(p.y - h.value / 2) > 2) follow.value = false
+    if ((Math.abs(p.x - w.value / 2) > 2 || Math.abs(p.y - h.value / 2) > 2) && follow.value) follow.value = false
   }
   gestureMotion = true
   if (!zoomAnimFrame) zoomAnimFrame = nextFrame(stepContinuousZoom) || 1
@@ -3064,7 +3071,6 @@ const fmtLatLon = mm.fmtLatLon
   --nav-dark: #0F4FA8;
   --radius-card: 13px;
   --radius-ctrl: 8px;
-  --glass-blur: blur(18px) saturate(165%);
   position: absolute;
   inset: 0;
   font-family: "Overpass", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
@@ -3075,8 +3081,8 @@ const fmtLatLon = mm.fmtLatLon
 }
 .earth-map.theme-dark {
   --map-bg: #11151c;
-  --glass-bg: rgba(18, 22, 30, 0.82);
-  --glass-bg-strong: rgba(15, 19, 26, 0.92);
+  --glass-bg: rgba(18, 22, 30, 0.92);
+  --glass-bg-strong: rgba(15, 19, 26, 0.96);
   --glass-border: rgba(255, 255, 255, 0.12);
   --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
   --ink: #f1f5f9;
@@ -3091,8 +3097,8 @@ const fmtLatLon = mm.fmtLatLon
 }
 .earth-map.theme-light {
   --map-bg: #e8eef4;
-  --glass-bg: rgba(255, 255, 255, 0.84);
-  --glass-bg-strong: rgba(255, 255, 255, 0.94);
+  --glass-bg: rgba(255, 255, 255, 0.92);
+  --glass-bg-strong: rgba(255, 255, 255, 0.96);
   --glass-border: rgba(15, 23, 42, 0.12);
   --glass-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
   --ink: #0f172a;
@@ -3110,19 +3116,17 @@ const fmtLatLon = mm.fmtLatLon
 .earth-map.embedded { position: relative; width: 100%; height: 70vh; min-height: 420px; border-radius: 12px; }
 .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 
+/* CEF/Linux: no blur filter over the live map canvas — full-viewport readback kills pan/zoom FPS.
+   Crisp semi-opaque gradient fills give the same frosted look with zero per-frame readback. */
 .glass-card {
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0) 62%), var(--glass-bg);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-card);
   box-shadow: var(--glass-shadow);
   color: var(--ink);
 }
 .glass-pill {
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0) 62%), var(--glass-bg);
   border: 1px solid var(--glass-border);
   border-radius: 12px;
   box-shadow: var(--glass-shadow);
@@ -3586,7 +3590,7 @@ const fmtLatLon = mm.fmtLatLon
 .earth-map.embedded .map-bottom { bottom: 8px; }
 .cursor-pos, .attribution {
   padding: 3px 8px; background: var(--glass-bg); border: 1px solid var(--glass-border);
-  border-radius: 7px; color: var(--ink-muted); backdrop-filter: blur(10px);
+  border-radius: 7px; color: var(--ink-muted);
 }
 .cursor-pos { white-space: nowrap; }
 .attribution {

@@ -83,7 +83,7 @@ angular.module('beamng.apps')
     '<style>' +
       '@keyframes bngTsrPulse{0%{opacity:1}50%{opacity:0.4}100%{opacity:1}}' +
       '.bng-tsr-badge.is-overspeed{animation:bngTsrPulse 0.8s ease-in-out infinite;}' +
-      '.bng-nav-root{--nav-accent:#FF6600;--nav-blue:#3B82F6;--nav-exit:#005AA9;--nav-radius:14px;--nav-pill-radius:12px;--nav-blur:blur(18px) saturate(160%);width:100%;height:100%;background:transparent;overflow:visible;' + FONT + '}' +
+      '.bng-nav-root{--nav-accent:#FF6600;--nav-blue:#3B82F6;--nav-exit:#005AA9;--nav-radius:14px;--nav-pill-radius:12px;--nav-blur:blur(18px) saturate(160%);width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;background:transparent;' + FONT + '}' +
       '.bng-nav-root.bng-nav-dark{--nav-glass:rgba(15,18,24,0.88);--nav-glass-strong:rgba(12,15,20,0.94);--nav-border:rgba(255,255,255,0.16);--nav-rim-hi:rgba(255,255,255,0.10);--nav-shadow:0 10px 28px rgba(0,0,0,0.52);--nav-ink:#f8fafc;--nav-ink-muted:#94a3b8;--nav-sub:rgba(255,255,255,0.06);--nav-sub-hover:rgba(255,255,255,0.15);--nav-divider:rgba(255,255,255,0.10);--nav-bezel:rgba(12,15,20,0.86);--nav-prog-track:rgba(255,255,255,0.12);}' +
       '.bng-nav-root.bng-nav-light{--nav-glass:rgba(255,255,255,0.86);--nav-glass-strong:rgba(255,255,255,0.94);--nav-border:rgba(15,23,42,0.14);--nav-rim-hi:rgba(255,255,255,0.65);--nav-shadow:0 10px 28px rgba(15,23,42,0.15);--nav-ink:#0f172a;--nav-ink-muted:#475569;--nav-sub:rgba(15,23,42,0.06);--nav-sub-hover:rgba(15,23,42,0.12);--nav-divider:rgba(15,23,42,0.10);--nav-bezel:rgba(255,255,255,0.82);--nav-prog-track:rgba(15,23,42,0.10);}' +
       '.bng-nav-glass{background:var(--nav-glass);backdrop-filter:var(--nav-blur);-webkit-backdrop-filter:var(--nav-blur);border:1px solid var(--nav-border);border-radius:var(--nav-radius);box-shadow:var(--nav-shadow),inset 0 1px 0 var(--nav-rim-hi);color:var(--nav-ink);overflow:hidden;box-sizing:border-box;}' +
@@ -92,7 +92,7 @@ angular.module('beamng.apps')
       '.bng-nav-ctrls{display:inline-flex;align-items:center;gap:4px;flex-shrink:0;}' +
       '.bng-nav-hover-ctrls{opacity:0.42;transition:opacity 0.16s ease;}' +
       '.bng-nav-root:hover .bng-nav-hover-ctrls,.bng-nav-hover-ctrls:focus-within{opacity:1;}' +
-      '.bng-nav-ring-ctrls{position:absolute;top:2px;right:-6px;z-index:6;padding:3px;border-radius:999px;background:var(--nav-glass-strong);border:1px solid var(--nav-border);box-shadow:0 4px 12px rgba(0,0,0,0.45);backdrop-filter:var(--nav-blur);-webkit-backdrop-filter:var(--nav-blur);opacity:0.42;transition:opacity 0.16s ease;}' +
+      '.bng-nav-ring-ctrls{position:absolute;top:0;right:0;z-index:6;padding:3px;border-radius:999px;background:var(--nav-glass-strong);border:1px solid var(--nav-border);box-shadow:0 4px 12px rgba(0,0,0,0.45);backdrop-filter:var(--nav-blur);-webkit-backdrop-filter:var(--nav-blur);opacity:0.42;transition:opacity 0.16s ease;}' +
       '.bng-nav-root:hover .bng-nav-ring-ctrls,.bng-nav-ring-ctrls:focus-within{opacity:1;}' +
       '.bng-nav-ctrl-btn{height:20px;padding:0 6px;border-radius:999px;background:var(--nav-sub);color:var(--nav-ink);border:1px solid var(--nav-border);font-size:10px;font-weight:700;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:3px;transition:background 0.14s ease;' + FONT + NUM + '}' +
       '.bng-nav-ctrl-btn:hover{background:var(--nav-sub-hover);}' +
@@ -101,7 +101,7 @@ angular.module('beamng.apps')
       '.bng-nav-icon-chip{display:flex;align-items:center;justify-content:center;flex-shrink:0;color:#ffffff;border-radius:11px;background:linear-gradient(135deg,#3B82F6,#1D4ED8);box-shadow:0 2px 10px rgba(59,130,246,0.38);}' +
       '.bng-nav-icon-chip.is-exit{background:linear-gradient(135deg,#0066B3,#00427A);box-shadow:0 2px 10px rgba(0,90,169,0.42);}' +
       '.bng-nav-exit-tag{font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;padding:2px 6px;border-radius:6px;background:var(--nav-exit);color:#ffffff;line-height:1.25;flex-shrink:0;}' +
-      '.bng-nav-street-full{font-size:13px;font-weight:700;line-height:1.28;margin-top:6px;color:var(--nav-ink);white-space:normal;word-break:break-word;}' +
+      '.bng-nav-street-full{font-size:12.5px;font-weight:700;line-height:1.22;margin-top:4px;color:var(--nav-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;}' +
       '.bng-nav-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--nav-prog-track);}' +
       '.bng-nav-prog-fill{height:100%;background:var(--nav-accent);transition:width 0.18s ease-out;}' +
       '.bng-nav-muted{color:var(--nav-ink-muted);}' +
@@ -109,7 +109,9 @@ angular.module('beamng.apps')
       '.bng-nav-sep{opacity:0.42;}' +
       '.bng-nav-subrow{display:flex;align-items:center;gap:6px;padding:6px 13px;font-size:11px;font-weight:600;color:var(--nav-ink-muted);border-top:1px solid var(--nav-divider);background:var(--nav-sub);}' +
       '.bng-nav-triprow{display:flex;align-items:center;gap:6px;padding:5px 13px;font-size:10.5px;color:var(--nav-ink-muted);border-top:1px solid var(--nav-divider);' + NUM + '}' +
-      '.bng-nav-mm-footer{display:flex;align-items:center;justify-content:center;gap:8px;max-width:100%;margin-top:1px;}' +
+      '.bng-nav-mm-head{flex:0 0 auto;width:100%;max-width:100%;box-sizing:border-box;}' +
+      '.bng-nav-mm-body{flex:1 1 auto;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;}' +
+      '.bng-nav-mm-footer{display:flex;align-items:center;justify-content:center;gap:8px;flex:0 0 auto;width:100%;max-width:100%;margin-top:0;padding:1px 0;box-sizing:border-box;}' +
     '</style>'
 
   return {
@@ -121,7 +123,7 @@ angular.module('beamng.apps')
         // DESIGN 1: gmaps_card (Dark-First OEM Turn Card)
         // ============================================================
         '<div ng-if="nav && nav.enabled && !hidden && nav.navDesign === \'gmaps_card\'" ' +
-          'class="bng-nav-glass" style="width:100%;">' +
+          'class="bng-nav-glass" style="width:100%;max-height:100%;min-height:0;flex:0 1 auto;">' +
 
           // ACTIVE ROUTE: Spacious maneuver header (icon + distance/EXIT on top, full street below, subtle hover controls)
           '<div ng-if="nav.active" style="position:relative;padding:12px 13px 14px;">' +
@@ -196,18 +198,18 @@ angular.module('beamng.apps')
         // DESIGN 2: round_minimap (Dark-First Vanilla-Inspired Radar + Spacious OEM Turn Card)
         // ============================================================
         '<div ng-if="nav && nav.enabled && !hidden && nav.navDesign === \'round_minimap\'" ' +
-          'style="display:flex;flex-direction:column;align-items:center;gap:7px;width:100%;margin:0 auto;overflow:visible;">' +
+          'style="display:flex;flex-direction:column;align-items:center;gap:5px;width:100%;height:100%;min-height:0;margin:0 auto;overflow:hidden;box-sizing:border-box;">' +
 
-          // Spacious Turn-by-Turn Header Card (controls removed to minimap ring edge so card breathes cleanly)
-          '<div class="bng-nav-glass" ng-style="{width: headerWidth + \'px\'}" style="position:relative;">' +
+          // Fixed-height Turn-by-Turn Header Card (single-line clamped street name, never grows to 2+ lines)
+          '<div class="bng-nav-glass bng-nav-mm-head" ng-style="{maxWidth: headerWidth + \'px\'}" style="position:relative;">' +
             // Active Route Header
-            '<div ng-if="nav.active" style="padding:11px 13px 13px;">' +
-              '<div style="display:flex;align-items:center;gap:11px;min-width:0;">' +
-                '<div class="bng-nav-icon-chip" ng-class="{\'is-exit\': nav.isHighwayExit}" style="width:38px;height:38px;">' +
-                  svgPaths('nav.maneuver', 24) +
+            '<div ng-if="nav.active" style="padding:8px 11px 10px;">' +
+              '<div style="display:flex;align-items:center;gap:9px;min-width:0;">' +
+                '<div class="bng-nav-icon-chip" ng-class="{\'is-exit\': nav.isHighwayExit}" style="width:32px;height:32px;border-radius:9px;">' +
+                  svgPaths('nav.maneuver', 21) +
                 '</div>' +
-                '<div style="display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;min-width:0;flex:1;">' +
-                  '<span style="font-size:20px;font-weight:800;line-height:1.05;letter-spacing:-0.015em;' + NUM + '">{{ distText }}</span>' +
+                '<div style="display:flex;align-items:baseline;gap:6px;flex-wrap:nowrap;min-width:0;flex:1;overflow:hidden;">' +
+                  '<span style="font-size:18px;font-weight:800;line-height:1.05;letter-spacing:-0.015em;white-space:nowrap;' + NUM + '">{{ distText }}</span>' +
                   '<span ng-if="nav.isHighwayExit" class="bng-nav-exit-tag">EXIT</span>' +
                   '<span ng-if="nav.exitNum && !nav.isHighwayExit" class="bng-nav-exit-tag">EXIT {{ nav.exitNum }}</span>' +
                 '</div>' +
@@ -216,7 +218,7 @@ angular.module('beamng.apps')
               '<div class="bng-nav-prog"><div class="bng-nav-prog-fill" ng-style="{width: progressPct + \'%\'}"></div></div>' +
             '</div>' +
             // Idle Cruise Compact Header
-            '<div ng-if="!nav.active" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;">' +
+            '<div ng-if="!nav.active" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 11px;">' +
               '<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;font-size:11.5px;' + NUM + '">' +
                 '<span class="bng-nav-accent" style="font-weight:800;letter-spacing:0.04em;">{{ cardinalText }}</span>' +
                 '<span class="bng-nav-muted" style="font-weight:600;">{{ headingText }}</span>' +
@@ -227,13 +229,14 @@ angular.module('beamng.apps')
             '</div>' +
           '</div>' +
 
-          // Circular Obsidian Glass Minimap Bezel + Pure Vector <svg> + Edge Controls
-          '<div style="position:relative;overflow:visible;flex-shrink:0;" ng-style="{width: (mapDiameter + 8) + \'px\', height: (mapDiameter + 8) + \'px\'}">' +
-            '<div class="bng-nav-ring-ctrls">' + CTRL_BAR + '</div>' +
-            '<div class="bng-nav-bezel" ng-style="{width: (mapDiameter + 8) + \'px\', height: (mapDiameter + 8) + \'px\'}">' +
-              '<svg class="bng-nav-minimap-svg" viewBox="0 0 200 200" ' +
-                'ng-attr-width="{{ mapDiameter }}" ng-attr-height="{{ mapDiameter }}" ' +
-                'style="display:block;overflow:visible;">' +
+          // Flexible minimap body: flex:1 1 auto + min-height:0, circle sized to min(availableW, availableH) via ResizeObserver
+          '<div class="bng-nav-mm-body">' +
+            '<div style="position:relative;overflow:visible;flex:0 0 auto;transition:width 0.16s ease,height 0.16s ease;" ng-style="{width: (mapDiameter + 8) + \'px\', height: (mapDiameter + 8) + \'px\'}">' +
+              '<div class="bng-nav-ring-ctrls">' + CTRL_BAR + '</div>' +
+              '<div class="bng-nav-bezel" ng-style="{width: (mapDiameter + 8) + \'px\', height: (mapDiameter + 8) + \'px\'}">' +
+                '<svg class="bng-nav-minimap-svg" viewBox="0 0 200 200" ' +
+                  'ng-attr-width="{{ mapDiameter }}" ng-attr-height="{{ mapDiameter }}" ' +
+                  'style="display:block;overflow:visible;">' +
                 '<defs>' +
                   '<clipPath id="bngNavCircleClip"><circle cx="100" cy="100" r="98.5"/></clipPath>' +
                 '</defs>' +
@@ -275,10 +278,11 @@ angular.module('beamng.apps')
                 '</g>' +
               '</svg>' +
             '</div>' +
+            '</div>' +
           '</div>' +
 
-          // Cleanly aligned bottom footer row below minimap ring (Speed Limit + Dark Frosted ETA Pill, never overlaps North)
-          '<div class="bng-nav-mm-footer" ng-style="{width: headerWidth + \'px\'}">' +
+          // Pinned flex:0 0 auto footer row (Speed Limit + Dark Frosted ETA Pill) — always 100% visible
+          '<div class="bng-nav-mm-footer" ng-style="{maxWidth: headerWidth + \'px\'}">' +
             '<div ng-if="limitBadgeText" style="flex-shrink:0;">' + speedSignSvg(32) + '</div>' +
             '<div class="bng-nav-pill" style="padding:4px 12px;font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;' + NUM + '">' +
               '<span ng-if="nav.active"><span>{{ remText }}</span> <span class="bng-nav-sep">&middot;</span> <span class="bng-nav-accent" style="font-weight:800;">{{ etaText }}</span></span>' +
@@ -291,7 +295,7 @@ angular.module('beamng.apps')
         // DESIGN 3: ets_advisor (Dark-First Cockpit Route Advisor)
         // ============================================================
         '<div ng-if="nav && nav.enabled && !hidden && nav.navDesign === \'ets_advisor\'" ' +
-          'class="bng-nav-glass" style="width:100%;">' +
+          'class="bng-nav-glass" style="width:100%;max-height:100%;min-height:0;flex:0 1 auto;">' +
           '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 11px;background:var(--nav-sub);border-bottom:1px solid var(--nav-divider);font-size:10.5px;">' +
             '<div style="display:flex;align-items:center;gap:5px;min-width:0;' + NUM + '">' +
               '<span class="bng-nav-accent" style="font-weight:800;letter-spacing:0.05em;">{{ cardinalText }}</span>' +
@@ -406,6 +410,11 @@ angular.module('beamng.apps')
       var boxW = 0
       var boxH = 0
       var resizeObs = null
+      var mmBodyEl = null
+      var mmBodyW = 0
+      var mmBodyH = 0
+      var mmBodyResizeObs = null
+      var bodySyncTimer = null
 
       // High-FPS pose & smooth interpolation state for 60-FPS requestAnimationFrame loop
       var poseInitialized = false
@@ -786,18 +795,64 @@ angular.module('beamng.apps')
       function recomputeMapSize () {
         var nav = scope.nav
         var pref = Math.max(180, Math.min(320, Math.round(Number(nav && nav.minimapSize) || 236)))
-        var overhead = (nav && nav.active) ? 128 : 88
         var diam = pref
-        if (boxW > 80 && boxH > 80) {
-          var avail = Math.floor(Math.min(boxW - 14, boxH - overhead - 8))
-          if (avail > pref + 12) {
-            diam = Math.min(360, avail)
-          } else if (avail < pref) {
-            diam = Math.max(160, avail)
-          }
+        if (mmBodyW > 24 && mmBodyH > 24) {
+          // The circle always fits inside the flexible minimap body: min(availableWidth, availableHeight)
+          diam = Math.floor(Math.min(mmBodyW, mmBodyH)) - 8
+        } else if (boxW > 80 && boxH > 80) {
+          var overhead = (nav && nav.active) ? 132 : 84
+          diam = Math.min(boxW - 12, boxH - overhead)
         }
-        scope.mapDiameter = Math.max(160, Math.min(360, diam))
-        scope.headerWidth = Math.max(244, Math.min(360, scope.mapDiameter + 16))
+        scope.mapDiameter = Math.max(120, Math.min(360, Math.round(diam)))
+        scope.headerWidth = Math.max(220, Math.min(360, scope.mapDiameter + 16))
+      }
+
+      function syncMinimapBodyObserver () {
+        var el = element && element[0]
+        var body = (el && el.querySelector) ? el.querySelector('.bng-nav-mm-body') : null
+        if (body === mmBodyEl) return
+        if (mmBodyResizeObs) {
+          try { mmBodyResizeObs.disconnect() } catch (e) {}
+          mmBodyResizeObs = null
+        }
+        mmBodyEl = body
+        if (!body) {
+          mmBodyW = 0
+          mmBodyH = 0
+          return
+        }
+        try {
+          if (typeof window.ResizeObserver === 'function') {
+            mmBodyResizeObs = new window.ResizeObserver(function (entries) {
+              if (!entries || !entries.length) return
+              var cr = entries[0].contentRect
+              if (!cr) return
+              var nw = Math.round(cr.width)
+              var nh = Math.round(cr.height)
+              if (nw !== mmBodyW || nh !== mmBodyH) {
+                mmBodyW = nw
+                mmBodyH = nh
+                if (!scope.$$destroyed) scope.$evalAsync(function () { recomputeMapSize() })
+              }
+            })
+            mmBodyResizeObs.observe(body)
+          }
+          var rect = body.getBoundingClientRect ? body.getBoundingClientRect() : null
+          if (rect) {
+            mmBodyW = Math.round(rect.width)
+            mmBodyH = Math.round(rect.height)
+          }
+        } catch (e) {}
+      }
+
+      function scheduleMinimapBodySync () {
+        if (bodySyncTimer) clearTimeout(bodySyncTimer)
+        bodySyncTimer = setTimeout(function () {
+          bodySyncTimer = null
+          if (scope.$$destroyed) return
+          syncMinimapBodyObserver()
+          scope.$evalAsync(function () { recomputeMapSize() })
+        }, 0)
       }
 
       function applyNav (nav) {
@@ -910,6 +965,7 @@ angular.module('beamng.apps')
         lastChimeSeq = seq
 
         syncRafLoop()
+        scheduleMinimapBodySync()
       }
 
       scope.cycleDesign = function ($event) {
@@ -994,6 +1050,14 @@ angular.module('beamng.apps')
         if (resizeObs) {
           try { resizeObs.disconnect() } catch (e) {}
           resizeObs = null
+        }
+        if (mmBodyResizeObs) {
+          try { mmBodyResizeObs.disconnect() } catch (e) {}
+          mmBodyResizeObs = null
+        }
+        if (bodySyncTimer) {
+          clearTimeout(bodySyncTimer)
+          bodySyncTimer = null
         }
         if (rafId) {
           window.cancelAnimationFrame(rafId)
