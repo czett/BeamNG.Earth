@@ -1012,6 +1012,7 @@ local function dropTile(key)
   if t.deMaxHeightUnderpasses then require('beamngEarth/ambience').dropUnderpasses(key) end
   if t.wells then require('beamngEarth/pumpjacks').dropKey(key) end
   if t.turbines then require('beamngEarth/windturbines').dropKey(key) end
+  if t.vanillaProps then require('beamngEarth/vanillaProps').dropKey(key) end
   if t.busStops then require('beamngEarth/navgraph').dropBusStops(key) end
   if t.deliveryPoints then require('beamngEarth/navgraph').dropDeliveryPoints(key) end
   sea.release(t.waterguard)
@@ -1844,6 +1845,25 @@ local function geoRows(key, t, data, replacing, merging)
     local flat = M.mapFlat(pl, data.sound, 8, 2, 8)
     if t.sound and amb.placeSpaces then amb.placeSpaces(key, flat) else amb.onSpaces(key, flat) end
     t.sound = true
+  end
+  if type(data.vanillaProps) == 'table' and data.vanillaProps[1] and not (merging and t.vanillaProps) then
+    local vp = require('beamngEarth/vanillaProps')
+    local dyaw = math.rad(geotile.yawOf(pl))
+    local mapped = {}
+    for i, r in ipairs(data.vanillaProps) do
+      local x, y, z = geotile.apply(pl, r.x, r.y, r.z)
+      mapped[i] = {
+        id = r.id,
+        shape = r.shape,
+        x = x,
+        y = y,
+        z = z,
+        yaw = (r.yaw or 0) + dyaw,
+        scale = r.scale,
+        kind = r.kind,
+      }
+    end
+    t.vanillaProps = vp.onRows(key, mapped) > 0
   end
   if type(data.deChurches) == 'table' and data.deChurches[1] and not (merging and t.deChurches) then
     require('beamngEarth/ambience').onChurches(key, M.mapRows(pl, data.deChurches, 1))
@@ -2842,6 +2862,9 @@ function M.onTile(msg, currentAnchor, a)
   if type(data.sound) == 'table' and data.sound[1] then    -- tunnels' and bridges' sound spaces (ambience.lua)
     require('beamngEarth/ambience').onSpaces(key, data.sound)
     tiles[key].sound = true
+  end
+  if type(data.vanillaProps) == 'table' and data.vanillaProps[1] then
+    tiles[key].vanillaProps = require('beamngEarth/vanillaProps').onRows(key, data.vanillaProps) > 0
   end
   if type(data.deChurches) == 'table' and data.deChurches[1] then
     require('beamngEarth/ambience').onChurches(key, data.deChurches)

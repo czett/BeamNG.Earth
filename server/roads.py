@@ -19123,7 +19123,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
                walk_ground=None, speed_traps=(), bus_col=None, cliff_mesh=None,
                de_streets=None, de_shops=None, de_faces=None, de_speed_cameras=(), de_roadworks=(),
                de_churches=(), de_tunnel_lights=(), de_bridges=(), b3dmr_mat_rev=None, forest_props=None,
-               roof_faces=None, streetlife=None, signboards=None):
+               roof_faces=None, streetlife=None, signboards=None, vanilla_props=()):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -19157,6 +19157,8 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
         data["wells"] = list(wells)
     if turbines:                                            # mapped OSM wind turbines (near collision owners)
         data["turbines"] = list(turbines)
+    if vanilla_props:                                       # GPU-instanced vanilla BeamNG Forest props
+        data["vanillaProps"] = list(vanilla_props)
     if speed_traps:
         data["speedTraps"] = speed_traps
     if de_speed_cameras:

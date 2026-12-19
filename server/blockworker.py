@@ -2776,6 +2776,28 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         except Exception as _sl_ex:
             log.warning("street_life/local_signboards: tile %s_%s: %s: %s", tx, ty, type(_sl_ex).__name__, _sl_ex)
         mark("street_life")
+    P.vanilla_props = ()
+    if not fast_lane and not _de_fast:
+        try:
+            import region_packs
+            import vanilla_props as _vprops
+            _vp_pack = region_packs.resolve_region_pack(centre[0], centre[1], country_code=frontage_country or country)
+            _vp_gfn = lambda x, y: float(roadmeshmod.drawn_ground(frame, P.drawn, np.array([[float(x), float(y)]], dtype=np.float64), q)[0]) if getattr(P, "drawn", None) is not None else float(elev(x, y))
+            _vp_key = tx.key if hasattr(tx, "key") else f"{tx}_{ty}"
+            P.vanilla_props = _vprops.build_tile_vanilla_props(
+                roads=near_roads,
+                buildings=items,
+                ground_fn=_vp_gfn,
+                region_id=_vp_pack.id,
+                biome=_vp_pack.biome,
+                tile_bbox=box,
+                tile_key=str(_vp_key),
+                fast_lane=bool(fast_lane),
+                de_fast=bool(_de_fast),
+            )
+        except Exception as _vp_ex:
+            log.warning("vanilla_props: tile %s_%s: %s: %s", tx, ty, type(_vp_ex).__name__, _vp_ex)
+        mark("vanilla_props")
     P.de_streets, P.de_shops, P.de_faces = de_streets_blob, de_shops_blob, (de_faces_map or None)
     P.de_speed_cameras = de_speed_cameras
     P.de_roadworks = de_roadworks
@@ -2843,7 +2865,8 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                                de_roadworks=getattr(P, "de_roadworks", ()),
                                de_churches=getattr(P, "de_churches", ()),
                                streetlife=getattr(P, "streetlife", None),
-                               signboards=getattr(P, "signboards", None)) + (P.fuel_pads, P.fuel_tried)
+                               signboards=getattr(P, "signboards", None),
+                               vanilla_props=getattr(P, "vanilla_props", ())) + (P.fuel_pads, P.fuel_tried)
     mark("write")
     return out
 
@@ -2865,7 +2888,7 @@ SCENERY_JSON_KEYS = frozenset((
     "wire", "props", "townsigns", "park", "b3dmr", "b3dmrMatRev",
     "fuel", "talus", "turbines", "wells", "sound",
     "destreets", "deshops", "streetlife", "signboards", "deFaces", "roofFaces", "deSpeedCameras", "deRoadworks", "deChurches",
-    "deRailCrossings", "deMaxHeightUnderpasses", "speedTraps",
+    "deRailCrossings", "deMaxHeightUnderpasses", "speedTraps", "vanillaProps",
 ))
 
 
@@ -3038,7 +3061,8 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
                                    b3dmr_mat_rev=mat_rev,
                                    bld_none=bool(getattr(P, "bld_none", False)),
                                    streetlife=getattr(P, "streetlife", None),
-                                   signboards=getattr(P, "signboards", None))
+                                   signboards=getattr(P, "signboards", None),
+                                   vanilla_props=getattr(P, "vanilla_props", ()))
         with open(os.path.join(tmpdir, f"roads_0_{tile}_None.json"), encoding="utf-8") as f:
             data = json.loads(f.read())
         files = roadsmod.shape_files(0, tile, None)
