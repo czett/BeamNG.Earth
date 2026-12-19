@@ -109,14 +109,12 @@ M.BLD_PBR = {
   bne_bld_shop = {
     metallicFactor = '0.0',
     roughnessFactor = '1',
-    dynamicCubemap = 'true',
     clearCoatFactor = '0.75',
     clearCoatRoughnessFactor = '0.08',
   },
   bne_bld_office = {
     metallicFactor = '0.0',
     roughnessFactor = '1',
-    dynamicCubemap = 'true',
     clearCoatFactor = '0.75',
     clearCoatRoughnessFactor = '0.08',
   },
@@ -143,7 +141,6 @@ M.BLD_PBR = {
   bne_bld_lobby = {
     metallicFactor = '0.0',
     roughnessFactor = '1',
-    dynamicCubemap = 'true',
     clearCoatFactor = '0.75',
     clearCoatRoughnessFactor = '0.08',
   },

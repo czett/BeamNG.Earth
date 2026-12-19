@@ -3643,7 +3643,30 @@ class MappedRoofTest(unittest.TestCase):
         mats = json.loads(open(mat_path, encoding="utf-8").read())
         for glass_mat in ("bne_bld_shop", "bne_bld_office", "bne_bld_lobby"):
             st = mats[glass_mat]["Stages"][0]
-            self.assertTrue(st.get("dynamicCubemap"), glass_mat)
+            self.assertFalse(st.get("dynamicCubemap"), glass_mat)
             self.assertLessEqual(st.get("clearCoatRoughnessFactor", 1.0), 0.16, glass_mat)
         for wall_mat in ("bne_bld_stucco", "bne_bld_brick", "bne_bld_stone", "bne_bld_concrete", "bne_bld_cinder"):
             self.assertGreaterEqual(mats[wall_mat]["Stages"][0].get("roughnessFactor", 0.0), 0.84, wall_mat)
+
+    def test_no_static_material_enables_dynamic_cubemap(self):
+        levels_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                                  "mod", "beamng_earth", "levels")
+        offenders = []
+        for root, _dirs, files in os.walk(levels_dir):
+            for fname in files:
+                if not fname.endswith(".materials.json"):
+                    continue
+                path = os.path.join(root, fname)
+                with open(path, encoding="utf-8") as fh:
+                    data = json.load(fh)
+                if not isinstance(data, dict):
+                    continue
+                for mat_name, mat in data.items():
+                    if not isinstance(mat, dict):
+                        continue
+                    if mat.get("dynamicCubemap"):
+                        offenders.append(f"{os.path.relpath(path, levels_dir)}:{mat_name}")
+                    for idx, st in enumerate(mat.get("Stages") or ()):
+                        if isinstance(st, dict) and st.get("dynamicCubemap"):
+                            offenders.append(f"{os.path.relpath(path, levels_dir)}:{mat_name}.Stages[{idx}]")
+        self.assertEqual(offenders, [], f"Static world materials must not enable dynamicCubemap: {offenders}")

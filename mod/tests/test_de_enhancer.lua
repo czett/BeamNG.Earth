@@ -135,7 +135,7 @@ T.check(mFacade:getField('clearCoatFactor', 0) == nil, 'bne_bld_facade no longer
 T.check(mFacade:getField('normalMapStrength', 0) == '1.15', 'bne_bld_facade gets normalMapStrength=1.15')
 T.check(mFacade:getField('roughnessFactor', 0) == '0.92', 'bne_bld_facade gets roughnessFactor=0.92')
 T.check(mShop:getField('metallicFactor', 0) == '0.0', 'bne_bld_shop gets metallicFactor=0.0')
-T.check(mShop:getField('dynamicCubemap', 0) == 'true', 'bne_bld_shop gets dynamicCubemap=true')
+T.check(mShop:getField('dynamicCubemap', 0) == nil, 'bne_bld_shop no longer sets dynamicCubemap')
 T.check(mShop:getField('clearCoatFactor', 0) == '0.75', 'bne_bld_shop gets clearCoatFactor=0.75')
 T.check(mMetal:getField('roughnessFactor', 0) == '0.88', 'bne_bld_metalwall gets roughnessFactor=0.88')
 T.check(mMetal:getField('metallicFactor', 0) == '0.65', 'bne_bld_metalwall gets metallicFactor=0.65')

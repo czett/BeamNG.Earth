@@ -55,7 +55,6 @@
         ],
         "metallicFactor": 0,
         "roughnessFactor": 1,
-        "dynamicCubemap": true,
         "clearCoatFactor": 0.65,
         "clearCoatRoughnessFactor": 0.08,
         "vertColor": true,
@@ -93,7 +92,6 @@
         ],
         "metallicFactor": 0,
         "roughnessFactor": 1,
-        "dynamicCubemap": true,
         "clearCoatFactor": 0.65,
         "clearCoatRoughnessFactor": 0.08,
         "vertColor": true,
@@ -844,7 +842,6 @@
         "metallicMap": "/assets/materials/trim/metal/m_facade_corporate/t_windows_corporate_m.data.png",
         "metallicFactor": 0,
         "roughnessFactor": 1,
-        "dynamicCubemap": true,
         "clearCoatFactor": 0.65,
         "clearCoatRoughnessFactor": 0.08,
         "baseColorFactor": [
