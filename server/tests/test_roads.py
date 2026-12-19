@@ -2666,6 +2666,53 @@ class HighSpeedStreamingCobbleGuardrailTest(unittest.TestCase):
             self.assertEqual(fourcc, b"DX10", fn)
             self.assertEqual(dxgi, expected_dxgi, fn)
 
+    def test_sidewalk_curb_asphalt_pbr_dds_and_materials(self):
+        import json
+        import struct
+        base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                            "mod", "beamng_earth", "levels", "beamng_earth", "art", "shapes", "beamngEarth")
+        eu = os.path.join(base, "eu_surfaces")
+        expected = (
+            ("bne_sidewalk_pbr_b.dds", (1024, 1024), 99),
+            ("bne_sidewalk_pbr_n.dds", (1024, 1024), 83),
+            ("bne_sidewalk_pbr_r.dds", (1024, 1024), 80),
+            ("bne_curb_pbr_b.dds", (512, 512), 99),
+            ("bne_curb_pbr_n.dds", (512, 512), 83),
+            ("bne_curb_pbr_r.dds", (512, 512), 80),
+            ("bne_asphalt_macro_r.dds", (1024, 1024), 80),
+        )
+        total_bytes = 0
+        for fn, wh, expected_dxgi in expected:
+            path = os.path.join(eu, fn)
+            self.assertTrue(os.path.exists(path), fn)
+            total_bytes += os.path.getsize(path)
+            data = open(path, "rb").read(148)
+            _sz, _fl, h, w, _p, _d, mips = struct.unpack_from("<7I", data, 4)
+            fourcc = data[84:88]
+            dxgi = struct.unpack_from("<I", data, 128)[0]
+            self.assertEqual((w, h), wh, fn)
+            self.assertGreaterEqual(mips, 9, f"{fn} must have full mipmap chain to prevent Moire shimmering")
+            self.assertEqual(fourcc, b"DX10", fn)
+            self.assertEqual(dxgi, expected_dxgi, fn)
+        self.assertLess(total_bytes, 12 * 1024 * 1024, "new PBR DDS assets must stay under 12 MB total")
+
+        mats = json.loads(open(os.path.join(eu, "main.materials.json"), encoding="utf-8").read())
+        self.assertTrue(mats["bne_eu_curb"]["Stages"][0]["baseColorMap"].endswith("bne_curb_pbr_b.dds"))
+        self.assertTrue(mats["bne_eu_curb"]["Stages"][0]["normalMap"].endswith("bne_curb_pbr_n.dds"))
+        self.assertTrue(mats["bne_eu_curb"]["Stages"][0]["roughnessMap"].endswith("bne_curb_pbr_r.dds"))
+        for walk_mat in (
+            "bne_eu_asphalt_walk", "bne_eu_walk_light_asphalt", "bne_eu_walk_concrete",
+            "bne_eu_walk_slabs", "bne_eu_walk_pavers", "bne_eu_walk_pavers_mixed", "bne_eu_walk_stone",
+        ):
+            st = mats[walk_mat]["Stages"][0]
+            self.assertTrue(st["baseColorMap"].endswith("bne_sidewalk_pbr_b.dds"), walk_mat)
+            self.assertTrue(st["normalMap"].endswith("bne_sidewalk_pbr_n.dds"), walk_mat)
+            self.assertTrue(st["roughnessMap"].endswith("bne_sidewalk_pbr_r.dds"), walk_mat)
+            self.assertTrue(st.get("useAnisotropic"), walk_mat)
+        self.assertTrue(mats["bne_eu_frontage_asphalt"]["Stages"][0]["roughnessMap"].endswith("bne_asphalt_macro_r.dds"))
+        tunnel_mats = json.loads(open(os.path.join(base, "tunnel.materials.json"), encoding="utf-8").read())
+        self.assertTrue(tunnel_mats["bne_bridge_asphalt"]["Stages"][0]["roughnessMap"].endswith("bne_asphalt_macro_r.dds"))
+
 
 if __name__ == "__main__":
     unittest.main()

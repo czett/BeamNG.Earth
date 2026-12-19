@@ -149,7 +149,7 @@ M.ASPHALT_FIELDS = {
   { 'detailNormalMap', '/assets/materials/terrain/asphalt/asphalt/t_asphalt_nm.png' },
   { 'normalDetailMapUseUV', '1' },
   { 'detailNormalMapStrength', '0.8' },
-  { 'roughnessFactor', '0.9' },
+  { 'roughnessFactor', '0.84' },
   { 'useAnisotropic', '1' },
 }
 

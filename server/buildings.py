@@ -3844,11 +3844,40 @@ def _fire_station_bays(m, spec, ring, gmin, gmax, z_eave, mat_idx):
         _box(m, c_band + out * 0.02, d, band_w * 0.46, 0.02, base + door_h + 0.18, base + door_h + 0.25, door_mat)
 
 
+CONTACT_AO_HEIGHT_M = 0.85
+CONTACT_AO_GROUND_FACTOR = 0.76
+
+
+def _apply_contact_ao(P, C, spans):
+    """Apply a smooth ground-level contact AO darkening gradient to exterior building walls.
+
+    Darkens vertex RGB from CONTACT_AO_GROUND_FACTOR (0.76) at/below ground level up to 1.00 at
+    CONTACT_AO_HEIGHT_M (0.85 m), preserving C[:, 3] (interior-mapping subtype + seed) untouched
+    and skipping roof vertices (z >= z_eave - 0.05).
+    """
+    if not spans or len(C) == 0:
+        return C
+    for v_start, v_end, g_ref, z_eave in spans:
+        if v_end <= v_start:
+            continue
+        z = P[v_start:v_end, 2]
+        mask = (z < g_ref + CONTACT_AO_HEIGHT_M) & (z < z_eave - 0.05)
+        if not np.any(mask):
+            continue
+        t = np.clip((z[mask] - g_ref) / CONTACT_AO_HEIGHT_M, 0.0, 1.0)
+        s = t * t * (3.0 - 2.0 * t)
+        factor = (CONTACT_AO_GROUND_FACTOR + (1.0 - CONTACT_AO_GROUND_FACTOR) * s).astype(np.float32)
+        sub = C[v_start:v_end, :3]
+        sub[mask] = np.clip(np.rint(sub[mask].astype(np.float32) * factor[:, None]), 0.0, 255.0).astype(np.uint8)
+    return C
+
+
 def build(specs_and_ground, lite=False, de_detail=None):
     """The tile's mesh from [(Spec, ground z min, ground z max)] with rings in the tile's local frame:
     (positions, uvs, tris, tri material indices, MATERIALS) or None if empty. lite (far tiles): no
     cornices, whole walls instead of one quad per bay."""
     m = Mesh()
+    ao_spans = []
     for spec, gmin, gmax in specs_and_ground:
         if spec.cls == "toll_booth":        # a stock prop (toll_booth_rows)
             continue
@@ -3919,9 +3948,14 @@ def build(specs_and_ground, lite=False, de_detail=None):
         if _USE_NATIVE_BLDMESH and isinstance(m, fast._ef.BldMesh) and hasattr(fast._ef, "stamp_bld_vcol_alpha"):
             b_seed = float(spec.seed) if isinstance(spec.seed, float) else 0.0
             fast._ef.stamp_bld_vcol_alpha(m, v_start, m.n, _interior_subtype(spec), b_seed)
+        if mh <= 0.5 and m.n > v_start:
+            g_ref = float(gmin if (spec.portal or (gmax - gmin) > 1.0) else base_z(spec, gmin, gmax))
+            ao_spans.append((v_start, m.n, g_ref, float(z_eave)))
     if m.n == 0:
         return None
     P, UV, T, M, C = m.arrays()
+    if ao_spans:
+        _apply_contact_ao(P, C, ao_spans)
     import shells       # each building a closed solid, its bottom sunk (shells.close; the user, 2026-11-07), here so
     if shells.ON:
         P, T, M, (UV, C) = shells.close(P, T, M, (UV, C), skirt=False)  # (build_parts' vertex budget counts the closed

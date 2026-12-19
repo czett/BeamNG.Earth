@@ -19,6 +19,8 @@
           1
         ],
         "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_facade_night_e.dds",
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
         "vertColor": true,
         "emissiveFactor": [
           0,
@@ -51,6 +53,11 @@
           1,
           1
         ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "dynamicCubemap": true,
+        "clearCoatFactor": 0.65,
+        "clearCoatRoughnessFactor": 0.08,
         "vertColor": true,
         "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_office_night_e.dds",
         "emissiveFactor": [
@@ -84,6 +91,11 @@
           1,
           1
         ],
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "dynamicCubemap": true,
+        "clearCoatFactor": 0.65,
+        "clearCoatRoughnessFactor": 0.08,
         "vertColor": true,
         "emissiveMap": "/levels/beamng_earth/art/shapes/beamngEarth/bne_office_night_e.dds",
         "emissiveFactor": [
@@ -192,6 +204,7 @@
         "roughnessMap": "/assets/materials/tileable/wood/weatherboards/t_weatherboards_r.data.png",
         "ambientOcclusionMap": "/assets/materials/tileable/wood/weatherboards/t_weatherboards_ao.data.png",
         "metallicFactor": 0,
+        "roughnessFactor": 0.88,
         "baseColorFactor": [
           1,
           1,
@@ -243,6 +256,7 @@
         "roughnessMap": "/assets/materials/tileable/plaster/m_stucco_white/t_stucco_white_r.data.png",
         "ambientOcclusionMap": "/assets/materials/tileable/plaster/m_stucco_white/t_stucco_white_ao.data.png",
         "metallicFactor": 0,
+        "roughnessFactor": 0.92,
         "baseColorFactor": [
           1,
           1,
@@ -405,6 +419,7 @@
         "roughnessMap": "/assets/materials/tileable/brick/stone_brick_irregular/t_stone_brick_irregular_r.data.png",
         "ambientOcclusionMap": "/assets/materials/tileable/brick/stone_brick_irregular/t_stone_brick_irregular_ao.data.png",
         "metallicFactor": 0,
+        "roughnessFactor": 0.9,
         "baseColorFactor": [
           1,
           1,
@@ -459,6 +474,7 @@
         "roughnessMap": "/assets/materials/tileable/brick/brick_plain/t_bricks_red_01_r.data.png",
         "ambientOcclusionMap": "/assets/materials/tileable/brick/brick_plain/t_bricks_red_01_ao.data.png",
         "metallicFactor": 0,
+        "roughnessFactor": 0.9,
         "baseColorFactor": [
           1,
           1,
@@ -826,6 +842,11 @@
         "normalMap": "/assets/materials/trim/metal/m_facade_corporate/t_windows_corporate_nm.normal.png",
         "roughnessMap": "/assets/materials/trim/metal/m_facade_corporate/t_windows_corporate_r.data.png",
         "metallicMap": "/assets/materials/trim/metal/m_facade_corporate/t_windows_corporate_m.data.png",
+        "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "dynamicCubemap": true,
+        "clearCoatFactor": 0.65,
+        "clearCoatRoughnessFactor": 0.08,
         "baseColorFactor": [
           1,
           1,
@@ -930,6 +951,7 @@
         "normalMap": "/assets/materials/tileable/stone/m_stonebrick_eroded_01/t_stonebrick_eroded_01_nm.normal.png",
         "roughnessMap": "/assets/materials/tileable/stone/m_stonebrick_eroded_01/t_stonebrick_eroded_01_r.data.png",
         "metallicFactor": 0,
+        "roughnessFactor": 0.92,
         "baseColorFactor": [
           1,
           1,
@@ -956,6 +978,7 @@
         "normalMap": "/assets/materials/tileable/brick/m_concrete_cinderblock_01/t_concrete_cinderblock_01_nm.normal.png",
         "roughnessMap": "/assets/materials/tileable/brick/m_concrete_cinderblock_01/t_concrete_cinderblock_01_r.data.png",
         "metallicFactor": 0,
+        "roughnessFactor": 0.92,
         "baseColorFactor": [
           1,
           1,
@@ -1014,6 +1037,7 @@
         "roughnessMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_r.data.png",
         "ambientOcclusionMap": "/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain_ao.data.png",
         "metallicFactor": 0,
+        "roughnessFactor": 0.9,
         "baseColorFactor": [
           1,
           1,

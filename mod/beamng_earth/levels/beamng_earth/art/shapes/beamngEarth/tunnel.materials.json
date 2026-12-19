@@ -616,9 +616,11 @@
       {
         "baseColorMap": "/assets/materials/terrain/asphalt/asphalt/t_asphalt_b.png",
         "normalMap": "/assets/materials/terrain/asphalt/asphalt/t_asphalt_nm.png",
-        "roughnessMap": "/assets/materials/terrain/asphalt/asphalt/t_asphalt_r.png",
+        "roughnessMap": "/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/bne_asphalt_macro_r.dds",
         "ambientOcclusionMap": "/assets/materials/terrain/asphalt/asphalt/t_asphalt_ao.png",
         "metallicFactor": 0,
+        "roughnessFactor": 1,
+        "useAnisotropic": true,
         "baseColorFactor": [
           0.52,
           0.52,

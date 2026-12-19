@@ -630,8 +630,8 @@ function M.fixMapTo(find)
 end
 
 M.SURFACE_PROFILES = {
-  autobahn_asphalt  = { material = 'road_asphalt_2lane',    groundType = 'ASPHALT',     friction = 1.00, roughness = 0.14, baseColorFactor = '0.96 0.96 0.98 1' },
-  weathered_asphalt = { material = 'road_asphalt_2lane',    groundType = 'ASPHALT_OLD', friction = 0.90, roughness = 0.42, baseColorFactor = '0.84 0.84 0.86 1' },
+  autobahn_asphalt  = { material = 'road_asphalt_2lane',    groundType = 'ASPHALT',     friction = 1.00, roughness = 0.58, baseColorFactor = '0.96 0.96 0.98 1' },
+  weathered_asphalt = { material = 'road_asphalt_2lane',    groundType = 'ASPHALT_OLD', friction = 0.90, roughness = 0.64, baseColorFactor = '0.84 0.84 0.86 1' },
   concrete          = { material = 'm_gm_concrete_plain',   groundType = 'CONCRETE',    friction = 0.96, roughness = 0.22, baseColorFactor = '0.92 0.92 0.90 1' },
   paving_stones     = { material = 'bne_cobblestone_pbr',   groundType = 'COBBLESTONE', friction = 0.85, roughness = 0.45, baseColorFactor = '1 1 1 1' },
   cobble            = { material = 'bne_cobblestone_pbr',   groundType = 'COBBLESTONE', friction = 0.78, roughness = 0.58, baseColorFactor = '1 1 1 1' },
@@ -719,6 +719,11 @@ local function loadMaterials()
   for name, gt in pairs(M.MATERIAL_GROUND_TYPES) do
     if not fields[name] then fields[name] = {}; order[#order + 1] = name end
     fields[name].groundType = gt
+  end
+  if fields['road_asphalt_2lane'] then
+    fields['road_asphalt_2lane'].roughnessMap = '/levels/beamng_earth/art/shapes/beamngEarth/eu_surfaces/bne_asphalt_macro_r.dds'
+    fields['road_asphalt_2lane'].roughnessFactor = '1'
+    fields['road_asphalt_2lane'].useAnisotropic = '1'
   end
   for _, name in ipairs(order) do       -- (one reload a material)
     local m = scenetree.findObject(name)

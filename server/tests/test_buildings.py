@@ -3599,3 +3599,51 @@ class MappedRoofTest(unittest.TestCase):
         (mesh,) = bld._sky_mesh([(spec, 0.0, 0.0)])
         P = mesh[0]
         self.assertAlmostEqual(float(P[:, 2].max() - spec.height - spec.min_h), 362.0, delta=1.5)
+
+    def test_ground_level_contact_ao_and_facade_pbr_contrast(self):
+        import json
+        P = np.array([
+            [0.0, 0.0, -0.5],
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.425],
+            [0.0, 0.0, 0.85],
+            [0.0, 0.0, 3.0],
+            [0.0, 0.0, 0.5],
+        ], dtype=np.float64)
+        C = np.array([
+            [200, 200, 200, 77],
+            [200, 200, 200, 77],
+            [200, 200, 200, 77],
+            [200, 200, 200, 77],
+            [200, 200, 200, 77],
+            [200, 200, 200, 99],
+        ], dtype=np.uint8)
+        bld._apply_contact_ao(P, C, [(0, 5, 0.0, 3.0)])
+        self.assertEqual(int(C[0, 0]), round(200 * bld.CONTACT_AO_GROUND_FACTOR))
+        self.assertEqual(int(C[1, 0]), round(200 * bld.CONTACT_AO_GROUND_FACTOR))
+        self.assertEqual(int(C[2, 0]), round(200 * (0.5 * (bld.CONTACT_AO_GROUND_FACTOR + 1.0))))
+        self.assertEqual(int(C[3, 0]), 200)
+        self.assertEqual(int(C[4, 0]), 200)
+        self.assertEqual(int(C[5, 0]), 200, "vertices outside span remain untouched")
+        self.assertTrue(np.all(C[:5, 3] == 77), "interior-mapping alpha channel preserved")
+
+        # Full build() path darkens base vertices relative to upper-wall vertices
+        ring = np.array([(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)])
+        spec = bld.plan(ring, {"class": "residential", "height": 9.0, "seed_id": 11}, lat=48.1, lon=11.5, dense=True)
+        Pb, _UV, _T, _M, _mats, Cb = bld.build([(spec, 0.0, 0.0)])
+        low_mask = Pb[:, 2] <= 0.1
+        high_mask = (Pb[:, 2] >= 2.5) & (Pb[:, 2] <= 6.0)
+        self.assertTrue(np.any(low_mask) and np.any(high_mask))
+        self.assertLess(float(Cb[low_mask, :3].mean()), float(Cb[high_mask, :3].mean()))
+
+        # Building materials separate glossy glass panes from matte plaster/masonry
+        mat_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                                "mod", "beamng_earth", "levels", "beamng_earth", "art",
+                                "shapes", "beamngEarth", "buildings.materials.json")
+        mats = json.loads(open(mat_path, encoding="utf-8").read())
+        for glass_mat in ("bne_bld_shop", "bne_bld_office", "bne_bld_lobby"):
+            st = mats[glass_mat]["Stages"][0]
+            self.assertTrue(st.get("dynamicCubemap"), glass_mat)
+            self.assertLessEqual(st.get("clearCoatRoughnessFactor", 1.0), 0.16, glass_mat)
+        for wall_mat in ("bne_bld_stucco", "bne_bld_brick", "bne_bld_stone", "bne_bld_concrete", "bne_bld_cinder"):
+            self.assertGreaterEqual(mats[wall_mat]["Stages"][0].get("roughnessFactor", 0.0), 0.84, wall_mat)
