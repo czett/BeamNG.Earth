@@ -3600,10 +3600,12 @@ class Server:
         else:
             submit_fn = pool.submit
         de_arg = Server.de_detail_arg(self)
-        if (urgent or fast_lane) and isinstance(de_arg, dict) and not de_arg.get("fast"):
+        if (urgent or fast_lane or tier in (0, 1)) and not scenery_delta and isinstance(de_arg, dict) and not de_arg.get("fast"):
             # Keep urgent bridge / forward-corridor builds lean if speed is climbing or a bridge wait is active.
-            any_deck_wait = any(bool(getattr(getattr(c, "roads", None), "deck_first", None)) for c in (self.connections or ()))
-            if fast_lane or any_deck_wait or getattr(self, "speed", 0.0) >= roadsmod.CORRIDOR_MS:
+            conns = self.connections or ()
+            any_deck_wait = any(bool(getattr(getattr(c, "roads", None), "deck_first", None)) for c in conns)
+            max_speed = max((math.hypot(*getattr(c, "vel", (0.0, 0.0))) for c in conns), default=0.0)
+            if fast_lane or any_deck_wait or max_speed >= roadsmod.FAST_LANE_MIN_MS:
                 de_arg = dict(de_arg, fast=True)
         fut = submit_fn(
             job, aid, anchor.lat, anchor.lon, anchor.zooms[0], gx, gy, gzoom, self.out_dir,

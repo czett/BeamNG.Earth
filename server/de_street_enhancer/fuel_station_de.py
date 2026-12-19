@@ -259,8 +259,9 @@ def collect_de_fuel_stations(
     raw_records: list[dict] = []
 
     # 1. Cached `osmfuel` / `osmpois` OSM POIs (preserving fuel:e10/e5/diesel, 24/7, car_wash, shop).
+    # Never block on uncached remote cell fetches inside gasstations.tile_sites.
     try:
-        osm_rows = osmpois.load_tile_osm_pois(md, frame, bbox_cells, box=box)
+        osm_rows = osmpois.load_tile_osm_pois(md, frame, bbox_cells, box=box, allow_demand=False)
     except Exception:
         osm_rows = []
     if osm_rows:
@@ -295,11 +296,18 @@ def collect_de_fuel_stations(
                 })
 
     # 2. Infrastructure layer `amenity=fuel` / `class=fuel` (works offline on minimal test layers too).
+    # When backed by a real MapData (`_mem` dict present), read only already-in-memory layers so fuel
+    # layout never stalls the worker pool on synchronous remote fetches.
+    md_mem = getattr(md, "_mem", None)
     seen_infra: set[str] = set()
     for cell_key in bbox_cells:
         try:
-            cd = md.cell(cell_key, layers=("infrastructure",), kind="demand")
-            feats = (getattr(cd, "layers", {}) or {}).get("infrastructure")
+            if isinstance(md_mem, dict):
+                ent = md_mem.get((str(cell_key), "infrastructure"))
+                feats = ent[0] if ent is not None else None
+            else:
+                cd = md.cell(cell_key, layers=("infrastructure",), kind="demand")
+                feats = (getattr(cd, "layers", {}) or {}).get("infrastructure")
         except Exception:
             continue
         if feats is None or len(feats) == 0:

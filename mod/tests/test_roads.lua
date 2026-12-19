@@ -1909,4 +1909,116 @@ do
   roads._deEnh = origDeEnh
   roads.reset()
 end
+-- Regression: strict bldfar -> near bld handover invariant (never hide bldfar on fast_lane or empty-without-bldNone tiles,
+-- prioritize bld ahead of DE cosmetics in walkQ, and ensure evictMicroTiles never hides or deletes bld).
+do
+  roads.reset()
+  roads.sweep()
+  roads.setEnabled(true)
+  roads.setFarGeo(true)
+  for _, o in ipairs(S.liveOf('TSStatic')) do o:delete() end
+  local geodesy = require('beamngEarth/geodesy')
+  local geotile = require('beamngEarth/geotile')
+  local fakeAnchor = geodesy.newAnchor(48.203, 11.587)
+  local gx, gy = geotile.tileOf(48.203, 11.587)
+  local gkey = geotile.key(gx, gy)
+  local clat, clon = geotile.centre(17, gx, gy)
+  local wx, wy = fakeAnchor:geodeticToWorld(clat, clon, 0)
+  car.pos, car.v = vec3(wx, wy, 0.5), vec3(0, 0, 0)
+  getPlayerVehicle = function() return car end
+  gov.allow, gov.tries = nil, 0
+
+  local function drain(n)
+    for _ = 1, (n or 8) do
+      elapsedMs = elapsedMs + 16
+      roads.update(gov, 1, { x = wx, y = wy, vx = 0, vy = 0, speed = 0 }, nil, fakeAnchor)
+    end
+  end
+
+  local function findObj(sub)
+    for _, o in pairs(S.objects) do
+      if o.class == 'TSStatic' and o.fields and tostring(o.fields.shapeName):find(sub, 1, true) then
+        return o
+      end
+    end
+    return nil
+  end
+
+  -- 1. Spawn far buildings tile first
+  roads.onFarTile({ anchorId = 1, key = gkey, frame = { clat, clon },
+    data = { h = 'bf1', shape = '/t/bf_handover.cdae', pos = { 0, 0, 0 }, pivot = 0 } }, 1)
+  drain(4)
+  local bf = findObj('/t/bf_handover.cdae')
+  T.check(bf ~= nil and not bf.hidden, 'handover: bldfar visible before near tile arrives')
+
+  -- 2. fast_lane roads_tile arrives (no bld, no bldNone, fastLane=true): bldfar MUST stay visible!
+  roads.onTile({ type = 'roads_tile', anchorId = 1, key = gkey, fastLane = true,
+    frame = { clat, clon }, h = 'fl1',
+    data = { v = 1, key = gkey, frame = { clat, clon }, h = 'fl1', chunks = {} } }, 1, fakeAnchor)
+  drain(4)
+  T.check(roads.nearShowsBuildings(gkey) == false, 'handover: fast_lane tile never claims nearShowsBuildings')
+  T.check(bf ~= nil and not bf.hidden, 'handover: bldfar remains visible under fast_lane tile')
+
+  -- 3. Even a non-fastLane geo tile lacking both bld and bldNone MUST NOT hide bldfar
+  roads.onTile({ type = 'roads_tile', anchorId = 1, key = gkey,
+    frame = { clat, clon }, h = 'nobld1',
+    data = { v = 1, key = gkey, frame = { clat, clon }, h = 'nobld1', chunks = {} } }, 1, fakeAnchor)
+  drain(4)
+  T.check(roads.nearShowsBuildings(gkey) == false, 'handover: geo tile without bld or bldNone never hides bldfar')
+  T.check(bf ~= nil and not bf.hidden, 'handover: bldfar remains visible when bld and bldNone both absent')
+
+  -- 4. roads_scenery arrives with bld + bldcol + DE cosmetics: bldfar hides only after bld actually spawns
+  roads.onScenery({ type = 'roads_scenery', merge = true, anchorId = 1, key = gkey,
+    frame = { clat, clon }, h = 'scn_ho1',
+    data = { v = 1, key = gkey, frame = { clat, clon }, h = 'scn_ho1', merge = true,
+      bld = { shape = '/t/ho_bld.cdae', pos = { 0, 0, 0 } },
+      bldcol = { shape = '/t/ho_bldcol.cdae', pos = { 0, 0, 0 } },
+      destreets = { shape = '/t/ho_ds.cdae', pos = { 0, 0, 0 } },
+      deshops = { shape = '/t/ho_dsh.cdae', pos = { 0, 0, 0 } },
+      colliders = { bldcol = { { 10, 10, 0, 20, 20, 8 } } } } }, 1, fakeAnchor)
+  -- Immediately after merge (before walkQ drains): bldfar MUST still be visible!
+  T.check(roads.nearShowsBuildings(gkey) == false, 'handover: nearShowsBuildings false while bld is still queued')
+  T.check(bf ~= nil and not bf.hidden, 'handover: bldfar stays visible while bld is queued')
+
+  -- Check walkQ ordering: bld ranks strictly ahead of DE cosmetics (destreets, deshops)
+  local qOrder = {}
+  local qList = {
+    { key = 'g:' .. gkey, what = 'destreets', geo = true, renderOnly = true },
+    { key = 'g:' .. gkey, what = 'deshops', geo = true, renderOnly = true },
+    { key = 'g:' .. gkey, what = 'bld', geo = true, renderOnly = true },
+  }
+  local idx = roads.nextWalk(qList)
+  T.check(qList[idx].what == 'bld', 'walkQ: bld prioritized ahead of DE cosmetics (destreets/deshops)')
+
+  drain(10)
+  local bldObj = findObj('/t/ho_bld.cdae')
+  T.check(bldObj ~= nil and not bldObj.hidden, 'handover: near bld mesh spawned and visible')
+  T.check(roads.nearShowsBuildings(gkey) == true, 'handover: nearShowsBuildings true once bld spawned')
+  T.check(bf ~= nil and bf.hidden == true, 'handover: bldfar hidden once near bld is actually spawned')
+
+  -- 5. evictMicroTiles moving far away MUST never hide or delete near bld
+  roads.evictMicroTiles(wx + 5000, wy + 5000)
+  drain(4)
+  local bldStill = findObj('/t/ho_bld.cdae')
+  T.check(bldStill ~= nil and not bldStill.hidden, 'evictMicroTiles never hides or deletes main bld mesh')
+
+  -- 6. Explicit bldNone=true on a truly empty tile hides bldfar cleanly
+  local gx2, gy2 = gx + 1, gy
+  local gkey2 = geotile.key(gx2, gy2)
+  local clat2, clon2 = geotile.centre(17, gx2, gy2)
+  roads.onFarTile({ anchorId = 1, key = gkey2, frame = { clat2, clon2 },
+    data = { h = 'bf2', shape = '/t/bf_empty.cdae', pos = { 0, 0, 0 }, pivot = 0 } }, 1)
+  drain(4)
+  local bf2 = findObj('/t/bf_empty.cdae')
+  T.check(bf2 ~= nil and not bf2.hidden, 'handover: empty tile bldfar initially visible')
+  roads.onTile({ type = 'roads_tile', anchorId = 1, key = gkey2,
+    frame = { clat2, clon2 }, h = 'emp1',
+    data = { v = 1, key = gkey2, frame = { clat2, clon2 }, h = 'emp1', bldNone = true, chunks = {} } }, 1, fakeAnchor)
+  drain(4)
+  T.check(roads.nearShowsBuildings(gkey2) == true, 'handover: explicit bldNone=true satisfies nearShowsBuildings')
+  T.check(bf2 ~= nil and bf2.hidden == true, 'handover: explicit bldNone=true hides bldfar')
+
+  getPlayerVehicle = nil
+  roads.reset()
+end
 T.done('test_roads')

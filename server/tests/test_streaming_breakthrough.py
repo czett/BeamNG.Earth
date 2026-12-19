@@ -524,6 +524,91 @@ class EarthdStreamingFixesTest(unittest.TestCase):
         self.assertLessEqual(abs(cx), earthd.NAV_LEAD_MAX_M + 1e-6)
         self.assertLess(abs(cx), navgraphmod.WINDOW_M)
 
+    def test_fast_lane_message_sets_fastLane_flag(self):
+        """GeoTracker must emit fastLane=True on fast_lane roads_tile messages so Lua keeps bldfar visible."""
+        frame = geodesy.EnuFrame(48.203, 11.587)
+        tr = roads.GeoTracker()
+        conn = _FakeConn(road_workers=2)
+        loop = _SyncLoop()
+        k = geotiles.tile_of(48.203, 11.587)
+        gkey = geotiles.key(*k)
+        tr.aid = 1
+        tr.frame = frame
+        fut = Future()
+        fut.set_result({
+            "content": (f"/v/rg_{gkey}.json", 1, {"h": "fl1", "parts": {}, "complete": False, "fast_lane": True}, []),
+            "skin": (f"/v/rs_{gkey}.json", {"h": "s1"}),
+            "exact": {},
+        })
+        tr._built(conn, 1, k, fut, True, True, "auto", loop=loop, fast_lane=True, scenery_delta=False)
+        rt_msgs = [m for m in conn.sent if m.get("type") == "roads_tile"]
+        self.assertEqual(len(rt_msgs), 1)
+        self.assertTrue(rt_msgs[0].get("fastLane") is True)
+        tr.close()
+
+    def test_build_roads_geo_uses_connection_speed_for_de_fast(self):
+        """build_roads_geo must read connection.vel (not nonexistent Server.speed) so Tier-0/1 DE builds stay fast."""
+        captured = []
+
+        class _FakePool:
+            def _cap(self, fn, *args, **kwargs):
+                captured.append(args)
+                f = Future()
+                f.set_result({"content": None, "skin": None, "exact": {}, "stages": {}, "time": {}})
+                return f
+            submit = _cap
+            submit_urgent = _cap
+            submit_mid = _cap
+            submit_low = _cap
+
+        anchor = types.SimpleNamespace(id=1, lat=48.203, lon=11.587, zooms=[14], short_geo=None)
+        conn = types.SimpleNamespace(vel=(20.0, 0.0), roads=types.SimpleNamespace(deck_first=None))
+        s = types.SimpleNamespace(
+            anchors={1: anchor}, mapdata=object(), road_pool=_FakePool(), late_pool=None,
+            connections=[conn], out_dir=None, vfs_dir="/v", sidewalks=True, near_visual="detail",
+            buildings=True, gas_stations=True, dej_on=False,
+            geo_rules=lambda gx, gy: (False, False, 0.0, None, "DE", 14),
+            anchor_q=lambda a: 0.03125,
+        )
+        with mock.patch.object(earthd.Server, "is_abandoned", return_value=False), \
+                mock.patch.object(earthd.Server, "stale_of", return_value=None), \
+                mock.patch.object(earthd.Server, "de_detail_arg", return_value={"level": "medium", "fast": False}), \
+                mock.patch.object(earthd.Server, "pole_profile", return_value=None), \
+                mock.patch.object(earthd.Server, "towns_enabled", return_value=False), \
+                mock.patch.object(earthd.Server, "wear_arg", return_value=None):
+            # Tier-1 missing tile while moving at 20 m/s (72 km/h) -> de_arg.fast must be True
+            earthd.Server.build_roads_geo(s, 1, 69754, 45452, content=True, skin=True, tier=1)
+            # Tier-2 scenery_delta upgrade -> de_arg.fast must remain False
+            earthd.Server.build_roads_geo(s, 1, 69754, 45452, content=True, skin=False, scenery_delta=True, tier=2)
+        self.assertEqual(len(captured), 2)
+        de_t1 = captured[0][26]
+        de_t2 = captured[1][26]
+        self.assertTrue(de_t1.get("fast") is True, f"expected fast=True on Tier-1 moving DE tile, got {de_t1}")
+        self.assertFalse(de_t2.get("fast"), f"expected fast=False on Tier-2 scenery_delta, got {de_t2}")
+
+    def test_local_signboards_atlas_lru_cache_and_osmpois_no_blocking_demand(self):
+        import local_signboards
+        import osmpois
+        local_signboards._ATLAS_CACHE.clear()
+        entries = [("Bäckerei Müller", "bakery"), ("Apotheke Mitte", "pharmacy")]
+        a1 = local_signboards.synthesize_tile_sign_atlas(entries, fast_mode=True)
+        a2 = local_signboards.synthesize_tile_sign_atlas(entries, fast_mode=True)
+        self.assertIs(a1, a2, "identical signboard entries must hit the in-memory atlas LRU cache")
+
+        demand_calls = []
+
+        class _MockMd:
+            _mem = {}
+            def osm_pois_cached(self, k): return None
+            def osm_fuel_cached(self, k): return None
+            def cell(self, k, layers=(), kind="demand"):
+                demand_calls.append((k, layers, kind))
+                raise AssertionError("allow_demand=False must never trigger blocking md.cell fetch")
+
+        got = osmpois.load_tile_osm_pois(_MockMd(), geodesy.EnuFrame(48.203, 11.587), ["14/8722/5676"], allow_demand=False)
+        self.assertEqual(got, [])
+        self.assertEqual(demand_calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

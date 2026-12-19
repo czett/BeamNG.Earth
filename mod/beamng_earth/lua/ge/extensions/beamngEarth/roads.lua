@@ -2000,6 +2000,8 @@ function M.onGeoTile(msg, currentAnchor, a)
     -- Additive delta upgrade (roads_scenery / merge = true): keep live road/deck/guardrail meshes untouched.
     old.anchor, old.orphan = currentAnchor, nil
     if h then old.h = h end
+    if msg.fastLane ~= true and data.fastLane ~= true then old.fastLane = nil end
+    if data.bldNone == true then old.bldNone = true end
     if type(data.scene) == 'table' and type(data.scene[1]) == 'number' then
       old.sceneN, old.sceneCover = data.scene[1], tonumber(data.scene[2]) or 0
     end
@@ -2052,6 +2054,9 @@ function M.onGeoTile(msg, currentAnchor, a)
     end
     geoRows(key, old, data, false, true)
     queueGeoParts(key, old, added)
+    if old.bldNone and not old.fastLane and M._markSquare and M._squareOf then
+      M._markSquare(M._squareOf(old.gkey) or '')
+    end
     if M.onKeepupTile then M.onKeepupTile(old, false) end
     return true
   end
@@ -2067,7 +2072,9 @@ function M.onGeoTile(msg, currentAnchor, a)
   end
   if old then dropTile(key) end
   local t = { anchor = currentAnchor, geo = true, gkey = msg.key, frame = frame, h = h, objs = {}, queued = 0,
-    colliders = {}, slots = {}, at = now(), colWant = {}, parts = {}, exactShape = {}, exactOf = {} }
+    colliders = {}, slots = {}, at = now(), colWant = {}, parts = {}, exactShape = {}, exactOf = {},
+    fastLane = (msg.fastLane == true or data.fastLane == true) or nil,
+    bldNone = data.bldNone == true or nil }
   -- (its buildings and their footprint share, server blockworker: the scene complexity, M.scene)
   if type(data.scene) == 'table' and type(data.scene[1]) == 'number' then
     t.sceneN, t.sceneCover = data.scene[1], tonumber(data.scene[2]) or 0
@@ -3003,7 +3010,11 @@ local function geoSquareCovered(f, sq, deck)
     if not t then return false end
     if deck then
       if (t.parts.deck and not t.deck) or not t.road then return false end
-    elseif t.parts.bld and not t.bld then
+    elseif t.fastLane then
+      return false
+    elseif t.parts.bld then
+      if not t.bld then return false end
+    elseif t.bldNone ~= true then
       return false
     end
   end
@@ -3219,16 +3230,23 @@ function M.onFarGeo(msg, currentAnchor, kind)
   return true
 end
 
--- Is road geotile gkey showing its own buildings (every building mesh of its content made; none: it has none)?
+-- Is road geotile gkey showing its own buildings (every building mesh of its content made, or explicitly bldNone)?
+-- A fast_lane tile omits buildings pending roads_scenery: NEVER report it as showing buildings, else bldfar/bldpack/
+-- bldsky/bldhz hide and old near buildings delete before the real near bld mesh exists.
 -- (tk: its key in tiles, 'g:' .. gkey, when the caller has it: the far geotiles ask every frame)
 local BLD_WHATS = { 'bld', 'bld2', 'bld3', 'bld4' }
 function M.nearShowsBuildings(gkey, tk)
   local t = tiles[tk or geoKey(gkey)]
-  if not t or not t.geo then return false end
+  if not t or not t.geo or t.fastLane then return false end
+  local hasPart = false
   for _, what in ipairs(BLD_WHATS) do
-    if t.parts[what] and not t[what] then return false end
+    if t.parts[what] then
+      hasPart = true
+      if not t[what] then return false end
+    end
   end
-  return true
+  if hasPart then return true end
+  return t.bldNone == true
 end
 
 -- ... its own deck (made, or none) and road surface (its skin's road mesh made, or a skin without one)?
@@ -4019,7 +4037,7 @@ local function processWalkEntry(q, gov, lane)
     end
     if isBld and deEnh and deEnh.retainBuildingTile and deEnh.isEnabled and deEnh.isEnabled() then
       deEnh.retainBuildingTile(q.key)
-      if deEnh.ensureBuildingMaterialsReady then deEnh.ensureBuildingMaterialsReady() end
+      if deEnh.ensureBuildingMaterialsReady then deEnh.ensureBuildingMaterialsReady(gov) end
     end
     if (q.what == 'destreets' or q.what == 'deshops' or q.what == 'signboards') and deEnh.ensureReady then
       deEnh.ensureReady(q.key, gov)
@@ -4625,6 +4643,7 @@ scoreWalkEntry = function(e, p, dir, high)
   if (e.renderOnly or e.what == 'wire') and e.what ~= 'deck' and not isSurface then
     k = k + (M.RENDER_AFTER_M or 1e6)
   end
+  local isDeCosmetic = M._deEnh and M._deEnh.NO_SHADOW_WHATS and M._deEnh.NO_SHADOW_WHATS[e.what] == true
   local isDrive = (not e.renderOnly and (e.what == 'deck' or deckPiece)) or e.what == 'tunnel' or e.what == 'b3dmr_deck'
   if high and not e.renderOnly and not isDrive
       and e.what ~= 'road' and e.what ~= 'walk' and (not dir or sideDist > M.TILE_M) then
@@ -4641,6 +4660,8 @@ scoreWalkEntry = function(e, p, dir, high)
       sk = k - 20000
     elseif isSurface then
       sk = k - 10000 - (e.what == 'road' and 1 or 0)
+    elseif isDeCosmetic then
+      sk = k + 50000
     end
   end
   return sk, k, behind, rawK

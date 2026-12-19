@@ -555,8 +555,13 @@ def _extract_layer_osm_pois(feats, cell_key) -> list[dict]:
     return out
 
 
-def load_tile_osm_pois(md, frame, cells, box=None, x0: float = 0.0, y0: float = 0.0) -> list[dict]:
-    """Load cached/layer OSM POIs for `cells` cleanly, returning `[]` when offline or unavailable."""
+def load_tile_osm_pois(md, frame, cells, box=None, x0: float = 0.0, y0: float = 0.0,
+                       allow_demand: bool = True) -> list[dict]:
+    """Load cached/layer OSM POIs for `cells` cleanly, returning `[]` when offline or unavailable.
+
+    When `allow_demand=False` (used during `gasstations.tile_sites` so fuel layout never blocks on
+    remote cell fetches), uncached cells are read strictly from in-memory layers and never fetched.
+    """
     if md is None or not cells:
         return []
 
@@ -604,13 +609,27 @@ def load_tile_osm_pois(md, frame, cells, box=None, x0: float = 0.0, y0: float = 
 
         if not got_cached and cell_fn is not None:
             try:
-                cd = cell_fn(cell_key, layers=("places", "infrastructure"), kind="demand")
-                layers = getattr(cd, "layers", {}) or {}
-                for lname in ("infrastructure", "places"):
-                    lyr = layers.get(lname)
-                    if lyr is not None:
-                        for norm in _extract_layer_osm_pois(lyr, cell_key):
-                            _add(norm)
+                layers = None
+                if not allow_demand:
+                    mem = getattr(md, "_mem", None)
+                    if isinstance(mem, dict):
+                        layers = {}
+                        for lname in ("infrastructure", "places"):
+                            ent = mem.get((str(cell_key), lname))
+                            if ent is not None and ent[0] is not None:
+                                layers[lname] = ent[0]
+                    elif osm_pois_cached is None and osm_fuel_cached is None:
+                        cd = cell_fn(cell_key, layers=("places", "infrastructure"), kind="demand")
+                        layers = getattr(cd, "layers", {}) or {}
+                else:
+                    cd = cell_fn(cell_key, layers=("places", "infrastructure"), kind="demand")
+                    layers = getattr(cd, "layers", {}) or {}
+                if layers:
+                    for lname in ("infrastructure", "places"):
+                        lyr = layers.get(lname)
+                        if lyr is not None:
+                            for norm in _extract_layer_osm_pois(lyr, cell_key):
+                                _add(norm)
             except Exception as exc:
                 log.debug("osmpois: cell(%s) fallback failed: %s", cell_key, exc)
 

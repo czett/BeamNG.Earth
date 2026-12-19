@@ -527,9 +527,10 @@ function M.syncNightGlow(sunElevDeg, isNight, budgetMs)
   return updated
 end
 
-function M.ensureBuildingMaterialsReady()
+function M.ensureBuildingMaterialsReady(gov)
   if M.isEnabled() and hasActiveTiles() then
-    applyBldPbr(nil, math.huge)
+    local budget = gov ~= nil and M.SLOT_BUDGET_MS or M.FRAME_BUDGET_MS
+    applyBldPbr(nil, budget)
   end
 end
 

@@ -1975,7 +1975,8 @@ def _merge_cdae_dict_meshes(m1, m2):
 
 
 def _build_street_life_and_signboards(md, frame, cell_keys, box, near_roads, items, walks, ground_fn,
-                                      centre, tile_key, out_dir, vfs_dir, de_faces_map, country_code=None):
+                                      centre, tile_key, out_dir, vfs_dir, de_faces_map, country_code=None,
+                                      skip_signboards=False):
     """Build Session B2 batched street_life (billboards, CLPs, bus shelters, cafes, place global brands)
     and per-tile local_signboards mesh + DDS textures."""
     import local_signboards
@@ -2089,7 +2090,7 @@ def _build_street_life_and_signboards(md, frame, cell_keys, box, near_roads, ite
     sl_mesh = _merge_cdae_dict_meshes(sl_mesh, gb_mesh)
 
     ls_mesh = None
-    if pois and buildings_list and out_dir is not None and vfs_dir is not None:
+    if not skip_signboards and pois and buildings_list and out_dir is not None and vfs_dir is not None:
         ls_res = local_signboards.build_tile_local_signboards(
             pois, buildings_list, near_roads, tile_key=tile_key, fast_mode=True
         )
@@ -2362,6 +2363,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     mark("airports")
     x0, y0, _, _ = box
     import de_enhancer
+    _de_lvl, _de_fast = de_enhancer.normalize_detail(de_detail)
     de_rings = None
     de_drives_all = list(drives)
     de_garage_drives = []
@@ -2576,6 +2578,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
 
         def _before_de_parts(cur_items):
             nonlocal de_shops_blob
+            if _de_fast:
+                return
             sf, sb, _ = de_enhancer.prepare_shops(_s.md, frame, tx, ty, cur_items, out_dir, vfs_dir, de_detail=de_detail)
             if sf:
                 de_faces_map.update(sf)
@@ -2712,29 +2716,30 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
             if len(x) == 0
             else roadmeshmod.drawn_ground(frame, drawn, np.c_[x, y], q)
         )
-        st_face, de_streets_blob, de_yard_rows, de_churches = de_enhancer.finish_streets_and_yards(
-            _s.md,
-            frame,
-            tx,
-            ty,
-            box,
-            near_roads,
-            street_names,
-            props or [],
-            (walks if walks_raw is None else walks_raw) if buildings else walks,
-            items,
-            de_drives_all,
-            de_garage_drives,
-            de_rings,
-            _de_ground,
-            out_dir,
-            vfs_dir,
-            de_detail=de_detail,
-        )
-        if st_face:
-            de_faces_map.update(st_face)
-        if de_yard_rows:
-            props = (props or []) + de_yard_rows
+        if not _de_fast:
+            st_face, de_streets_blob, de_yard_rows, de_churches = de_enhancer.finish_streets_and_yards(
+                _s.md,
+                frame,
+                tx,
+                ty,
+                box,
+                near_roads,
+                street_names,
+                props or [],
+                (walks if walks_raw is None else walks_raw) if buildings else walks,
+                items,
+                de_drives_all,
+                de_garage_drives,
+                de_rings,
+                _de_ground,
+                out_dir,
+                vfs_dir,
+                de_detail=de_detail,
+            )
+            if st_face:
+                de_faces_map.update(st_face)
+            if de_yard_rows:
+                props = (props or []) + de_yard_rows
         de_radar_props, de_speed_cameras = de_enhancer.build_speed_cameras(
             _s.md, frame, tx, ty, box, near_roads, de_rings, _de_ground, de_detail=de_detail
         )
@@ -2766,6 +2771,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                 _s.md, frame, cell_keys, box, near_roads, items, walks, _sl_gfn,
                 centre, _tkey, out_dir, vfs_dir, de_faces_map,
                 country_code=frontage_country or country,
+                skip_signboards=bool(_de_fast),
             )
         except Exception as _sl_ex:
             log.warning("street_life/local_signboards: tile %s_%s: %s: %s", tx, ty, type(_sl_ex).__name__, _sl_ex)
@@ -2795,6 +2801,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         P.surface_short = True  # Later skins also consume the provisional rail and tram chunks.
     P.turbines = turbine_rows
     P.scene = _scene
+    P.bld_none = bool(buildings and not fast_lane)
+    P.fast_lane = bool(fast_lane)
     return P
 
 
@@ -3028,6 +3036,7 @@ def _write_geo_content(out_dir, vfs_dir, tile, P):
                                    de_roadworks=getattr(P, "de_roadworks", ()),
                                    de_churches=getattr(P, "de_churches", ()),
                                    b3dmr_mat_rev=mat_rev,
+                                   bld_none=bool(getattr(P, "bld_none", False)),
                                    streetlife=getattr(P, "streetlife", None),
                                    signboards=getattr(P, "signboards", None))
         with open(os.path.join(tmpdir, f"roads_0_{tile}_None.json"), encoding="utf-8") as f:

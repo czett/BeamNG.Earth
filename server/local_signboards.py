@@ -18,6 +18,7 @@ brand logo:
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import functools
 import hashlib
 import math
@@ -328,6 +329,10 @@ def _render_sign_slot(
     return script
 
 
+_ATLAS_CACHE_MAX = 64
+_ATLAS_CACHE: OrderedDict[tuple, dict] = OrderedDict()
+
+
 def synthesize_tile_sign_atlas(
     entries: list[tuple[str, str]],
     fast_mode: bool = True,
@@ -350,6 +355,12 @@ def synthesize_tile_sign_atlas(
 
     if not unique:
         return {"atlas_b_dds": b"", "atlas_e_dds": b"", "width": 0, "height": 0, "uv_map": {}, "scripts": {}}
+
+    cache_key = (bool(fast_mode), tuple(unique))
+    cached = _ATLAS_CACHE.get(cache_key)
+    if cached is not None:
+        _ATLAS_CACHE.move_to_end(cache_key)
+        return cached
 
     cols = 2 if len(unique) <= 16 else 4
     rows = 8
@@ -382,7 +393,7 @@ def synthesize_tile_sign_atlas(
     b_dds = bc7.encode_bc7_dds(np.asarray(albedo, dtype=np.uint8), srgb=True, fast_mode=fast_mode)
     e_dds = bc7.encode_bc7_dds(np.asarray(emissive, dtype=np.uint8), srgb=True, fast_mode=fast_mode)
 
-    return {
+    res = {
         "atlas_b_dds": b_dds,
         "atlas_e_dds": e_dds,
         "width": atlas_w,
@@ -390,6 +401,10 @@ def synthesize_tile_sign_atlas(
         "uv_map": uv_map,
         "scripts": scripts,
     }
+    _ATLAS_CACHE[cache_key] = res
+    while len(_ATLAS_CACHE) > _ATLAS_CACHE_MAX:
+        _ATLAS_CACHE.popitem(last=False)
+    return res
 
 
 def _find_street_facing_wall(ring_xy: np.ndarray, cdata) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float], float] | None:

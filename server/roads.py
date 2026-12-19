@@ -18698,6 +18698,8 @@ class GeoTracker:
             self.stats["content"] += 1
             m = {"type": "roads_tile", "anchorId": aid, "key": gkey, "path": path, "n": n,
                  "frame": list(geotiles.centre(*key)), "h": info.get("h")}
+            if is_fl_res:
+                m["fastLane"] = True
             if key in getattr(self, "_urgent_keys", ()):
                 m["urgent"] = True
             data = staging.inline_from(pre, out_dir, path)
